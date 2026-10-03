@@ -238,7 +238,7 @@ fun Row2(label: String, selected: Boolean, logo: String?, onLong: (() -> Unit)? 
         .background(if (focused) Color(0xFF333333) else if (selected) Color(0xFF1C1C1C) else Color.Transparent)
         .onFocusChanged { focused = it.isFocused }
         .onPreviewKeyEvent { e ->
-            if (onLong != null && e.type == KeyEventType.KeyDown && e.key == Key.Star) { onLong(); true } else false
+            if (onLong != null && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_STAR) { onLong(); true } else false
         }
         .combinedClickable(onClick = onClick, onLongClick = onLong).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically) {
