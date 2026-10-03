@@ -127,10 +127,11 @@ fun PlayerScreen(channels: List<Channel>, prefs: android.content.SharedPreferenc
     var recent by remember { mutableStateOf(prefs.getString("recent", "")!!.split("\n").filter { it.isNotBlank() }) }
     var group by remember { mutableStateOf(if (favs.isNotEmpty()) "Favorites" else "All") }
     var query by remember { mutableStateOf("") }
-    var panel by remember { mutableStateOf(true) }
+    var panel by remember { mutableStateOf(!prefs.contains("last")) }
     var index by remember { mutableIntStateOf(prefs.getInt("last", 0).coerceIn(0, channels.lastIndex)) }
     var banner by remember { mutableStateOf(false) }
     val root = remember { FocusRequester() }
+    val panelFocus = remember { FocusRequester() }
 
     val groups = remember(channels) { listOf("Search", "Recent", "Favorites", "All") + channels.map { it.group }.distinct() }
     val visible = remember(group, favs, recent, query, channels) {
@@ -161,14 +162,17 @@ fun PlayerScreen(channels: List<Channel>, prefs: android.content.SharedPreferenc
             HomeChannels.sync(ctx, "recent", "Recently Watched", recent.mapNotNull { u -> channels.firstOrNull { it.url == u } })
         }
     }
-    LaunchedEffect(panel) { if (!panel) root.requestFocus() }
-    BackHandler(enabled = panel.not()) { panel = true }
+    LaunchedEffect(panel) {
+        kotlinx.coroutines.delay(80)
+        runCatching { if (panel) panelFocus.requestFocus() else root.requestFocus() }
+    }
+    BackHandler(enabled = panel) { panel = false }
 
     fun zap(d: Int) { index = (index + d + channels.size) % channels.size }
     fun fav(url: String) { toggleFav(prefs, url, favs) { favs = it } }
 
     Box(Modifier.fillMaxSize().background(Color.Black)
-        .focusRequester(root).focusable()
+        .then(if (!panel) Modifier.focusRequester(root).focusable() else Modifier)
         .onKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown || panel) return@onKeyEvent false
             when (e.nativeKeyEvent.keyCode) {
@@ -192,7 +196,8 @@ fun PlayerScreen(channels: List<Channel>, prefs: android.content.SharedPreferenc
 
         if (panel) Row(Modifier.fillMaxSize().background(Color.Black)) {
             LazyColumn(Modifier.width(220.dp).fillMaxHeight().padding(12.dp)) {
-                items(groups) { g -> Row2(if (g == "Favorites") "★ Favorites (${favs.size})" else g, g == group, null) { group = g } }
+                items(groups) { g -> Row2(if (g == "Favorites") "★ Favorites (${favs.size})" else g, g == group, null,
+                    focusRequester = if (g == group) panelFocus else null) { group = g } }
                 item { Row2("Change playlist", false, null) { onReset() } }
             }
             Column(Modifier.width(420.dp).fillMaxHeight().padding(12.dp)) {
@@ -232,7 +237,7 @@ private fun toggleFav(p: android.content.SharedPreferences, url: String, cur: Se
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun Row2(label: String, selected: Boolean, logo: String?, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+fun Row2(label: String, selected: Boolean, logo: String?, onLong: (() -> Unit)? = null, focusRequester: FocusRequester? = null, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp))
         .background(if (focused) Color(0xFF333333) else if (selected) Color(0xFF1C1C1C) else Color.Transparent)
@@ -240,6 +245,7 @@ fun Row2(label: String, selected: Boolean, logo: String?, onLong: (() -> Unit)? 
         .onPreviewKeyEvent { e ->
             if (onLong != null && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_STAR) { onLong(); true } else false
         }
+        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
         .combinedClickable(onClick = onClick, onLongClick = onLong).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (logo != null) AsyncImage(logo, null, Modifier.size(36.dp).padding(end = 8.dp))
