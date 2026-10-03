@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    override fun onNewIntent(intent: android.content.Intent?) { super.onNewIntent(intent); read(intent) }
+    override fun onNewIntent(intent: android.content.Intent) { super.onNewIntent(intent); read(intent) }
 }
 
 @Composable
