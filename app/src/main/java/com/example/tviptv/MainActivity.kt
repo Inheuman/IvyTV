@@ -53,7 +53,7 @@ data class Playlist(val name: String, val url: String)
 /** Requests focus as soon as the target is attached: retries once per frame instead of waiting a fixed time. */
 suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
     repeat(tries) {
-        if (runCatching { requestFocus() }.getOrDefault(false)) return
+        if (runCatching { requestFocus() }.isSuccess) return
         withFrameNanos { }
     }
 }
