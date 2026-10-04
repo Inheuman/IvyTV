@@ -1,15 +1,20 @@
 package com.example.tviptv
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
-import androidx.media3.common.C
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -28,6 +33,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -41,9 +48,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import coil.Coil
+import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -129,6 +146,30 @@ suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, fo
         }
     }
 
+/** Tuned for live IPTV: starts playback after ~1s of data (default 2.5s) and follows http<->https redirects. */
+fun buildPlayer(ctx: Context): ExoPlayer {
+    val http = DefaultHttpDataSource.Factory()
+        .setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(8000)
+        .setReadTimeoutMs(8000)
+    val load = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(10_000, 30_000, 1_000, 2_000)
+        .build()
+    return ExoPlayer.Builder(ctx)
+        .setLoadControl(load)
+        .setRenderersFactory(DefaultRenderersFactory(ctx).setEnableDecoderFallback(true))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(http))
+        .build()
+}
+
+/** One shared loader: 15% RAM cache + 64 MB disk cache, and cached even when the logo host sends no-cache headers. */
+fun buildImageLoader(ctx: Context): ImageLoader = ImageLoader.Builder(ctx)
+    .crossfade(false)
+    .respectCacheHeaders(false)
+    .memoryCache { MemoryCache.Builder(ctx).maxSizePercent(0.15).build() }
+    .diskCache { DiskCache.Builder().directory(ctx.cacheDir.resolve("logos")).maxSizeBytes(64L * 1024 * 1024).build() }
+    .build()
+
 class MainActivity : ComponentActivity() {
     private var deepLink by mutableStateOf<String?>(null)
     private fun read(i: android.content.Intent?) {
@@ -139,6 +180,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         read(intent)
+        Coil.setImageLoader(buildImageLoader(this))
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Color(0xFFBDBDBD), onPrimary = Color.Black, secondary = Color(0xFF9E9E9E), onSecondary = Color.Black,
@@ -271,7 +313,7 @@ fun PlayerScreen(
 
     fun listFor(g: String) = filterChannels(g, channels, favs, recent, query)
 
-    val savedCtx = (prefs.getString("ctx_$plIndex", "All") ?: "All").let { if (it in groupNames) it else "All" }
+    val savedCtx = remember(groupNames) { (prefs.getString("ctx_$plIndex", "All") ?: "All").let { if (it in groupNames) it else "All" } }
     var playingGroup by remember { mutableStateOf(savedCtx) }   // list the playing channel was picked from
     var group by remember { mutableStateOf(savedCtx) }          // list currently shown in the pane
     var queue by remember { mutableStateOf(listFor(savedCtx)) } // channels that Up/Down cycles through
@@ -288,20 +330,34 @@ fun PlayerScreen(
     val listState = rememberLazyListState()
 
     // Filtering runs off the UI thread; search is debounced so typing / D-pad never waits on it.
-    val visible by produceState(listFor(group), group, favs, recent, query, channels) {
+    val firstList = remember { listFor(group) }                // evaluated once, not on every recomposition
+    val favKey = if (group == "Favorites") favs else null      // re-filter only when this list's inputs change
+    val recentKey = if (group == "Recent") recent else null
+    val queryKey = if (group == "Search") query else null
+    val visible by produceState(firstList, group, favKey, recentKey, queryKey, channels) {
         val g = group; val f = favs; val r = recent; val q = query
         if (g == "Search") delay(150)
         value = withContext(Dispatchers.Default) { filterChannels(g, channels, f, r, q) }
     }
     val current = remember(playingUrl, channels) { channels.firstOrNull { it.url == playingUrl } ?: channels[0] }
 
-    val player = remember { ExoPlayer.Builder(ctx).build() }
+    val player = remember { buildPlayer(ctx) }
     DisposableEffect(Unit) { onDispose { player.release() } }
-    LaunchedEffect(panel) {
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, panel).build()
+    DisposableEffect(ctx) {   // stop streaming (data + battery) when the user presses Home; jump to live on return
+        val lc = (ctx as? ComponentActivity)?.lifecycle
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_STOP) player.pause()
+            else if (e == Lifecycle.Event.ON_START) { player.seekToDefaultPosition(); player.play() }
+        }
+        lc?.addObserver(obs)
+        onDispose { lc?.removeObserver(obs) }
     }
+    val lastSwitch = remember { longArrayOf(0L) }
     LaunchedEffect(current.url) {
+        val now = SystemClock.elapsedRealtime()
+        val rapid = now - lastSwitch[0] < 400
+        lastSwitch[0] = now
+        if (rapid) delay(200)   // holding Up/Down: skip the channels you pass over
         player.setMediaItem(MediaItem.fromUri(current.url)); player.prepare(); player.play()
         recent = (listOf(current.url) + recent.filter { it != current.url }).take(30)
         prefs.edit().putString("lasturl_$plIndex", current.url).putString("recent", recent.joinToString("\n")).apply()
@@ -312,10 +368,16 @@ fun PlayerScreen(
             playingUrl = u; queue = channels; playingGroup = "All"; group = "All"; panel = false
         } }
     }
+    val lastSynced = remember { arrayOfNulls<List<String>>(2) }
     LaunchedEffect(favs, recent) {
+        delay(6000)   // debounce: while zapping this restarts, so the home rows are written once you settle
         withContext(Dispatchers.IO) {
-            HomeChannels.sync(ctx, "fav", "My Favorites", channels.filter { it.url in favs })
-            HomeChannels.sync(ctx, "recent", "Recently Watched", recent.mapNotNull { u -> channels.firstOrNull { it.url == u } })
+            val favList = channels.filter { it.url in favs }.take(20)
+            val byUrl = channels.associateBy { it.url }
+            val recentList = recent.mapNotNull { byUrl[it] }.take(20)
+            val fk = favList.map { it.url }; val rk = recentList.map { it.url }
+            if (fk != lastSynced[0]) { HomeChannels.sync(ctx, "fav", "My Favorites", favList); lastSynced[0] = fk }
+            if (rk != lastSynced[1]) { HomeChannels.sync(ctx, "recent", "Recently Watched", recentList); lastSynced[1] = rk }
         }
     }
 
@@ -323,7 +385,7 @@ fun PlayerScreen(
     // Key presses / typing send a signal (no recomposition); each signal restarts the 5s countdown.
     LaunchedEffect(query) { activity.tryEmit(Unit) }
     LaunchedEffect(panel) {
-        if (panel) activity.onStart { emit(Unit) }.collectLatest { delay(5000); panel = false }
+        if (panel) activity.onStart { emit(Unit) }.collectLatest { delay(3500); panel = false }
     }
     // If the user browsed another list, keep that selection 5s after the pane is gone, then snap back.
     LaunchedEffect(panel, group, playingGroup) {
@@ -339,7 +401,7 @@ fun PlayerScreen(
     }
     BackHandler(enabled = panel) { panel = false }
 
-    val focusOnChannel = visible.any { it.url == current.url }
+    val focusOnChannel = remember(visible, current.url) { visible.any { it.url == current.url } }
 
     fun zap(d: Int) {
         val q = if (queue.any { it.url == current.url }) queue else channels
@@ -351,7 +413,7 @@ fun PlayerScreen(
 
     // The video layer never changes: constant parent, constant modifiers, never re-parented.
     // Key handling and all overlays are separate siblings above it.
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize()) {   // Surface above is already black: no extra full-screen layer
         VideoSurface(player)
 
         if (!panel) Box(Modifier.fillMaxSize().focusRequester(root).focusable()
@@ -376,7 +438,10 @@ fun PlayerScreen(
             if (current.url in favs) Text("★", fontSize = 28.sp, color = Color.White)
         }
 
-        if (panel) Row(Modifier.fillMaxSize().background(Color.Black)
+        AnimatedVisibility(visible = panel,
+            enter = fadeIn(tween(90, easing = LinearOutSlowInEasing)),
+            exit = fadeOut(tween(120, easing = FastOutLinearInEasing))) {
+        Row(Modifier.fillMaxSize().background(Color.Black)
             .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) activity.tryEmit(Unit); false }
             .onFocusChanged { if (it.hasFocus) focusPending = false }) {
             // Playlists
@@ -426,6 +491,7 @@ fun PlayerScreen(
                     color = Color.Gray, fontSize = 12.sp)
             }
         }
+        }
     }
 }
 
@@ -440,6 +506,7 @@ private val QuickScroll = object : BringIntoViewSpec {
 }
 private val FocusBg = Color(0xFF333333)
 private val SelectedBg = Color(0xFF1C1C1C)
+private val NoInteraction = MutableInteractionSource()
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -448,14 +515,19 @@ fun Row2(label: String, selected: Boolean, logo: String?, onLong: (() -> Unit)? 
     var focused by remember { mutableStateOf(false) }
     val fr = remember { FocusRequester() }
     if (autoFocus) LaunchedEffect(Unit) { fr.requestWhenReady() }
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp))
-        .drawBehind { drawRect(if (focused) FocusBg else if (selected) SelectedBg else Color.Transparent) }
-        .onFocusChanged { focused = it.isFocused }
-        .onPreviewKeyEvent { e ->
-            if (onLong != null && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_STAR) { onLong(); true } else false
+    // No clip layer, no ripple: just one rounded rect drawn in the draw phase.
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)
+        .drawBehind {
+            val c = if (focused) FocusBg else if (selected) SelectedBg else Color.Transparent
+            if (c != Color.Transparent) drawRoundRect(c, cornerRadius = CornerRadius(8.dp.toPx()))
         }
+        .onFocusChanged { focused = it.isFocused }
+        .then(if (onLong == null) Modifier else Modifier.onPreviewKeyEvent { e ->
+            if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_STAR) { onLong(); true } else false
+        })
         .focusRequester(fr)
-        .combinedClickable(onClick = onClick, onLongClick = onLong).padding(12.dp),
+        .combinedClickable(interactionSource = NoInteraction, indication = null,
+            onClick = onClick, onLongClick = onLong).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (logo != null) AsyncImage(logo, null, Modifier.size(36.dp).padding(end = 8.dp))
         Text(label, maxLines = 1, color = Color.White)
