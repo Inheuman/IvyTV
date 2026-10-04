@@ -2,13 +2,27 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "com.example.tviptv"
     compileSdk = 34
-    defaultConfig { applicationId = "com.example.tviptv"; minSdk = 24; targetSdk = 34; versionCode = 1; versionName = "1.0" }
+    defaultConfig {
+        applicationId = "com.example.tviptv"
+        minSdk = 24
+        targetSdk = 34
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "1"}"
+    }
+    signingConfigs {
+        create("release") {
+            storeFile = file("release.keystore")
+            storePassword = "Admin@123"
+            keyAlias = "ivytv"
+            keyPassword = "Admin@123"
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug") // installable without own keystore
+            signingConfig = signingConfigs.getByName("release")
         }
     }
     buildFeatures { compose = true }
