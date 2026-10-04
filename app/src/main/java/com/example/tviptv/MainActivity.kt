@@ -106,15 +106,17 @@ object M3u {
 }
 
 fun filterChannels(g: String, channels: List<Channel>, favs: Set<String>, recent: List<String>, q: String): List<Channel> = when (g) {
-    "All" -> channels
+    "All" -> channels.favsFirst(favs)
     "Favorites" -> channels.filter { it.url in favs }
     "Recent" -> {
         val byUrl = channels.associateBy { it.url }
         recent.mapNotNull { byUrl[it] }
     }
-    "Search" -> if (q.isBlank()) emptyList() else channels.filter { it.name.contains(q, true) }
-    else -> channels.filter { it.group == g }
+    "Search" -> if (q.isBlank()) emptyList() else channels.filter { it.name.contains(q, true) }.favsFirst(favs)
+    else -> channels.filter { it.group == g }.favsFirst(favs)
 }
+
+private fun List<Channel>.favsFirst(favs: Set<String>) = sortedByDescending { it.url in favs }
 
 fun loadPlaylists(p: SharedPreferences): List<Playlist> {
     val raw = p.getString("playlists", "") ?: ""
@@ -440,7 +442,8 @@ fun PlayerScreen(
                         if (e.nativeKeyEvent.repeatCount == 0) {
                             val target = previewUrl
                             if (banner && target != null && target != current.url) { playingUrl = target; previewUrl = null }
-                            else panel = true
+                            else if (banner) panel = true
+                            else ping++
                         }
                         true
                     }
