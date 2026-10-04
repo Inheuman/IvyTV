@@ -3,6 +3,14 @@ android {
     namespace = "com.example.tviptv"
     compileSdk = 34
     defaultConfig { applicationId = "com.example.tviptv"; minSdk = 24; targetSdk = 34; versionCode = 1; versionName = "1.0" }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("debug") // installable without own keystore
+        }
+    }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

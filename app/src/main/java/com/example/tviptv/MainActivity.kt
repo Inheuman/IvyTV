@@ -1,26 +1,31 @@
 package com.example.tviptv
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
@@ -33,10 +38,25 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.net.URL
 
 data class Channel(val name: String, val url: String, val group: String, val logo: String?)
+data class Playlist(val name: String, val url: String)
+
+/** Requests focus as soon as the target is attached: retries once per frame instead of waiting a fixed time. */
+suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
+    repeat(tries) {
+        if (runCatching { requestFocus() }.getOrDefault(false)) return
+        withFrameNanos { }
+    }
+}
 
 object M3u {
     private val attr = Regex("""([\w-]+)="([^"]*)"""")
@@ -53,9 +73,54 @@ object M3u {
                 meta = null
             }
         }
-        return out
+        return out.distinctBy { it.url }
     }
 }
+
+fun filterChannels(g: String, channels: List<Channel>, favs: Set<String>, recent: List<String>, q: String): List<Channel> = when (g) {
+    "All" -> channels
+    "Favorites" -> channels.filter { it.url in favs }
+    "Recent" -> {
+        val byUrl = channels.associateBy { it.url }
+        recent.mapNotNull { byUrl[it] }
+    }
+    "Search" -> if (q.isBlank()) emptyList() else channels.filter { it.name.contains(q, true) }
+    else -> channels.filter { it.group == g }
+}
+
+fun loadPlaylists(p: SharedPreferences): List<Playlist> {
+    val raw = p.getString("playlists", "") ?: ""
+    val list = raw.lines().filter { it.contains("\t") }
+        .map { Playlist(it.substringBefore("\t"), it.substringAfter("\t")) }
+    if (list.isNotEmpty()) return list
+    val old = p.getString("url", "") ?: ""
+    return if (old.isNotBlank()) listOf(Playlist("Playlist 1", old)) else emptyList()
+}
+
+fun savePlaylists(p: SharedPreferences, l: List<Playlist>) {
+    p.edit().putString("playlists", l.joinToString("\n") {
+        it.name.replace(Regex("[\t\n]"), " ") + "\t" + it.url.trim()
+    }).remove("url").apply()
+}
+
+private const val SIX_HOURS = 6L * 60 * 60 * 1000
+
+/** Uses the saved copy while it is under 6 hours old; otherwise downloads again (falls back to the saved copy offline). */
+suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, force: Boolean): List<Channel> =
+    withContext(Dispatchers.IO) {
+        val file = File(ctx.filesDir, "pl_${url.hashCode()}.m3u")
+        val key = "fetched_${url.hashCode()}"
+        val fresh = file.exists() && System.currentTimeMillis() - prefs.getLong(key, 0L) < SIX_HOURS
+        if (!force && fresh) M3u.parse(file.readText())
+        else try {
+            val text = URL(url).readText()
+            val list = M3u.parse(text)
+            if (list.isNotEmpty()) { file.writeText(text); prefs.edit().putLong(key, System.currentTimeMillis()).apply() }
+            list
+        } catch (e: Exception) {
+            if (file.exists()) M3u.parse(file.readText()) else throw e
+        }
+    }
 
 class MainActivity : ComponentActivity() {
     private var deepLink by mutableStateOf<String?>(null)
@@ -83,78 +148,155 @@ class MainActivity : ComponentActivity() {
 fun App(deepLink: String? = null) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("iptv", Context.MODE_PRIVATE) }
-    var playlistUrl by remember { mutableStateOf(prefs.getString("url", "") ?: "") }
+    var playlists by remember { mutableStateOf(loadPlaylists(prefs)) }
+    var active by remember { mutableIntStateOf(prefs.getInt("active", 0).coerceIn(0, maxOf(0, playlists.lastIndex))) }
+    var adding by remember { mutableStateOf(false) }
     var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    val cache = remember { mutableMapOf<String, List<Channel>>() }
+    val activePl = playlists.getOrNull(active)
 
-    LaunchedEffect(playlistUrl) {
-        if (playlistUrl.isBlank()) return@LaunchedEffect
-        loading = true; error = null
+    fun commit(list: List<Playlist>, newActive: Int) {
+        savePlaylists(prefs, list)
+        playlists = list
+        active = newActive.coerceIn(0, maxOf(0, list.lastIndex))
+        prefs.edit().putInt("active", active).apply()
+    }
+    fun remove(i: Int) {
+        val l = playlists.toMutableList().also { it.removeAt(i) }
+        commit(l, if (active > i) active - 1 else if (active == i) 0 else active)
+    }
+
+    LaunchedEffect(activePl?.url, reload) {
+        val url = activePl?.url ?: run { channels = emptyList(); return@LaunchedEffect }
+        error = null
+        cache[url]?.let { channels = it; return@LaunchedEffect }
+        loading = true; channels = emptyList()
         try {
-            channels = withContext(Dispatchers.IO) { M3u.parse(URL(playlistUrl).readText()) }
-            if (channels.isEmpty()) error = "No channels found in playlist"
-        } catch (e: Exception) { error = e.message }
+            val list = loadChannels(ctx, prefs, url, force = reload > 0)
+            if (list.isEmpty()) error = "No channels found in playlist" else { cache[url] = list; channels = list }
+        } catch (e: Exception) { error = e.message ?: "Could not load playlist" }
         loading = false
     }
 
-    if (channels.isEmpty()) {
-        SetupScreen(playlistUrl, loading, error) { prefs.edit().putString("url", it).apply(); playlistUrl = it }
-    } else {
-        PlayerScreen(channels, prefs, deepLink) { prefs.edit().remove("url").apply(); channels = emptyList(); playlistUrl = "" }
+    // While the app stays open: re-download the active playlist once it is 6 hours old.
+    LaunchedEffect(activePl?.url) {
+        val url = activePl?.url ?: return@LaunchedEffect
+        while (true) {
+            delay(5 * 60 * 1000L)
+            if (System.currentTimeMillis() - prefs.getLong("fetched_${url.hashCode()}", 0L) >= SIX_HOURS) {
+                runCatching { loadChannels(ctx, prefs, url, force = true) }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }?.let { cache[url] = it; if (it != channels) channels = it }
+            }
+        }
+    }
+
+    when {
+        adding || playlists.isEmpty() -> AddPlaylistScreen(canCancel = playlists.isNotEmpty(), onCancel = { adding = false }) { name, url ->
+            commit(playlists + Playlist(name.ifBlank { "Playlist ${playlists.size + 1}" }, url), playlists.size)
+            adding = false
+        }
+        channels.isEmpty() -> StatusScreen(loading, error, { reload++ }, { adding = true }, { remove(active) })
+        else -> key(activePl!!.url) {
+            PlayerScreen(channels, prefs, active, playlists, deepLink,
+                onSelectPlaylist = { i -> commit(playlists, i) },
+                onAddPlaylist = { adding = true },
+                onRemovePlaylist = { i -> remove(i) })
+        }
     }
 }
 
 @Composable
-fun SetupScreen(initial: String, loading: Boolean, error: String?, onSave: (String) -> Unit) {
-    var text by remember { mutableStateOf(initial) }
+fun AddPlaylistScreen(canCancel: Boolean, onCancel: () -> Unit, onAdd: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    BackHandler(enabled = canCancel) { onCancel() }
     Column(Modifier.fillMaxSize().background(Color.Black).padding(64.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text("Add playlist", fontSize = 32.sp)
         Spacer(Modifier.height(24.dp))
-        OutlinedTextField(text, { text = it }, label = { Text("M3U playlist URL") }, singleLine = true,
+        OutlinedTextField(name, { name = it }, label = { Text("Name (optional)") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(0.7f))
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(url, { url = it }, label = { Text("M3U playlist URL") }, singleLine = true,
             modifier = Modifier.fillMaxWidth(0.7f))
         Spacer(Modifier.height(16.dp))
-        Button(onClick = { onSave(text.trim()) }, enabled = !loading, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White)) { Text(if (loading) "Loading…" else "Load") }
-        error?.let { Spacer(Modifier.height(12.dp)); Text(it, color = Color.White) }
+        Column(Modifier.width(320.dp)) {
+            Row2("Add", false, null) { if (url.isNotBlank()) onAdd(name.trim(), url.trim()) }
+            if (canCancel) Row2("Cancel", false, null) { onCancel() }
+        }
     }
 }
 
 @Composable
-fun PlayerScreen(channels: List<Channel>, prefs: android.content.SharedPreferences, deepLink: String?, onReset: () -> Unit) {
+fun StatusScreen(loading: Boolean, error: String?, onRetry: () -> Unit, onAdd: () -> Unit, onRemove: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(Color.Black).padding(64.dp),
+        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        if (loading) Text("Loading playlist…", fontSize = 24.sp)
+        else {
+            Text(error ?: "Nothing to show", fontSize = 20.sp)
+            Spacer(Modifier.height(24.dp))
+            Column(Modifier.width(320.dp)) {
+                Row2("Retry", false, null) { onRetry() }
+                Row2("Add playlist", false, null) { onAdd() }
+                Row2("Remove this playlist", false, null) { onRemove() }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun PlayerScreen(
+    channels: List<Channel>, prefs: SharedPreferences, plIndex: Int, playlists: List<Playlist>, deepLink: String?,
+    onSelectPlaylist: (Int) -> Unit, onAddPlaylist: () -> Unit, onRemovePlaylist: (Int) -> Unit
+) {
     val ctx = LocalContext.current
     var favs by remember { mutableStateOf(prefs.getStringSet("favs", emptySet())!!.toSet()) }
     var recent by remember { mutableStateOf(prefs.getString("recent", "")!!.split("\n").filter { it.isNotBlank() }) }
-    var group by remember { mutableStateOf(if (favs.isNotEmpty()) "Favorites" else "All") }
     var query by remember { mutableStateOf("") }
-    var panel by remember { mutableStateOf(!prefs.contains("last")) }
-    var index by remember { mutableIntStateOf(prefs.getInt("last", 0).coerceIn(0, channels.lastIndex)) }
-    var banner by remember { mutableStateOf(false) }
-    val root = remember { FocusRequester() }
-    val panelFocus = remember { FocusRequester() }
+    val groupNames = remember(channels) { listOf("Search", "Recent", "Favorites", "All") + channels.map { it.group }.distinct() }
 
-    val groups = remember(channels) { listOf("Search", "Recent", "Favorites", "All") + channels.map { it.group }.distinct() }
-    val visible = remember(group, favs, recent, query, channels) {
-        when (group) {
-            "All" -> channels
-            "Favorites" -> channels.filter { it.url in favs }
-            "Recent" -> recent.mapNotNull { u -> channels.firstOrNull { it.url == u } }
-            "Search" -> if (query.isBlank()) emptyList() else channels.filter { it.name.contains(query, true) }
-            else -> channels.filter { it.group == group }
-        }
+    fun listFor(g: String) = filterChannels(g, channels, favs, recent, query)
+
+    val savedCtx = (prefs.getString("ctx_$plIndex", "All") ?: "All").let { if (it in groupNames) it else "All" }
+    var playingGroup by remember { mutableStateOf(savedCtx) }   // list the playing channel was picked from
+    var group by remember { mutableStateOf(savedCtx) }          // list currently shown in the pane
+    var queue by remember { mutableStateOf(listFor(savedCtx)) } // channels that Up/Down cycles through
+    var panel by remember { mutableStateOf(!prefs.contains("lasturl_$plIndex") && !prefs.contains("last_$plIndex")) }
+    var playingUrl by remember {
+        mutableStateOf(prefs.getString("lasturl_$plIndex", null)
+            ?: channels.getOrNull(prefs.getInt("last_$plIndex", 0))?.url ?: channels[0].url)
     }
-    val current = channels[index]
+    var banner by remember { mutableStateOf(false) }
+    var ping by remember { mutableIntStateOf(0) }
+    val activity = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
+    val root = remember { FocusRequester() }
+    var focusPending by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    // Filtering runs off the UI thread; search is debounced so typing / D-pad never waits on it.
+    val visible by produceState(listFor(group), group, favs, recent, query, channels) {
+        val g = group; val f = favs; val r = recent; val q = query
+        if (g == "Search") delay(150)
+        value = withContext(Dispatchers.Default) { filterChannels(g, channels, f, r, q) }
+    }
+    val current = remember(playingUrl, channels) { channels.firstOrNull { it.url == playingUrl } ?: channels[0] }
 
     val player = remember { ExoPlayer.Builder(ctx).build() }
     DisposableEffect(Unit) { onDispose { player.release() } }
-    LaunchedEffect(index) {
+    LaunchedEffect(current.url) {
         player.setMediaItem(MediaItem.fromUri(current.url)); player.prepare(); player.play()
         recent = (listOf(current.url) + recent.filter { it != current.url }).take(30)
-        prefs.edit().putInt("last", index).putString("recent", recent.joinToString("\n")).apply()
-        banner = true; kotlinx.coroutines.delay(3000); banner = false
+        prefs.edit().putString("lasturl_$plIndex", current.url).putString("recent", recent.joinToString("\n")).apply()
     }
+    LaunchedEffect(current.url, ping) { banner = true; delay(3000); banner = false }
     LaunchedEffect(deepLink) {
-        deepLink?.let { u -> channels.indexOfFirst { it.url == u }.takeIf { it >= 0 }?.let { index = it; panel = false } }
+        deepLink?.let { u -> channels.indexOfFirst { it.url == u }.takeIf { it >= 0 }?.let {
+            playingUrl = u; queue = channels; playingGroup = "All"; group = "All"; panel = false
+        } }
     }
     LaunchedEffect(favs, recent) {
         withContext(Dispatchers.IO) {
@@ -162,45 +304,83 @@ fun PlayerScreen(channels: List<Channel>, prefs: android.content.SharedPreferenc
             HomeChannels.sync(ctx, "recent", "Recently Watched", recent.mapNotNull { u -> channels.firstOrNull { it.url == u } })
         }
     }
+
+    // Pane auto-closes after 5s without any key press / typing.
+    // Key presses / typing send a signal (no recomposition); each signal restarts the 5s countdown.
+    LaunchedEffect(query) { activity.tryEmit(Unit) }
     LaunchedEffect(panel) {
-        kotlinx.coroutines.delay(80)
-        runCatching { if (panel) panelFocus.requestFocus() else root.requestFocus() }
+        if (panel) activity.onStart { emit(Unit) }.collectLatest { delay(5000); panel = false }
+    }
+    // If the user browsed another list, keep that selection 5s after the pane is gone, then snap back.
+    LaunchedEffect(panel, group, playingGroup) {
+        if (!panel && group != playingGroup) { delay(5000); group = playingGroup }
+    }
+    LaunchedEffect(group) { listState.scrollToItem(0) }
+    LaunchedEffect(panel) {
+        if (panel) {
+            focusPending = true
+            val i = visible.indexOfFirst { it.url == current.url }
+            if (i >= 0) listState.scrollToItem(i)   // the row then focuses itself when it is composed
+        } else root.requestWhenReady()
     }
     BackHandler(enabled = panel) { panel = false }
 
-    fun zap(d: Int) { index = (index + d + channels.size) % channels.size }
+    val focusOnChannel = visible.any { it.url == current.url }
+
+    fun zap(d: Int) {
+        val q = if (queue.any { it.url == current.url }) queue else channels
+        val i = q.indexOfFirst { it.url == current.url }
+        val n = q[(i + d + q.size) % q.size]
+        playingUrl = n.url
+    }
     fun fav(url: String) { toggleFav(prefs, url, favs) { favs = it } }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)
-        .then(if (!panel) Modifier.focusRequester(root).focusable() else Modifier)
-        .onKeyEvent { e ->
-            if (e.type != KeyEventType.KeyDown || panel) return@onKeyEvent false
-            when (e.nativeKeyEvent.keyCode) {
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU,
-                KeyEvent.KEYCODE_DPAD_LEFT -> { panel = true; true }
-                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_UP -> { zap(-1); true }
-                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_DOWN -> { zap(1); true }
-                KeyEvent.KEYCODE_STAR, KeyEvent.KEYCODE_BOOKMARK -> { fav(current.url); banner = true; true }
-                else -> false
-            }
-        }) {
-        AndroidView(factory = { PlayerView(it).apply { useController = false; this.player = player } },
-            modifier = Modifier.fillMaxSize())
+    // The video layer never changes: constant parent, constant modifiers, never re-parented.
+    // Key handling and all overlays are separate siblings above it.
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        VideoSurface(player)
+
+        if (!panel) Box(Modifier.fillMaxSize().focusRequester(root).focusable()
+            .onKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown || panel) return@onKeyEvent false
+                when (e.nativeKeyEvent.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU,
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { panel = true; true }
+                    KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_UP -> { zap(-1); true }
+                    KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_DOWN -> { zap(1); true }
+                    KeyEvent.KEYCODE_STAR, KeyEvent.KEYCODE_BOOKMARK -> { fav(current.url); ping++; true }
+                    else -> false
+                }
+            })
 
         if (banner && !panel) Row(Modifier.align(Alignment.BottomStart).fillMaxWidth()
             .background(Color(0xCC000000)).padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${index + 1}", fontSize = 28.sp, modifier = Modifier.padding(end = 20.dp))
+            val num = (queue.indexOfFirst { it.url == current.url }.takeIf { it >= 0 } ?: channels.indexOfFirst { it.url == current.url }) + 1
+            Text("$num", fontSize = 28.sp, modifier = Modifier.padding(end = 20.dp))
             Text(current.name, fontSize = 24.sp, modifier = Modifier.weight(1f))
+            Text(playingGroup, fontSize = 14.sp, color = Color.Gray, modifier = Modifier.padding(end = 16.dp))
             if (current.url in favs) Text("★", fontSize = 28.sp, color = Color.White)
         }
 
-        if (panel) Row(Modifier.fillMaxSize().background(Color.Black)) {
-            LazyColumn(Modifier.width(220.dp).fillMaxHeight().padding(12.dp)) {
-                items(groups) { g -> Row2(if (g == "Favorites") "★ Favorites (${favs.size})" else g, g == group, null,
-                    focusRequester = if (g == group) panelFocus else null) { group = g } }
-                item { Row2("Change playlist", false, null) { onReset() } }
+        if (panel) Row(Modifier.fillMaxSize().background(Color.Black)
+            .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) activity.tryEmit(Unit); false }
+            .onFocusChanged { if (it.hasFocus) focusPending = false }) {
+            // Playlists
+            LazyColumn(Modifier.width(170.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
+                itemsIndexed(playlists, key = { i, _ -> i }) { i, p ->
+                    Row2(p.name, i == plIndex, null, onLong = { onRemovePlaylist(i) }) { if (i != plIndex) onSelectPlaylist(i) }
+                }
+                item { Row2("+ Add playlist", false, null) { onAddPlaylist() } }
             }
-            Column(Modifier.width(420.dp).fillMaxHeight().padding(12.dp)) {
+            // Lists
+            LazyColumn(Modifier.width(200.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
+                items(groupNames, key = { it }) { g ->
+                    Row2(if (g == "Favorites") "★ Favorites (${favs.size})" else g, g == group, null,
+                        autoFocus = focusPending && !focusOnChannel && g == group) { group = g }
+                }
+            }
+            // Channels
+            Column(Modifier.width(360.dp).fillMaxHeight().padding(12.dp)) {
                 if (group == "Search") OutlinedTextField(query, { query = it }, singleLine = true,
                     label = { Text("Search channels") }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
                 if (visible.isEmpty()) Text(
@@ -208,47 +388,64 @@ fun PlayerScreen(channels: List<Channel>, prefs: android.content.SharedPreferenc
                         "Recent" -> "Nothing watched yet."
                         "Search" -> if (query.isBlank()) "Type to search." else "No matches."
                         else -> "Empty" }, color = Color.Gray, modifier = Modifier.padding(12.dp))
-                LazyColumn {
-                    items(visible) { ch ->
-                        Row2((if (ch.url in favs) "★ " else "") + ch.name, ch == current, ch.logo,
-                            onLong = { fav(ch.url) }) { index = channels.indexOf(ch); panel = false }
+                LazyColumn(Modifier.focusRestorer(), state = listState) {
+                    items(visible, key = { it.url }) { ch ->
+                        Row2((if (ch.url in favs) "★ " else "") + ch.name, ch.url == current.url, ch.logo,
+                            onLong = { fav(ch.url) },
+                            autoFocus = focusPending && focusOnChannel && ch.url == current.url) {
+                            playingUrl = ch.url
+                            queue = visible; playingGroup = group
+                            prefs.edit().putString("ctx_$plIndex", if (group == "Search") "All" else group).apply()
+                            panel = false
+                        }
                     }
                 }
             }
-            Column(Modifier.weight(1f).padding(32.dp)) {
-                Text(current.name, fontSize = 28.sp)
+            // Info
+            Column(Modifier.weight(1f).padding(24.dp)) {
+                Text(current.name, fontSize = 22.sp, maxLines = 2)
                 Text(current.group, color = Color.Gray)
-                Spacer(Modifier.height(16.dp))
-                Button(onClick = { fav(current.url) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A), contentColor = Color.White)) {
-                    Text(if (current.url in favs) "★ Remove from favorites" else "☆ Add to favorites")
-                }
-                Spacer(Modifier.height(16.dp))
-                Text("OK: play  •  Long-press OK: toggle favorite\nWhile watching: UP/DOWN or CH+/CH− to zap, ★ to favorite",
-                    color = Color.Gray, fontSize = 14.sp)
+                Spacer(Modifier.height(12.dp))
+                Row2(if (current.url in favs) "★ Remove favorite" else "☆ Add favorite", false, null) { fav(current.url) }
+                Spacer(Modifier.height(12.dp))
+                Text("OK: play\nLong-press OK: favorite channel / remove playlist\nWhile watching: ▲▼ zap inside the current list",
+                    color = Color.Gray, fontSize = 12.sp)
             }
         }
     }
 }
 
-private fun toggleFav(p: android.content.SharedPreferences, url: String, cur: Set<String>, set: (Set<String>) -> Unit) {
+private fun toggleFav(p: SharedPreferences, url: String, cur: Set<String>, set: (Set<String>) -> Unit) {
     val n = if (url in cur) cur - url else cur + url
     p.edit().putStringSet("favs", n).apply(); set(n)
 }
 
+private val FocusBg = Color(0xFF333333)
+private val SelectedBg = Color(0xFF1C1C1C)
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun Row2(label: String, selected: Boolean, logo: String?, onLong: (() -> Unit)? = null, focusRequester: FocusRequester? = null, onClick: () -> Unit) {
+fun Row2(label: String, selected: Boolean, logo: String?, onLong: (() -> Unit)? = null,
+         autoFocus: Boolean = false, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
+    val fr = remember { FocusRequester() }
+    if (autoFocus) LaunchedEffect(Unit) { fr.requestWhenReady() }
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp))
-        .background(if (focused) Color(0xFF333333) else if (selected) Color(0xFF1C1C1C) else Color.Transparent)
+        .drawBehind { drawRect(if (focused) FocusBg else if (selected) SelectedBg else Color.Transparent) }
         .onFocusChanged { focused = it.isFocused }
         .onPreviewKeyEvent { e ->
             if (onLong != null && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_STAR) { onLong(); true } else false
         }
-        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+        .focusRequester(fr)
         .combinedClickable(onClick = onClick, onLongClick = onLong).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (logo != null) AsyncImage(logo, null, Modifier.size(36.dp).padding(end = 8.dp))
         Text(label, maxLines = 1, color = Color.White)
     }
+}
+
+@Composable
+fun VideoSurface(exo: ExoPlayer) {
+    AndroidView(factory = { PlayerView(it).apply { useController = false; player = exo } },
+        modifier = Modifier.fillMaxSize())
 }
