@@ -4,14 +4,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -131,6 +127,22 @@ fun savePlaylists(p: SharedPreferences, l: List<Playlist>) {
     p.edit().putString("playlists", l.joinToString("\n") {
         it.name.replace(Regex("[\t\n]"), " ") + "\t" + it.url.trim()
     }).remove("url").apply()
+}
+
+/** Remembers each favourite's name/logo so the Favorites tab can list favourites from every playlist. */
+fun loadFavInfo(p: SharedPreferences): Map<String, Channel> {
+    val m = LinkedHashMap<String, Channel>()
+    for (line in (p.getString("favinfo", "") ?: "").lines()) {
+        val f = line.split("\t")
+        if (f.size >= 3 && f[0].isNotBlank()) m[f[0]] = Channel(f[1], f[0], f[2], f.getOrNull(3)?.ifBlank { null })
+    }
+    return m
+}
+
+fun saveFavInfo(p: SharedPreferences, m: Map<String, Channel>) {
+    p.edit().putString("favinfo", m.values.joinToString("\n") {
+        listOf(it.url, it.name, it.group, it.logo ?: "").joinToString("\t") { s -> s.replace(Regex("[\t\n\r]"), " ") }
+    }).apply()
 }
 
 private const val SIX_HOURS = 6L * 60 * 60 * 1000
@@ -313,13 +325,15 @@ fun PlayerScreen(
 ) {
     val ctx = LocalContext.current
     var favs by remember { mutableStateOf(prefs.getStringSet("favs", emptySet())!!.toSet()) }
+    var favChannels by remember { mutableStateOf(loadFavInfo(prefs)) }
+    val allFavs = favChannels.values.filter { it.url in favs }
     var recent by remember { mutableStateOf(prefs.getString("recent", "")!!.split("\n").filter { it.isNotBlank() }) }
     var query by remember { mutableStateOf("") }
-    val groupNames = remember(channels) { listOf("Search", "Recent", "Favorites", "All") + channels.map { it.group }.distinct() }
+    val groupNames = remember(channels) { listOf("Search", "Recent", "All") + channels.map { it.group }.distinct() }
 
-    fun listFor(g: String) = filterChannels(g, channels, favs, recent, query)
+    fun listFor(g: String) = if (g == "Favorites") allFavs else filterChannels(g, channels, favs, recent, query)
 
-    val savedCtx = remember(groupNames) { (prefs.getString("ctx_$plIndex", "All") ?: "All").let { if (it in groupNames) it else "All" } }
+    val savedCtx = remember(groupNames) { (prefs.getString("ctx_$plIndex", "All") ?: "All").let { if (it in groupNames || it == "Favorites") it else "All" } }
     var playingGroup by remember { mutableStateOf(savedCtx) }   // list the playing channel was picked from
     var group by remember { mutableStateOf(savedCtx) }          // list currently shown in the pane
     var queue by remember { mutableStateOf(listFor(savedCtx)) } // channels that Up/Down cycles through
@@ -338,15 +352,28 @@ fun PlayerScreen(
 
     // Filtering runs off the UI thread; search is debounced so typing / D-pad never waits on it.
     val firstList = remember { listFor(group) }                // evaluated once, not on every recomposition
-    val favKey = if (group == "Favorites") favs else null      // re-filter only when this list's inputs change
+    val favKey = if (group == "Favorites") allFavs else null      // re-filter only when this list's inputs change
     val recentKey = if (group == "Recent") recent else null
     val queryKey = if (group == "Search") query else null
     val visible by produceState(firstList, group, favKey, recentKey, queryKey, channels) {
         val g = group; val f = favs; val r = recent; val q = query
         if (g == "Search") delay(150)
-        value = withContext(Dispatchers.Default) { filterChannels(g, channels, f, r, q) }
+        value = if (g == "Favorites") allFavs else withContext(Dispatchers.Default) { filterChannels(g, channels, f, r, q) }
     }
-    val current = remember(playingUrl, channels) { channels.firstOrNull { it.url == playingUrl } ?: channels[0] }
+    val lookup = remember(channels, favChannels) {
+        HashMap<String, Channel>().also { m -> favChannels.forEach { (u, c) -> m[u] = c }; channels.forEach { m[it.url] = it } }
+    }
+    val current = remember(playingUrl, lookup) { lookup[playingUrl] ?: channels[0] }
+    LaunchedEffect(channels, favs) {   // remember each favourite's details so the Favorites tab works across playlists
+        val updated = withContext(Dispatchers.Default) {
+            val byUrl = channels.associateBy { it.url }
+            val m = LinkedHashMap<String, Channel>()
+            for ((u, c) in favChannels) if (u in favs) m[u] = byUrl[u] ?: c
+            for (c in channels) if (c.url in favs && c.url !in m) m[c.url] = c
+            m
+        }
+        if (updated != favChannels) { favChannels = updated; saveFavInfo(prefs, updated) }
+    }
 
     val player = remember { buildPlayer(ctx) }
     DisposableEffect(Unit) { onDispose { player.release() } }
@@ -372,20 +399,21 @@ fun PlayerScreen(
     LaunchedEffect(current.url, ping) { banner = true; delay(3500); banner = false; delay(300); previewUrl = null }
     LaunchedEffect(current.url, panel) { previewUrl = null }
     LaunchedEffect(deepLink) {
-        deepLink?.let { u -> channels.indexOfFirst { it.url == u }.takeIf { it >= 0 }?.let {
+        deepLink?.let { u -> if (lookup.containsKey(u)) {
             playingUrl = u; queue = channels; playingGroup = "All"; group = "All"; panel = false
         } }
     }
-    val lastSynced = remember { arrayOfNulls<List<String>>(2) }
-    LaunchedEffect(favs, recent) {
-        delay(6000)   // debounce: while zapping this restarts, so the home rows are written once you settle
+    val lastSynced = remember { arrayOfNulls<List<String>>(3) }
+    LaunchedEffect(favs, recent, favChannels) {
+        delay(6000)   // debounce: while zapping this restarts, so the home screen is written once you settle
         withContext(Dispatchers.IO) {
-            val favList = channels.filter { it.url in favs }.take(20)
-            val byUrl = channels.associateBy { it.url }
-            val recentList = recent.mapNotNull { byUrl[it] }.take(20)
-            val fk = favList.map { it.url }; val rk = recentList.map { it.url }
-            if (fk != lastSynced[0]) { HomeChannels.sync(ctx, "fav", "My Favorites", favList); lastSynced[0] = fk }
-            if (rk != lastSynced[1]) { HomeChannels.sync(ctx, "recent", "Recently Watched", recentList); lastSynced[1] = rk }
+            val favRow = allFavs.take(20)
+            val recentRow = recent.mapNotNull { lookup[it] }.take(20)
+            val fk = favRow.map { it.url }; val rk = recentRow.map { it.url }
+            if (fk != lastSynced[0]) { HomeChannels.sync(ctx, "fav", "My Favorites", favRow); lastSynced[0] = fk }
+            if (rk != lastSynced[1]) { HomeChannels.sync(ctx, "recent", "Recently Watched", recentRow); lastSynced[1] = rk }
+            val wk = recentRow.take(10).map { it.url }
+            if (wk != lastSynced[2]) { HomeChannels.syncWatchNext(ctx, recentRow.take(10)); lastSynced[2] = wk }
         }
     }
 
@@ -464,7 +492,7 @@ fun PlayerScreen(
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(150))
         ) {
-            val shown = channels.firstOrNull { it.url == previewUrl } ?: current
+            val shown = previewUrl?.let { lookup[it] } ?: current
             val previewing = shown.url != current.url
             val q = if (queue.any { it.url == current.url }) queue else channels
             val num = q.indexOfFirst { it.url == shown.url } + 1
@@ -484,12 +512,16 @@ fun PlayerScreen(
         Row(Modifier.fillMaxSize().background(Color.Black)
             .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) activity.tryEmit(Unit); false }
             .onFocusChanged { if (it.hasFocus) focusPending = false }) {
-            // Playlists
+            // Favorites + Playlists
             LazyColumn(Modifier.width(170.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
+                item(key = "favorites") {
+                    Row2("★ Favorites (${allFavs.size})", group == "Favorites", null,
+                        autoFocus = focusPending && !focusOnChannel && group == "Favorites") { group = "Favorites" }
+                }
                 itemsIndexed(playlists, key = { i, _ -> i }) { i, p ->
                     Row2(p.name, i == plIndex, null, onLong = { onRemovePlaylist(i) }) { if (i != plIndex) onSelectPlaylist(i) }
                 }
-                item { Row2("+ Add playlist", false, null) { onAddPlaylist() } }
+                item(key = "add") { Row2("+ Add playlist", false, null) { onAddPlaylist() } }
             }
             // Lists
             LazyColumn(Modifier.width(200.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {

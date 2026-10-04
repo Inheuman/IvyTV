@@ -10,8 +10,9 @@ import android.os.Build
 import androidx.tvprovider.media.tv.PreviewChannel
 import androidx.tvprovider.media.tv.PreviewProgram
 import androidx.tvprovider.media.tv.TvContractCompat
+import androidx.tvprovider.media.tv.WatchNextProgram
 
-/** Publishes rows ("Favorites", "Recently watched") on the Android TV home screen. */
+/** Publishes rows ("Favorites", "Recently watched") and "Play next" cards on the Android TV home screen. */
 object HomeChannels {
     fun sync(ctx: Context, key: String, title: String, list: List<Channel>) {
         if (Build.VERSION.SDK_INT < 26) return
@@ -40,6 +41,27 @@ object HomeChannels {
         } catch (e: Exception) {
             prefs.edit().remove("home_$key").apply() // channel was removed by user; recreate next time
         }
+    }
+
+    /** "Play next" / "Continue watching" cards, like YouTube and other apps: your most recently watched channels. */
+    fun syncWatchNext(ctx: Context, list: List<Channel>) {
+        if (Build.VERSION.SDK_INT < 26) return
+        try {
+            val cr = ctx.contentResolver
+            cr.delete(TvContractCompat.WatchNextPrograms.CONTENT_URI, null, null)
+            val now = System.currentTimeMillis()
+            list.take(10).forEachIndexed { i, c ->
+                val b = WatchNextProgram.Builder()
+                    .setType(TvContractCompat.WatchNextPrograms.TYPE_CLIP)
+                    .setWatchNextType(TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
+                    .setLastEngagementTimeUtcMillis(now - i * 1000L)
+                    .setTitle(c.name).setDescription(c.group)
+                    .setPosterArtAspectRatio(TvContractCompat.WatchNextPrograms.ASPECT_RATIO_1_1)
+                    .setIntentUri(Uri.parse("tviptv://play?u=" + Uri.encode(c.url)))
+                c.logo?.let { b.setPosterArtUri(Uri.parse(it)) }
+                cr.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, b.build().toContentValues())
+            }
+        } catch (e: Exception) { }
     }
 
     private fun logo(): Bitmap {
