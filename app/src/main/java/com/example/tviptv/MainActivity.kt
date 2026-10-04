@@ -6,8 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.LinearEasing
@@ -477,8 +475,8 @@ if (shown.url in favs) Text("★", fontSize = 28.sp, color = Color.White)
 }
 
 AnimatedVisibility(visible = panel,
-enter = fadeIn(tween(90, easing = LinearOutSlowInEasing)),
-exit = fadeOut(tween(120, easing = FastOutLinearInEasing))) {
+enter = fadeIn(tween(150)),
+exit = fadeOut(tween(150))) {
 Row(Modifier.fillMaxSize().background(Color.Black)
 .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) activity.tryEmit(Unit); false }
 .onFocusChanged { if (it.hasFocus) focusPending = false }) {
