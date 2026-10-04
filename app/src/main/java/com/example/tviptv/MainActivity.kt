@@ -69,9 +69,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class Channel(val name: String, val url: String, val group: String, val logo: String?)
 data class Playlist(val name: String, val url: String)
@@ -205,6 +209,7 @@ val prefs = remember { ctx.getSharedPreferences("iptv", Context.MODE_PRIVATE) }
 var playlists by remember { mutableStateOf(loadPlaylists(prefs)) }
 var active by remember { mutableIntStateOf(prefs.getInt("active", 0).coerceIn(0, maxOf(0, playlists.lastIndex))) }
 var adding by remember { mutableStateOf(false) }
+var editIndex by remember { mutableStateOf<Int?>(null) }
 var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
 var error by remember { mutableStateOf<String?>(null) }
 var loading by remember { mutableStateOf(false) }
@@ -221,6 +226,32 @@ prefs.edit().putInt("active", active).apply()
 fun remove(i: Int) {
 val l = playlists.toMutableList().also { it.removeAt(i) }
 commit(l, if (active > i) active - 1 else if (active == i) 0 else active)
+}
+
+// Save an edited playlist. If the link changed, resume info moves with it and the old downloaded copy is dropped.
+fun editPlaylist(i: Int, newName: String, newUrl: String) {
+val old = playlists.getOrNull(i) ?: return
+if (newUrl != old.url && playlists.count { it.url == old.url } == 1) {
+val oh = old.url.hashCode(); val nh = newUrl.hashCode()
+val e = prefs.edit()
+prefs.getString("lasturl_$oh", null)?.let { e.putString("lasturl_$nh", it) }
+prefs.getString("ctx_$oh", null)?.let { e.putString("ctx_$nh", it) }
+e.remove("lasturl_$oh").remove("ctx_$oh").remove("fetched_$oh").apply()
+File(ctx.filesDir, "pl_$oh.m3u").delete()
+cache.remove(old.url)
+}
+commit(playlists.toMutableList().also { it[i] = Playlist(newName.ifBlank { old.name }, newUrl) }, active)
+}
+
+// Manual refresh from Settings: swaps the list in without interrupting playback. True only if a fresh copy was downloaded.
+suspend fun refreshActive(): Boolean {
+val url = activePl?.url ?: return false
+val key = "fetched_${url.hashCode()}"
+val before = prefs.getLong(key, 0L)
+val list = runCatching { loadChannels(ctx, prefs, url, force = true) }.getOrNull() ?: return false
+val ok = list.isNotEmpty() && prefs.getLong(key, 0L) > before
+if (ok) { cache[url] = list; if (list != channels) channels = list }
+return ok
 }
 
 LaunchedEffect(activePl?.url, reload) {
@@ -248,28 +279,42 @@ runCatching { loadChannels(ctx, prefs, url, force = true) }.getOrNull()
 }
 
 when {
+editIndex != null && playlists.getOrNull(editIndex!!) != null -> {
+val i = editIndex!!
+val p = playlists[i]
+AddPlaylistScreen(canCancel = true, onCancel = { editIndex = null },
+title = "Edit playlist", initialName = p.name, initialUrl = p.url, actionLabel = "Save") { name, url ->
+editPlaylist(i, name, url); editIndex = null
+}
+}
 adding || playlists.isEmpty() -> AddPlaylistScreen(canCancel = playlists.isNotEmpty(), onCancel = { adding = false }) { name, url ->
 commit(playlists + Playlist(name.ifBlank { "Playlist ${playlists.size + 1}" }, url), playlists.size)
 adding = false
 }
-channels.isEmpty() -> StatusScreen(loading, error, { reload++ }, { adding = true }, { remove(active) })
+channels.isEmpty() -> StatusScreen(loading, error, { reload++ }, { adding = true }, { editIndex = active }, { remove(active) })
 else -> key(activePl!!.url) {
 PlayerScreen(channels, prefs, active, playlists, deepLink,
 onSelectPlaylist = { i -> commit(playlists, i) },
 onAddPlaylist = { adding = true },
-onRemovePlaylist = { i -> remove(i) })
+onRemovePlaylist = { i -> remove(i) },
+onEditPlaylist = { i -> editIndex = i },
+onRefresh = { refreshActive() })
 }
 }
 }
 
 @Composable
-fun AddPlaylistScreen(canCancel: Boolean, onCancel: () -> Unit, onAdd: (String, String) -> Unit) {
-var name by remember { mutableStateOf("") }
-var url by remember { mutableStateOf("") }
+fun AddPlaylistScreen(
+    canCancel: Boolean, onCancel: () -> Unit,
+    title: String = "Add playlist", initialName: String = "", initialUrl: String = "", actionLabel: String = "Add",
+    onAdd: (String, String) -> Unit
+) {
+var name by remember { mutableStateOf(initialName) }
+var url by remember { mutableStateOf(initialUrl) }
 BackHandler(enabled = canCancel) { onCancel() }
 Column(Modifier.fillMaxSize().background(Color.Black).padding(64.dp),
 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-Text("Add playlist", fontSize = 32.sp)
+Text(title, fontSize = 32.sp)
 Spacer(Modifier.height(24.dp))
 OutlinedTextField(name, { name = it }, label = { Text("Name (optional)") }, singleLine = true,
 modifier = Modifier.fillMaxWidth(0.7f))
@@ -278,14 +323,14 @@ OutlinedTextField(url, { url = it }, label = { Text("M3U playlist URL") }, singl
 modifier = Modifier.fillMaxWidth(0.7f))
 Spacer(Modifier.height(16.dp))
 Column(Modifier.width(320.dp)) {
-Row2("Add", false, null) { if (url.isNotBlank()) onAdd(name.trim(), url.trim()) }
+Row2(actionLabel, false, null) { if (url.isNotBlank()) onAdd(name.trim(), url.trim()) }
 if (canCancel) Row2("Cancel", false, null) { onCancel() }
 }
 }
 }
 
 @Composable
-fun StatusScreen(loading: Boolean, error: String?, onRetry: () -> Unit, onAdd: () -> Unit, onRemove: () -> Unit) {
+fun StatusScreen(loading: Boolean, error: String?, onRetry: () -> Unit, onAdd: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit) {
 Column(Modifier.fillMaxSize().background(Color.Black).padding(64.dp),
 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
 if (loading) Text("Loading playlist…", fontSize = 24.sp)
@@ -295,33 +340,92 @@ Spacer(Modifier.height(24.dp))
 Column(Modifier.width(320.dp)) {
 Row2("Retry", false, null) { onRetry() }
 Row2("Add playlist", false, null) { onAdd() }
+Row2("Edit playlist link", false, null) { onEdit() }
 Row2("Remove this playlist", false, null) { onRemove() }
 }
 }
 }
 }
 
+/** Clock for the pane: 12-hour, no seconds, no AM/PM. Wakes once per minute. */
+@Composable
+fun ClockText(modifier: Modifier = Modifier) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(60_000L - now % 60_000L)
+        }
+    }
+    val fmt = remember { SimpleDateFormat("h:mm", Locale.getDefault()) }
+    Text(fmt.format(Date(now)), fontSize = 22.sp, modifier = modifier)
+}
+
+/** Settings view (opened from the left column, next to the playlists). Removing always asks first; Cancel is focused by default. */
+@Composable
+fun SettingsPanel(
+    modifier: Modifier, playlists: List<Playlist>, active: Int, confirm: Int?,
+    onRefresh: suspend () -> Boolean, onEdit: () -> Unit, onAskRemove: (Int) -> Unit,
+    onCancel: () -> Unit, onConfirm: (Int) -> Unit
+) {
+    val target = confirm?.let { playlists.getOrNull(it) }
+    Column(modifier) {
+        if (confirm != null && target != null) {
+            var armed by remember(confirm) { mutableStateOf(false) }
+            LaunchedEffect(confirm) { delay(600); armed = true }   // ignores the OK press still being held from the long-press
+            Text("Remove \"${target.name}\"?", fontSize = 20.sp, modifier = Modifier.padding(12.dp))
+            Text("Only this playlist link is removed from the app.", color = Color.Gray, fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 12.dp))
+            Spacer(Modifier.height(12.dp))
+            Row2("Cancel", false, null, autoFocus = true) { if (armed) onCancel() }
+            Row2("Remove", false, null) { if (armed) onConfirm(confirm) }
+        } else {
+            val scope = rememberCoroutineScope()
+            var status by remember { mutableStateOf<String?>(null) }
+            Text("Settings", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
+            Text(playlists.getOrNull(active)?.name ?: "", fontSize = 20.sp, modifier = Modifier.padding(horizontal = 12.dp))
+            status?.let { Text(it, color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+            Spacer(Modifier.height(12.dp))
+            Row2("Refresh playlist now", false, null) {
+                scope.launch {
+                    status = "Refreshing…"
+                    status = if (onRefresh()) "Playlist updated" else "Couldn't refresh - using the saved copy"
+                }
+            }
+            Row2("Edit playlist link", false, null) { onEdit() }
+            Row2("Remove this playlist…", false, null) { onAskRemove(active) }
+            Spacer(Modifier.height(16.dp))
+            Text("Tip: hold OK on a playlist in the left column to remove it.", color = Color.Gray, fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 12.dp))
+        }
+    }
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PlayerScreen(
 channels: List<Channel>, prefs: SharedPreferences, plIndex: Int, playlists: List<Playlist>, deepLink: String?,
-onSelectPlaylist: (Int) -> Unit, onAddPlaylist: () -> Unit, onRemovePlaylist: (Int) -> Unit
+onSelectPlaylist: (Int) -> Unit, onAddPlaylist: () -> Unit, onRemovePlaylist: (Int) -> Unit, onEditPlaylist: (Int) -> Unit,
+    onRefresh: suspend () -> Boolean
 ) {
 val ctx = LocalContext.current
 var favs by remember { mutableStateOf(prefs.getStringSet("favs", emptySet())!!.toSet()) }
 var recent by remember { mutableStateOf(prefs.getString("recent", "")!!.split("\n").filter { it.isNotBlank() }) }
 var query by remember { mutableStateOf("") }
-    val groupNames = remember(channels) { listOf("Search", "Recent", "Favorites", "All") + channels.map { it.group }.distinct() }
+var confirmRemove by remember { mutableStateOf<Int?>(null) }
+var settingsOpen by remember { mutableStateOf(false) }
+    val pk = remember { (playlists.getOrNull(plIndex)?.url ?: "").hashCode() }   // saved state follows the playlist, not its position
+    val groupNames = remember(channels) { (listOf("Search", "Recent", "Favorites", "All") + channels.map { it.group }).distinct() }
 
     fun listFor(g: String) = filterChannels(g, channels, favs, recent, query)
 
-    val savedCtx = remember(groupNames) { (prefs.getString("ctx_$plIndex", "All") ?: "All").let { if (it in groupNames) it else "All" } }
+    val savedCtx = remember(groupNames) { (prefs.getString("ctx_$pk", null) ?: prefs.getString("ctx_$plIndex", null) ?: "All").let { if (it in groupNames) it else "All" } }
 var playingGroup by remember { mutableStateOf(savedCtx) }   // list the playing channel was picked from
 var group by remember { mutableStateOf(savedCtx) }          // list currently shown in the pane
 var queue by remember { mutableStateOf(listFor(savedCtx)) } // channels that Up/Down cycles through
-var panel by remember { mutableStateOf(!prefs.contains("lasturl_$plIndex") && !prefs.contains("last_$plIndex")) }
+var panel by remember { mutableStateOf(!prefs.contains("lasturl_$pk") && !prefs.contains("lasturl_$plIndex") && !prefs.contains("last_$plIndex")) }
 var playingUrl by remember {
-mutableStateOf(prefs.getString("lasturl_$plIndex", null)
+mutableStateOf(prefs.getString("lasturl_$pk", null) ?: prefs.getString("lasturl_$plIndex", null)
 ?: channels.getOrNull(prefs.getInt("last_$plIndex", 0))?.url ?: channels[0].url)
 }
 var banner by remember { mutableStateOf(false) }
@@ -363,7 +467,7 @@ lastSwitch[0] = now
 if (rapid) delay(200)   // holding Up/Down: skip the channels you pass over
 player.setMediaItem(MediaItem.fromUri(current.url)); player.prepare(); player.play()
 recent = (listOf(current.url) + recent.filter { it != current.url }).take(30)
-prefs.edit().putString("lasturl_$plIndex", current.url).putString("recent", recent.joinToString("\n")).apply()
+prefs.edit().putString("lasturl_$pk", current.url).putString("recent", recent.joinToString("\n")).apply()
 }
 LaunchedEffect(current.url, ping) { banner = true; delay(3500); banner = false; delay(300); previewUrl = null }
 LaunchedEffect(current.url, panel) { previewUrl = null }
@@ -404,6 +508,9 @@ if (i >= 0) listState.scrollToItem(i)   // the row then focuses itself when it i
 } else root.requestWhenReady()
 }
 BackHandler(enabled = panel) { panel = false }
+BackHandler(enabled = settingsOpen) { settingsOpen = false }
+BackHandler(enabled = confirmRemove != null) { confirmRemove = null }   // registered last = handled first
+LaunchedEffect(panel) { if (!panel) { settingsOpen = false; confirmRemove = null } }
 
 val focusOnChannel = remember(visible, current.url) { visible.any { it.url == current.url } }
 
@@ -480,13 +587,20 @@ exit = fadeOut(tween(150))) {
 Row(Modifier.fillMaxSize().background(Color.Black)
 .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) activity.tryEmit(Unit); false }
 .onFocusChanged { if (it.hasFocus) focusPending = false }) {
-            // Playlists
+// Playlists + Settings
 LazyColumn(Modifier.width(170.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
 itemsIndexed(playlists, key = { i, _ -> i }) { i, p ->
-Row2(p.name, i == plIndex, null, onLong = { onRemovePlaylist(i) }) { if (i != plIndex) onSelectPlaylist(i) }
+Row2(p.name, i == plIndex, null,
+onLong = { confirmRemove = i; settingsOpen = true }) { settingsOpen = false; if (i != plIndex) onSelectPlaylist(i) }
 }
-                item { Row2("+ Add playlist", false, null) { onAddPlaylist() } }
+item { Row2("+ Add playlist", false, null) { onAddPlaylist() } }
+item { Spacer(Modifier.height(8.dp)) }
+item { Row2("Settings", settingsOpen, null) { settingsOpen = true } }
 }
+if (settingsOpen) SettingsPanel(Modifier.width(560.dp).fillMaxHeight().padding(12.dp), playlists, plIndex, confirmRemove,
+onRefresh = onRefresh, onEdit = { onEditPlaylist(plIndex) }, onAskRemove = { confirmRemove = it },
+onCancel = { confirmRemove = null }, onConfirm = { i -> confirmRemove = null; settingsOpen = false; onRemovePlaylist(i) })
+else {
 // Lists
 LazyColumn(Modifier.width(200.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
 items(groupNames, key = { it }) { g ->
@@ -510,21 +624,22 @@ onLong = { fav(ch.url) },
 autoFocus = focusPending && focusOnChannel && ch.url == current.url) {
 playingUrl = ch.url
 queue = visible; playingGroup = group
-prefs.edit().putString("ctx_$plIndex", if (group == "Search") "All" else group).apply()
+prefs.edit().putString("ctx_$pk", if (group == "Search") "All" else group).apply()
 panel = false
 }
 }
 }
 }
+}
 // Info
-Column(Modifier.weight(1f).padding(24.dp)) {
+Box(Modifier.weight(1f).fillMaxHeight().padding(24.dp)) {
+ClockText(Modifier.align(Alignment.TopEnd))
+Column(Modifier.padding(top = 44.dp)) {
 Text(current.name, fontSize = 22.sp, maxLines = 2)
 Text(current.group, color = Color.Gray)
 Spacer(Modifier.height(12.dp))
 Row2(if (current.url in favs) "★ Remove favorite" else "☆ Add favorite", false, null) { fav(current.url) }
-Spacer(Modifier.height(12.dp))
-Text("OK: play\nLong-press OK: favorite channel / remove playlist\nWhile watching: ◀▶ switch channel, ▲▼ browse in the footer, OK for menu",
-color = Color.Gray, fontSize = 12.sp)
+}
 }
 }
 }
