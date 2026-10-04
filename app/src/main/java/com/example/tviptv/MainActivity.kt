@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity() {
         val d = i?.data
         deepLink = if (d?.host == "play") d.getQueryParameter("u") else null
     }
+    @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         read(intent)
@@ -144,7 +145,9 @@ class MainActivity : ComponentActivity() {
                 background = Color.Black, onBackground = Color.White, surface = Color.Black, onSurface = Color.White,
                 surfaceVariant = Color(0xFF1C1C1C), onSurfaceVariant = Color.Gray, outline = Color.Gray,
                 error = Color(0xFFBDBDBD), onError = Color.Black)) {
-                Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) { App(deepLink) }
+                CompositionLocalProvider(LocalBringIntoViewSpec provides QuickScroll) {
+                    Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) { App(deepLink) }
+                }
             }
         }
     }
@@ -294,6 +297,10 @@ fun PlayerScreen(
 
     val player = remember { ExoPlayer.Builder(ctx).build() }
     DisposableEffect(Unit) { onDispose { player.release() } }
+    LaunchedEffect(panel) {
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, panel).build()
+    }
     LaunchedEffect(current.url) {
         player.setMediaItem(MediaItem.fromUri(current.url)); player.prepare(); player.play()
         recent = (listOf(current.url) + recent.filter { it != current.url }).take(30)
@@ -427,6 +434,10 @@ private fun toggleFav(p: SharedPreferences, url: String, cur: Set<String>, set: 
     p.edit().putStringSet("favs", n).apply(); set(n)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+private val QuickScroll = object : BringIntoViewSpec {
+    override val scrollAnimationSpec: AnimationSpec<Float> = tween(durationMillis = 80, easing = LinearEasing)
+}
 private val FocusBg = Color(0xFF333333)
 private val SelectedBg = Color(0xFF1C1C1C)
 
