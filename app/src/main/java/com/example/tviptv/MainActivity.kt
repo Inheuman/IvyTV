@@ -1,6 +1,10 @@
 package com.example.tviptv
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -323,6 +327,7 @@ fun PlayerScreen(
             ?: channels.getOrNull(prefs.getInt("last_$plIndex", 0))?.url ?: channels[0].url)
     }
     var banner by remember { mutableStateOf(false) }
+    var previewUrl by remember { mutableStateOf<String?>(null) }
     var ping by remember { mutableIntStateOf(0) }
     val activity = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
     val root = remember { FocusRequester() }
@@ -362,7 +367,8 @@ fun PlayerScreen(
         recent = (listOf(current.url) + recent.filter { it != current.url }).take(30)
         prefs.edit().putString("lasturl_$plIndex", current.url).putString("recent", recent.joinToString("\n")).apply()
     }
-    LaunchedEffect(current.url, ping) { banner = true; delay(3000); banner = false }
+    LaunchedEffect(current.url, ping) { banner = true; delay(4000); banner = false; delay(300); previewUrl = null }
+    LaunchedEffect(current.url, panel) { previewUrl = null }
     LaunchedEffect(deepLink) {
         deepLink?.let { u -> channels.indexOfFirst { it.url == u }.takeIf { it >= 0 }?.let {
             playingUrl = u; queue = channels; playingGroup = "All"; group = "All"; panel = false
@@ -409,6 +415,11 @@ fun PlayerScreen(
         val n = q[(i + d + q.size) % q.size]
         playingUrl = n.url
     }
+    fun browse(d: Int) {
+        val q = if (queue.any { it.url == current.url }) queue else channels
+        val base = q.indexOfFirst { it.url == previewUrl }.takeIf { it >= 0 } ?: q.indexOfFirst { it.url == current.url }
+        previewUrl = q[(base + d + q.size) % q.size].url
+    }
     fun fav(url: String) { toggleFav(prefs, url, favs) { favs = it } }
 
     // The video layer never changes: constant parent, constant modifiers, never re-parented.
@@ -420,22 +431,42 @@ fun PlayerScreen(
             .onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown || panel) return@onKeyEvent false
                 when (e.nativeKeyEvent.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU,
-                    KeyEvent.KEYCODE_DPAD_LEFT -> { panel = true; true }
-                    KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_UP -> { zap(-1); true }
-                    KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_DOWN -> { zap(1); true }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        if (e.nativeKeyEvent.repeatCount == 0) {
+                            val target = previewUrl
+                            if (banner && target != null && target != current.url) { playingUrl = target; previewUrl = null }
+                            else panel = true
+                        }
+                        true
+                    }
+                    KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_LEFT -> { panel = true; true }
+                    KeyEvent.KEYCODE_CHANNEL_UP -> { zap(-1); true }
+                    KeyEvent.KEYCODE_CHANNEL_DOWN -> { zap(1); true }
+                    KeyEvent.KEYCODE_DPAD_UP -> { if (banner) browse(-1); ping++; true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { if (banner) browse(1); ping++; true }
                     KeyEvent.KEYCODE_STAR, KeyEvent.KEYCODE_BOOKMARK -> { fav(current.url); ping++; true }
                     else -> false
                 }
             })
 
-        if (banner && !panel) Row(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-            .background(Color(0xCC000000)).padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
-            val num = (queue.indexOfFirst { it.url == current.url }.takeIf { it >= 0 } ?: channels.indexOfFirst { it.url == current.url }) + 1
-            Text("$num", fontSize = 28.sp, modifier = Modifier.padding(end = 20.dp))
-            Text(current.name, fontSize = 24.sp, modifier = Modifier.weight(1f))
-            Text(playingGroup, fontSize = 14.sp, color = Color.Gray, modifier = Modifier.padding(end = 16.dp))
-            if (current.url in favs) Text("★", fontSize = 28.sp, color = Color.White)
+        AnimatedVisibility(
+            visible = banner && !panel,
+            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(),
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(150))
+        ) {
+            val shown = channels.firstOrNull { it.url == previewUrl } ?: current
+            val previewing = shown.url != current.url
+            val q = if (queue.any { it.url == current.url }) queue else channels
+            val num = q.indexOfFirst { it.url == shown.url } + 1
+            Row(Modifier.fillMaxWidth().background(Color(0xCC000000)).padding(24.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("$num", fontSize = 28.sp, modifier = Modifier.padding(end = 20.dp))
+                Text(shown.name, fontSize = 24.sp, modifier = Modifier.weight(1f))
+                Text(if (previewing) "OK to watch" else playingGroup, fontSize = 14.sp, color = Color.Gray,
+                    modifier = Modifier.padding(end = 16.dp))
+                if (shown.url in favs) Text("★", fontSize = 28.sp, color = Color.White)
+            }
         }
 
         AnimatedVisibility(visible = panel,
@@ -487,7 +518,7 @@ fun PlayerScreen(
                 Spacer(Modifier.height(12.dp))
                 Row2(if (current.url in favs) "★ Remove favorite" else "☆ Add favorite", false, null) { fav(current.url) }
                 Spacer(Modifier.height(12.dp))
-                Text("OK: play\nLong-press OK: favorite channel / remove playlist\nWhile watching: ▲▼ zap inside the current list",
+                Text("OK: play\nLong-press OK: favorite channel / remove playlist\nWhile watching: ▲▼ browse in the footer, OK to switch",
                     color = Color.Gray, fontSize = 12.sp)
             }
         }
