@@ -367,7 +367,7 @@ fun PlayerScreen(
         recent = (listOf(current.url) + recent.filter { it != current.url }).take(30)
         prefs.edit().putString("lasturl_$plIndex", current.url).putString("recent", recent.joinToString("\n")).apply()
     }
-    LaunchedEffect(current.url, ping) { banner = true; delay(4000); banner = false; delay(300); previewUrl = null }
+    LaunchedEffect(current.url, ping) { banner = true; delay(3500); banner = false; delay(300); previewUrl = null }
     LaunchedEffect(current.url, panel) { previewUrl = null }
     LaunchedEffect(deepLink) {
         deepLink?.let { u -> channels.indexOfFirst { it.url == u }.takeIf { it >= 0 }?.let {
@@ -420,6 +420,11 @@ fun PlayerScreen(
         val base = q.indexOfFirst { it.url == previewUrl }.takeIf { it >= 0 } ?: q.indexOfFirst { it.url == current.url }
         previewUrl = q[(base + d + q.size) % q.size].url
     }
+    fun switchBy(d: Int) {
+        browse(d)
+        previewUrl?.let { playingUrl = it }
+        previewUrl = null
+    }
     fun fav(url: String) { toggleFav(prefs, url, favs) { favs = it } }
 
     // The video layer never changes: constant parent, constant modifiers, never re-parented.
@@ -439,7 +444,8 @@ fun PlayerScreen(
                         }
                         true
                     }
-                    KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_LEFT -> { panel = true; true }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { if (banner) switchBy(-1); ping++; true }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { if (banner) switchBy(1); ping++; true }
                     KeyEvent.KEYCODE_CHANNEL_UP -> { zap(-1); true }
                     KeyEvent.KEYCODE_CHANNEL_DOWN -> { zap(1); true }
                     KeyEvent.KEYCODE_DPAD_UP -> { if (banner) browse(-1); ping++; true }
@@ -518,7 +524,7 @@ fun PlayerScreen(
                 Spacer(Modifier.height(12.dp))
                 Row2(if (current.url in favs) "★ Remove favorite" else "☆ Add favorite", false, null) { fav(current.url) }
                 Spacer(Modifier.height(12.dp))
-                Text("OK: play\nLong-press OK: favorite channel / remove playlist\nWhile watching: ▲▼ browse in the footer, OK to switch",
+                Text("OK: play\nLong-press OK: favorite channel / remove playlist\nWhile watching: ◀▶ switch channel, ▲▼ browse in the footer, OK for menu",
                     color = Color.Gray, fontSize = 12.sp)
             }
         }
