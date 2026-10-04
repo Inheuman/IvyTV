@@ -388,7 +388,7 @@ fun PlayerScreen(
                         "Recent" -> "Nothing watched yet."
                         "Search" -> if (query.isBlank()) "Type to search." else "No matches."
                         else -> "Empty" }, color = Color.Gray, modifier = Modifier.padding(12.dp))
-                LazyColumn(Modifier.focusRestorer(), state = listState) {
+                LazyColumn(state = listState) {
                     items(visible, key = { it.url }) { ch ->
                         Row2((if (ch.url in favs) "★ " else "") + ch.name, ch.url == current.url, ch.logo,
                             onLong = { fav(ch.url) },
