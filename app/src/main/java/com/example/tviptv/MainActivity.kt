@@ -106,17 +106,15 @@ return out.distinctBy { it.url }
 }
 
 fun filterChannels(g: String, channels: List<Channel>, favs: Set<String>, recent: List<String>, q: String): List<Channel> = when (g) {
-"All" -> channels.favsFirst(favs)
+"All" -> channels
 "Favorites" -> channels.filter { it.url in favs }
 "Recent" -> {
 val byUrl = channels.associateBy { it.url }
 recent.mapNotNull { byUrl[it] }
 }
-"Search" -> if (q.isBlank()) emptyList() else channels.filter { it.name.contains(q, true) }.favsFirst(favs)
-else -> channels.filter { it.group == g }.favsFirst(favs)
+"Search" -> if (q.isBlank()) emptyList() else channels.filter { it.name.contains(q, true) }
+else -> channels.filter { it.group == g }
 }
-
-private fun List<Channel>.favsFirst(favs: Set<String>) = sortedByDescending { it.url in favs }
 
 fun loadPlaylists(p: SharedPreferences): List<Playlist> {
 val raw = p.getString("playlists", "") ?: ""
