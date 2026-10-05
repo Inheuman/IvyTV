@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.example.tviptv"
-    compileSdk = 37
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.example.tviptv"
