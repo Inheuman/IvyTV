@@ -163,7 +163,7 @@ val load = DefaultLoadControl.Builder()
 .build()
 return ExoPlayer.Builder(ctx)
 .setLoadControl(load)
-.setRenderersFactory(DefaultRenderersFactory(ctx).setEnableDecoderFallback(true))
+.setRenderersFactory(EqRenderersFactory(ctx).setEnableDecoderFallback(true))
 .setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(http))
 .build()
 }
@@ -187,6 +187,7 @@ override fun onCreate(savedInstanceState: Bundle?) {
 super.onCreate(savedInstanceState)
 read(intent)
 Coil.setImageLoader(buildImageLoader(this))
+AppEqualizer.load(getSharedPreferences("iptv", Context.MODE_PRIVATE))
 setContent {
 MaterialTheme(colorScheme = darkColorScheme(
 primary = Color(0xFFBDBDBD), onPrimary = Color.Black, secondary = Color(0xFF9E9E9E), onSecondary = Color.Black,
@@ -364,11 +365,24 @@ fun ClockText(modifier: Modifier = Modifier) {
 /** Settings view (opened from the left column, next to the playlists). Removing always asks first; Cancel is focused by default. */
 @Composable
 fun SettingsPanel(
-    modifier: Modifier, playlists: List<Playlist>, active: Int, confirm: Int?,
+    modifier: Modifier, prefs: SharedPreferences, playlists: List<Playlist>, active: Int, confirm: Int?,
     onRefresh: suspend () -> Boolean, onEdit: () -> Unit, onAskRemove: (Int) -> Unit,
-    onCancel: () -> Unit, onConfirm: (Int) -> Unit
+    onCancel: () -> Unit, onConfirm: (Int) -> Unit, onEqOpen: (Boolean) -> Unit
 ) {
     val target = confirm?.let { playlists.getOrNull(it) }
+    var advanced by remember { mutableStateOf(prefs.getBoolean("adv_features", false)) }
+    var eqOn by remember { mutableStateOf(prefs.getBoolean("eq_on", false)) }
+    var gains by remember { mutableStateOf(parseGains(prefs.getString("eq_gains2", null))) }
+    var page by remember { mutableStateOf("main") }
+    var returned by remember { mutableStateOf(false) }
+    fun saveEq() {
+        prefs.edit().putBoolean("adv_features", advanced).putBoolean("eq_on", eqOn)
+            .putString("eq_gains2", formatGains(gains)).apply()
+        AppEqualizer.update(advanced && eqOn, gains)   // the equalizer only works while Advanced features is on
+    }
+    BackHandler(enabled = page == "eq") { page = "main"; returned = true }
+    LaunchedEffect(page, advanced, confirm) { onEqOpen(page == "eq" && advanced && confirm == null) }   // tells the pane to stay open while the equalizer is shown
+    DisposableEffect(Unit) { onDispose { onEqOpen(false) } }
     Column(modifier) {
         if (confirm != null && target != null) {
             var armed by remember(confirm) { mutableStateOf(false) }
@@ -379,6 +393,11 @@ fun SettingsPanel(
             Spacer(Modifier.height(12.dp))
             Row2("Cancel", false, null, autoFocus = true) { if (armed) onCancel() }
             Row2("Remove", false, null) { if (armed) onConfirm(confirm) }
+        } else if (page == "eq" && advanced) {
+            EqualizerView(eqOn, gains,
+                onToggle = { eqOn = !eqOn; saveEq() },
+                onGains = { gains = it; saveEq() },
+                onBack = { page = "main"; returned = true })
         } else {
             val scope = rememberCoroutineScope()
             var status by remember { mutableStateOf<String?>(null) }
@@ -394,6 +413,11 @@ fun SettingsPanel(
             }
             Row2("Edit playlist link", false, null) { onEdit() }
             Row2("Remove this playlist…", false, null) { onAskRemove(active) }
+            Spacer(Modifier.height(8.dp))
+            Row2("Advanced features: ${if (advanced) "ON" else "OFF"}", false, null) {
+                advanced = !advanced; if (!advanced) page = "main"; saveEq()
+            }
+            if (advanced) Row2("Equalizer (${if (eqOn) "on" else "off"})…", false, null, autoFocus = returned) { page = "eq" }
             Spacer(Modifier.height(16.dp))
             Text("Tip: hold OK on a playlist in the left column to remove it.", color = Color.Gray, fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 12.dp))
@@ -414,6 +438,7 @@ var recent by remember { mutableStateOf(prefs.getString("recent", "")!!.split("\
 var query by remember { mutableStateOf("") }
 var confirmRemove by remember { mutableStateOf<Int?>(null) }
 var settingsOpen by remember { mutableStateOf(false) }
+var eqOpen by remember { mutableStateOf(false) }
     val pk = remember { (playlists.getOrNull(plIndex)?.url ?: "").hashCode() }   // saved state follows the playlist, not its position
     val groupNames = remember(channels) { (listOf("Search", "Recent", "Favorites", "All") + channels.map { it.group }).distinct() }
 
@@ -492,8 +517,9 @@ withContext(Dispatchers.IO) {
 // Pane auto-closes after 5s without any key press / typing.
 // Key presses / typing send a signal (no recomposition); each signal restarts the 5s countdown.
 LaunchedEffect(query) { activity.tryEmit(Unit) }
+LaunchedEffect(eqOpen) { activity.tryEmit(Unit) }   // restart the countdown when the equalizer page opens or closes
 LaunchedEffect(panel) {
-if (panel) activity.onStart { emit(Unit) }.collectLatest { delay(3500); panel = false }
+if (panel) activity.onStart { emit(Unit) }.collectLatest { delay(if (settingsOpen && eqOpen) 120_000L else 3500L); panel = false }
 }
 // If the user browsed another list, keep that selection 5s after the pane is gone, then snap back.
 LaunchedEffect(panel, group, playingGroup) {
@@ -597,9 +623,10 @@ item { Row2("+ Add playlist", false, null) { onAddPlaylist() } }
 item { Spacer(Modifier.height(8.dp)) }
 item { Row2("Settings", settingsOpen, null) { settingsOpen = true } }
 }
-if (settingsOpen) SettingsPanel(Modifier.width(560.dp).fillMaxHeight().padding(12.dp), playlists, plIndex, confirmRemove,
+if (settingsOpen) SettingsPanel(Modifier.width(560.dp).fillMaxHeight().padding(12.dp), prefs, playlists, plIndex, confirmRemove,
 onRefresh = onRefresh, onEdit = { onEditPlaylist(plIndex) }, onAskRemove = { confirmRemove = it },
-onCancel = { confirmRemove = null }, onConfirm = { i -> confirmRemove = null; settingsOpen = false; onRemovePlaylist(i) })
+onCancel = { confirmRemove = null }, onConfirm = { i -> confirmRemove = null; settingsOpen = false; onRemovePlaylist(i) },
+onEqOpen = { eqOpen = it })
 else {
 // Lists
 LazyColumn(Modifier.width(200.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
