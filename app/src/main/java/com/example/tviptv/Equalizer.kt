@@ -31,7 +31,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.nativeKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
@@ -205,17 +204,13 @@ object AppEqualizer {
 /** Same as the normal renderers, but the audio goes through the equalizer first. */
 class EqRenderersFactory(ctx: Context) : DefaultRenderersFactory(ctx) {
     override fun buildAudioSink(
-        context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean, enableOffload: Boolean
+        context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean
     ): AudioSink? {
         val eq = EqualizerProcessor()
         AppEqualizer.attach(eq)
         return DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            .setOffloadMode(
-                if (enableOffload) DefaultAudioSink.OFFLOAD_MODE_ENABLED_GAPLESS_REQUIRED
-                else DefaultAudioSink.OFFLOAD_MODE_DISABLED
-            )
             .setAudioProcessors(arrayOf<AudioProcessor>(eq))
             .build()
     }
