@@ -203,16 +203,19 @@ object AppEqualizer {
 
 /** Same as the normal renderers, but the audio goes through the equalizer first. */
 class EqRenderersFactory(ctx: Context) : DefaultRenderersFactory(ctx) {
+    init { setMediaCodecSelector(AppDecoderSelector) }
+
     override fun buildAudioSink(
         context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean
     ): AudioSink? {
         val eq = EqualizerProcessor()
         AppEqualizer.attach(eq)
-        return DefaultAudioSink.Builder(context)
+        val sink = DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .setAudioProcessors(arrayOf<AudioProcessor>(eq))
             .build()
+        return DelayedAudioSink(sink)   // adds the audio sync delay
     }
 }
 

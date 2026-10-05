@@ -42,6 +42,16 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
@@ -188,6 +198,7 @@ super.onCreate(savedInstanceState)
 read(intent)
 Coil.setImageLoader(buildImageLoader(this))
 AppEqualizer.load(getSharedPreferences("iptv", Context.MODE_PRIVATE))
+AppAdvanced.load(getSharedPreferences("iptv", Context.MODE_PRIVATE))
 setContent {
 MaterialTheme(colorScheme = darkColorScheme(
 primary = Color(0xFFBDBDBD), onPrimary = Color.Black, secondary = Color(0xFF9E9E9E), onSecondary = Color.Black,
@@ -362,65 +373,132 @@ fun ClockText(modifier: Modifier = Modifier) {
     Text(fmt.format(Date(now)), fontSize = 22.sp, modifier = modifier)
 }
 
-/** Settings view (opened from the left column, next to the playlists). Removing always asks first; Cancel is focused by default. */
+/** One row you adjust with Left/Right (OK resets it). */
 @Composable
-fun SettingsPanel(
-    modifier: Modifier, prefs: SharedPreferences, playlists: List<Playlist>, active: Int, confirm: Int?,
+fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)
+        .drawBehind { if (focused) drawRoundRect(FocusBg, cornerRadius = CornerRadius(8.dp.toPx())) }
+        .onFocusChanged { focused = it.isFocused }
+        .onPreviewKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (e.nativeKeyEvent.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> { onStep(-1); true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { onStep(1); true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (e.nativeKeyEvent.repeatCount == 0) onReset(); true }
+                else -> false
+            }
+        }
+        .focusable().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, maxLines = 1, color = Color.White)
+    }
+}
+
+/** Full-screen settings window shown over the navigation pane. It stays open until the user closes it. */
+@Composable
+fun SettingsWindow(
+    prefs: SharedPreferences, playlists: List<Playlist>, active: Int, confirm: Int?,
     onRefresh: suspend () -> Boolean, onEdit: () -> Unit, onAskRemove: (Int) -> Unit,
-    onCancel: () -> Unit, onConfirm: (Int) -> Unit, onEqOpen: (Boolean) -> Unit
+    onCancel: () -> Unit, onConfirm: (Int) -> Unit, onClose: () -> Unit, onDecoderChanged: () -> Unit
 ) {
+    val ctx = LocalContext.current
     val target = confirm?.let { playlists.getOrNull(it) }
     var advanced by remember { mutableStateOf(prefs.getBoolean("adv_features", false)) }
     var eqOn by remember { mutableStateOf(prefs.getBoolean("eq_on", false)) }
     var gains by remember { mutableStateOf(parseGains(prefs.getString("eq_gains2", null))) }
+    var decoder by remember { mutableIntStateOf(prefs.getInt("decoder_mode", 0).coerceIn(0, 2)) }
+    var delayMs by remember { mutableIntStateOf(prefs.getInt("audio_delay_ms", 0).coerceIn(-500, 500)) }
+    var bootOn by remember { mutableStateOf(prefs.getBoolean("start_on_boot", false)) }
+    var overlayOk by remember { mutableStateOf(canOverlay(ctx)) }
     var page by remember { mutableStateOf("main") }
     var returned by remember { mutableStateOf(false) }
-    fun saveEq() {
+    fun save() {
         prefs.edit().putBoolean("adv_features", advanced).putBoolean("eq_on", eqOn)
-            .putString("eq_gains2", formatGains(gains)).apply()
+            .putString("eq_gains2", formatGains(gains)).putInt("decoder_mode", decoder).putInt("audio_delay_ms", delayMs).apply()
         AppEqualizer.update(advanced && eqOn, gains)   // the equalizer only works while Advanced features is on
+        val before = AppAdvanced.effectiveDecoder
+        AppAdvanced.enabled = advanced; AppAdvanced.decoderMode = decoder; AppAdvanced.audioDelayMs = delayMs
+        if (AppAdvanced.effectiveDecoder != before) onDecoderChanged()   // the player is rebuilt so the new decoder choice is used
+    }
+    DisposableEffect(ctx) {   // re-check the permission when the user comes back from the system screen
+        val lc = (ctx as? ComponentActivity)?.lifecycle
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) overlayOk = canOverlay(ctx) }
+        lc?.addObserver(obs)
+        onDispose { lc?.removeObserver(obs) }
     }
     BackHandler(enabled = page == "eq") { page = "main"; returned = true }
-    LaunchedEffect(page, advanced, confirm) { onEqOpen(page == "eq" && advanced && confirm == null) }   // tells the pane to stay open while the equalizer is shown
-    DisposableEffect(Unit) { onDispose { onEqOpen(false) } }
-    Column(modifier) {
-        if (confirm != null && target != null) {
-            var armed by remember(confirm) { mutableStateOf(false) }
-            LaunchedEffect(confirm) { delay(600); armed = true }   // ignores the OK press still being held from the long-press
-            Text("Remove \"${target.name}\"?", fontSize = 20.sp, modifier = Modifier.padding(12.dp))
-            Text("Only this playlist link is removed from the app.", color = Color.Gray, fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 12.dp))
-            Spacer(Modifier.height(12.dp))
-            Row2("Cancel", false, null, autoFocus = true) { if (armed) onCancel() }
-            Row2("Remove", false, null) { if (armed) onConfirm(confirm) }
-        } else if (page == "eq" && advanced) {
-            EqualizerView(eqOn, gains,
-                onToggle = { eqOn = !eqOn; saveEq() },
-                onGains = { gains = it; saveEq() },
-                onBack = { page = "main"; returned = true })
-        } else {
-            val scope = rememberCoroutineScope()
-            var status by remember { mutableStateOf<String?>(null) }
-            Text("Settings", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
-            Text(playlists.getOrNull(active)?.name ?: "", fontSize = 20.sp, modifier = Modifier.padding(horizontal = 12.dp))
-            status?.let { Text(it, color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
-            Spacer(Modifier.height(12.dp))
-            Row2("Refresh playlist now", false, null) {
-                scope.launch {
-                    status = "Refreshing…"
-                    status = if (onRefresh()) "Playlist updated" else "Couldn't refresh - using the saved copy"
+
+    Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 96.dp, vertical = 40.dp)) {
+        Text("Settings", fontSize = 32.sp)
+        Spacer(Modifier.height(16.dp))
+        Column(Modifier.widthIn(max = 720.dp).verticalScroll(rememberScrollState())) {
+            if (confirm != null && target != null) {
+                var armed by remember(confirm) { mutableStateOf(false) }
+                LaunchedEffect(confirm) { delay(600); armed = true }   // ignores the OK press still being held from the long-press
+                Text("Remove \"${target.name}\"?", fontSize = 20.sp, modifier = Modifier.padding(12.dp))
+                Text("Only this playlist link is removed from the app.", color = Color.Gray, fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp))
+                Spacer(Modifier.height(12.dp))
+                Row2("Cancel", false, null, autoFocus = true) { if (armed) onCancel() }
+                Row2("Remove", false, null) { if (armed) onConfirm(confirm) }
+            } else if (page == "eq" && advanced) {
+                EqualizerView(eqOn, gains,
+                    onToggle = { eqOn = !eqOn; save() },
+                    onGains = { gains = it; save() },
+                    onBack = { page = "main"; returned = true })
+            } else {
+                val scope = rememberCoroutineScope()
+                var status by remember { mutableStateOf<String?>(null) }
+                Text("Playlist", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
+                Text(playlists.getOrNull(active)?.name ?: "", fontSize = 20.sp, modifier = Modifier.padding(horizontal = 12.dp))
+                status?.let { Text(it, color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+                Spacer(Modifier.height(8.dp))
+                Row2("Refresh playlist now", false, null, autoFocus = !returned) {
+                    scope.launch {
+                        status = "Refreshing…"
+                        status = if (onRefresh()) "Playlist updated" else "Couldn't refresh - using the saved copy"
+                    }
                 }
+                Row2("Edit playlist link", false, null) { onEdit() }
+                Row2("Remove this playlist…", false, null) { onAskRemove(active) }
+
+                Spacer(Modifier.height(16.dp))
+                Text("General", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
+                Row2("Start last channel when TV turns on: ${if (bootOn) "ON" else "OFF"}", false, null) {
+                    bootOn = !bootOn
+                    prefs.edit().putBoolean("start_on_boot", bootOn).apply()
+                    if (bootOn && !overlayOk) {
+                        try {
+                            ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
+                        } catch (_: Exception) { /* some TVs have no such screen: the hint below explains the alternative */ }
+                    }
+                }
+                if (bootOn) Text(
+                    if (overlayOk) "Ivy TV opens by itself when the TV starts up and plays your last channel. Works after a full start-up, not after a wake from standby."
+                    else "Allow \"Display over other apps\" for Ivy TV in the TV's Settings > Apps > Special app access. If your TV has no such screen, run: adb shell appops set com.example.tviptv SYSTEM_ALERT_WINDOW allow",
+                    color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+
+                Spacer(Modifier.height(16.dp))
+                Text("Advanced", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
+                Row2("Advanced features: ${if (advanced) "ON" else "OFF"}", false, null) {
+                    advanced = !advanced; if (!advanced) page = "main"; save()
+                }
+                if (advanced) {
+                    Row2("Equalizer (${if (eqOn) "on" else "off"})…", false, null, autoFocus = returned) { page = "eq" }
+                    AdjustRow("◀  Audio sync delay: ${if (delayMs > 0) "+$delayMs" else "$delayMs"} ms  ▶",
+                        onStep = { d -> delayMs = (delayMs + d * 10).coerceIn(-500, 500); save() },
+                        onReset = { delayMs = 0; save() })
+                    Row2("Video decoder: ${listOf("Automatic", "Hardware first", "Software first")[decoder]}", false, null) {
+                        decoder = (decoder + 1) % 3; save()
+                    }
+                    Text("Audio delay: ◀ ▶ changes it in 10 ms steps, OK resets. Positive = sound later, negative = sound earlier. " +
+                        "Decoder changes apply at once; software decoding is slower but can fix a black or garbled picture.",
+                        color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                }
+                Spacer(Modifier.height(16.dp))
+                Row2("Close", false, null) { onClose() }
             }
-            Row2("Edit playlist link", false, null) { onEdit() }
-            Row2("Remove this playlist…", false, null) { onAskRemove(active) }
-            Spacer(Modifier.height(8.dp))
-            Row2("Advanced features: ${if (advanced) "ON" else "OFF"}", false, null) {
-                advanced = !advanced; if (!advanced) page = "main"; saveEq()
-            }
-            if (advanced) Row2("Equalizer (${if (eqOn) "on" else "off"})…", false, null, autoFocus = returned) { page = "eq" }
-            Spacer(Modifier.height(16.dp))
-            Text("Tip: hold OK on a playlist in the left column to remove it.", color = Color.Gray, fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 12.dp))
         }
     }
 }
@@ -438,7 +516,9 @@ var recent by remember { mutableStateOf(prefs.getString("recent", "")!!.split("\
 var query by remember { mutableStateOf("") }
 var confirmRemove by remember { mutableStateOf<Int?>(null) }
 var settingsOpen by remember { mutableStateOf(false) }
-var eqOpen by remember { mutableStateOf(false) }
+var settingsReturn by remember { mutableStateOf(false) }
+var confirmFromList by remember { mutableStateOf(false) }
+var playerEpoch by remember { mutableIntStateOf(0) }   // bumped when the decoder choice changes, so a new player is built
     val pk = remember { (playlists.getOrNull(plIndex)?.url ?: "").hashCode() }   // saved state follows the playlist, not its position
     val groupNames = remember(channels) { (listOf("Search", "Recent", "Favorites", "All") + channels.map { it.group }).distinct() }
 
@@ -473,9 +553,21 @@ if (g == "Search") delay(150)
 }
     val current = remember(playingUrl, channels) { channels.firstOrNull { it.url == playingUrl } ?: channels[0] }
 
-val player = remember { buildPlayer(ctx) }
-DisposableEffect(Unit) { onDispose { player.release() } }
-DisposableEffect(ctx) {   // stop streaming (data + battery) when the user presses Home; jump to live on return
+val player = remember(playerEpoch) { buildPlayer(ctx) }
+val retries = remember { intArrayOf(0) }
+DisposableEffect(player) { onDispose { player.release() } }
+DisposableEffect(player) {   // a dropped stream (or no network yet right after start-up) is retried every 3 s for a minute
+val handler = Handler(Looper.getMainLooper())
+val l = object : Player.Listener {
+override fun onPlayerError(error: PlaybackException) {
+if (retries[0] < 20) { retries[0]++; handler.postDelayed({ player.prepare(); player.play() }, 3000) }
+}
+override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_READY) retries[0] = 0 }
+}
+player.addListener(l)
+onDispose { handler.removeCallbacksAndMessages(null); player.removeListener(l) }
+}
+DisposableEffect(ctx, player) {   // stop streaming (data + battery) when the user presses Home; jump to live on return
 val lc = (ctx as? ComponentActivity)?.lifecycle
 val obs = LifecycleEventObserver { _, e ->
 if (e == Lifecycle.Event.ON_STOP) player.pause()
@@ -485,7 +577,8 @@ lc?.addObserver(obs)
 onDispose { lc?.removeObserver(obs) }
 }
 val lastSwitch = remember { longArrayOf(0L) }
-LaunchedEffect(current.url) {
+LaunchedEffect(current.url, player) {
+retries[0] = 0
 val now = SystemClock.elapsedRealtime()
 val rapid = now - lastSwitch[0] < 400
 lastSwitch[0] = now
@@ -517,9 +610,9 @@ withContext(Dispatchers.IO) {
 // Pane auto-closes after 5s without any key press / typing.
 // Key presses / typing send a signal (no recomposition); each signal restarts the 5s countdown.
 LaunchedEffect(query) { activity.tryEmit(Unit) }
-LaunchedEffect(eqOpen) { activity.tryEmit(Unit) }   // restart the countdown when the equalizer page opens or closes
+LaunchedEffect(settingsOpen) { activity.tryEmit(Unit) }   // restart the countdown when the settings window opens or closes
 LaunchedEffect(panel) {
-if (panel) activity.onStart { emit(Unit) }.collectLatest { delay(if (settingsOpen && eqOpen) 120_000L else 3500L); panel = false }
+if (panel) activity.onStart { emit(Unit) }.collectLatest { delay(3500L); if (!settingsOpen) panel = false }   // never closes while the settings window is open
 }
 // If the user browsed another list, keep that selection 5s after the pane is gone, then snap back.
 LaunchedEffect(panel, group, playingGroup) {
@@ -534,8 +627,11 @@ if (i >= 0) listState.scrollToItem(i)   // the row then focuses itself when it i
 } else root.requestWhenReady()
 }
 BackHandler(enabled = panel) { panel = false }
-BackHandler(enabled = settingsOpen) { settingsOpen = false }
-BackHandler(enabled = confirmRemove != null) { confirmRemove = null }   // registered last = handled first
+BackHandler(enabled = settingsOpen) { settingsOpen = false; settingsReturn = true }
+BackHandler(enabled = confirmRemove != null) {   // registered last = handled first
+confirmRemove = null
+if (confirmFromList) { confirmFromList = false; settingsOpen = false; settingsReturn = true }
+}
 LaunchedEffect(panel) { if (!panel) { settingsOpen = false; confirmRemove = null } }
 
 val focusOnChannel = remember(visible, current.url) { visible.any { it.url == current.url } }
@@ -611,23 +707,19 @@ AnimatedVisibility(visible = panel,
 enter = fadeIn(tween(150)),
 exit = fadeOut(tween(150))) {
 Row(Modifier.fillMaxSize().background(Color.Black)
+.focusProperties { canFocus = !settingsOpen }   // focus stays inside the settings window while it is open
 .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) activity.tryEmit(Unit); false }
-.onFocusChanged { if (it.hasFocus) focusPending = false }) {
+.onFocusChanged { if (it.hasFocus) { focusPending = false; settingsReturn = false } }) {
 // Playlists + Settings
 LazyColumn(Modifier.width(170.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
 itemsIndexed(playlists, key = { i, _ -> i }) { i, p ->
 Row2(p.name, i == plIndex, null,
-onLong = { confirmRemove = i; settingsOpen = true }) { settingsOpen = false; if (i != plIndex) onSelectPlaylist(i) }
+onLong = { confirmRemove = i; confirmFromList = true; settingsOpen = true }) { if (i != plIndex) onSelectPlaylist(i) }
 }
 item { Row2("+ Add playlist", false, null) { onAddPlaylist() } }
 item { Spacer(Modifier.height(8.dp)) }
-item { Row2("Settings", settingsOpen, null) { settingsOpen = true } }
+item { Row2("Settings", false, null, autoFocus = settingsReturn) { settingsOpen = true } }
 }
-if (settingsOpen) SettingsPanel(Modifier.width(560.dp).fillMaxHeight().padding(12.dp), prefs, playlists, plIndex, confirmRemove,
-onRefresh = onRefresh, onEdit = { onEditPlaylist(plIndex) }, onAskRemove = { confirmRemove = it },
-onCancel = { confirmRemove = null }, onConfirm = { i -> confirmRemove = null; settingsOpen = false; onRemovePlaylist(i) },
-onEqOpen = { eqOpen = it })
-else {
 // Lists
 LazyColumn(Modifier.width(200.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
 items(groupNames, key = { it }) { g ->
@@ -657,7 +749,6 @@ panel = false
 }
 }
 }
-}
 // Info
 Box(Modifier.weight(1f).fillMaxHeight().padding(24.dp)) {
 ClockText(Modifier.align(Alignment.TopEnd))
@@ -669,6 +760,19 @@ Row2(if (current.url in favs) "★ Remove favorite" else "☆ Add favorite", fal
 }
 }
 }
+}
+
+// Full-screen settings window over the navigation pane: stays until closed, fades like the other overlays.
+AnimatedVisibility(visible = settingsOpen, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
+SettingsWindow(prefs, playlists, plIndex, confirmRemove,
+onRefresh = onRefresh, onEdit = { onEditPlaylist(plIndex) }, onAskRemove = { confirmRemove = it },
+onCancel = {
+confirmRemove = null
+if (confirmFromList) { confirmFromList = false; settingsOpen = false; settingsReturn = true }
+},
+onConfirm = { i -> confirmRemove = null; confirmFromList = false; settingsOpen = false; onRemovePlaylist(i) },
+onClose = { settingsOpen = false; settingsReturn = true },
+onDecoderChanged = { playerEpoch++ })
 }
 }
 }
@@ -715,5 +819,6 @@ Text(label, maxLines = 1, color = Color.White)
 @Composable
 fun VideoSurface(exo: ExoPlayer) {
 AndroidView(factory = { PlayerView(it).apply { useController = false; player = exo } },
+update = { it.player = exo },
 modifier = Modifier.fillMaxSize())
 }
