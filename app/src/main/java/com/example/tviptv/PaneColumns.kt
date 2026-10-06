@@ -18,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRestorer
@@ -27,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Column 1: playlists, "+ Add playlist" and the Settings entry. */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PlaylistColumn(
     playlists: List<Playlist>, active: Int, focusSettings: Boolean,
@@ -47,7 +45,6 @@ fun PlaylistColumn(
  * Column 2: the lists. Moving onto a list shows it at once (no OK needed).
  * Coming back from the channels always lands on the list that is showing, so the view never jumps.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ListsColumn(groupNames: List<String>, group: String, autoFocusSelected: Boolean, onSelect: (String) -> Unit) {
     val selectedFocus = remember { FocusRequester() }
