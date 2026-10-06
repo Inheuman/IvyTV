@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -228,7 +226,7 @@ fun EqualizerView(
     eqOn: Boolean, gains: FloatArray,
     onToggle: () -> Unit, onGains: (FloatArray) -> Unit, onBack: () -> Unit
 ) {
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    Column {   // no scrolling of its own: the Settings window already scrolls (nesting two crashes the app)
         Text("Equalizer", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
         Row2("Equalizer: ${if (eqOn) "ON" else "OFF"}", false, null, autoFocus = true) { onToggle() }
         Spacer(Modifier.height(8.dp))
