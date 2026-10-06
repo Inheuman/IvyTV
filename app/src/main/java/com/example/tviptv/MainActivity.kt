@@ -37,8 +37,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val link by deepLink.collectAsStateWithLifecycle()
             AppTheme {
-                CompositionLocalProvider(LocalBringIntoViewSpec provides QuickScroll) {
-                    Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) { App(link) }
+                Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) { App(link) }
                 }
             }
         }
