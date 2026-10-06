@@ -23,7 +23,7 @@ class MainActivity : ComponentActivity() {
         deepLink.value = if (d?.host == "play") d.getQueryParameter("u") else null
     }
 
-       override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         read(intent)
         SingletonImageLoader.setSafe { buildImageLoader(it) }
@@ -34,7 +34,6 @@ class MainActivity : ComponentActivity() {
             val link by deepLink.collectAsStateWithLifecycle()
             AppTheme {
                 Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) { App(link) }
-                }
             }
         }
     }
