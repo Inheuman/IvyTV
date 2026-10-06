@@ -16,10 +16,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -31,9 +33,15 @@ fun PlaylistColumn(
     playlists: List<Playlist>, active: Int, focusSettings: Boolean,
     onSelect: (Int) -> Unit, onAdd: () -> Unit, onOpenSettings: () -> Unit, onAskRemove: (Int) -> Unit
 ) {
-    LazyColumn(Modifier.width(170.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
+    val activeFocus = remember { FocusRequester() }
+    LazyColumn(Modifier.width(170.dp).fillMaxHeight().padding(12.dp).focusRestorer(activeFocus)) {
         itemsIndexed(playlists, key = { i, _ -> i }) { i, p ->
-            Row2(p.name, i == active, null, onLong = { onAskRemove(i) }) { if (i != active) onSelect(i) }
+            Row2(
+                p.name, i == active, null,
+                onLong = { onAskRemove(i) },
+                focusRequester = if (i == active) activeFocus else null,
+                onClick = { if (i != active) onSelect(i) }
+            )
         }
         item { Row2("+ Add playlist", false, null) { onAdd() } }
         item { Spacer(Modifier.height(8.dp)) }
@@ -64,8 +72,19 @@ fun ListsColumn(groupNames: List<String>, group: String, autoFocusSelected: Bool
 @Composable
 fun ChannelsColumn(
     group: String, query: String, onQuery: (String) -> Unit, visible: List<Channel>, currentUrl: String,
-    listState: LazyListState, autoFocusCurrent: Boolean, onPick: (Channel) -> Unit
+    listState: LazyListState, focusCurrent: Boolean, onFocusDone: () -> Unit, onPick: (Channel) -> Unit
 ) {
+    val currentFocus = remember { FocusRequester() }
+
+    LaunchedEffect(focusCurrent, currentUrl, visible) {
+        if (focusCurrent && visible.any { it.url == currentUrl }) {
+            val i = visible.indexOfFirst { it.url == currentUrl }
+            listState.scrollToItem(i)
+            currentFocus.requestWhenReady()
+            onFocusDone()
+        }
+    }
+
     Column(Modifier.width(360.dp).fillMaxHeight().padding(12.dp)) {
         if (group == "Search") {
             OutlinedTextField(
@@ -85,7 +104,12 @@ fun ChannelsColumn(
         }
         LazyColumn(state = listState) {
             items(visible, key = { it.url }) { ch ->
-                Row2(ch.name, ch.url == currentUrl, ch.logo, autoFocus = autoFocusCurrent && ch.url == currentUrl) { onPick(ch) }
+                Row2(
+                    ch.name, ch.url == currentUrl, ch.logo,
+                    autoFocus = false,
+                    focusRequester = if (ch.url == currentUrl) currentFocus else null,
+                    onClick = { onPick(ch) }
+                )
             }
         }
     }
