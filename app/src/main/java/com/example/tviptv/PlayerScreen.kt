@@ -26,7 +26,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -52,7 +51,6 @@ import kotlinx.coroutines.withContext
  * The playing screen: video, the channel footer, the navigation pane and the settings window.
  * The video layer is a constant sibling underneath; every overlay and the key handling sit above it.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PlayerScreen(
     channels: List<Channel>, prefs: SharedPreferences, plIndex: Int, playlists: List<Playlist>, deepLink: String?,
