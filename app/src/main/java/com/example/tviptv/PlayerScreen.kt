@@ -26,6 +26,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -51,6 +52,7 @@ import kotlinx.coroutines.withContext
  * The playing screen: video, the channel footer, the navigation pane and the settings window.
  * The video layer is a constant sibling underneath; every overlay and the key handling sit above it.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PlayerScreen(
     channels: List<Channel>, prefs: SharedPreferences, plIndex: Int, playlists: List<Playlist>, deepLink: String?,
@@ -83,7 +85,7 @@ fun PlayerScreen(
     var banner by remember { mutableStateOf(false) }
     var previewUrl by remember { mutableStateOf<String?>(null) }
     var ping by remember { mutableIntStateOf(0) }
-    var focusPending by remember { mutableStateOf(false) }
+    var paneFocusPending by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var settingsReturn by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
@@ -105,7 +107,6 @@ fun PlayerScreen(
         value = withContext(Dispatchers.Default) { filterChannels(g, channels, r, q) }
     }
     val current = remember(playingUrl, channels) { channels.firstOrNull { it.url == playingUrl } ?: channels[0] }
-    val focusOnChannel = remember(visible, current.url) { visible.any { it.url == current.url } }
 
     // ---- playback ----
     val (player, retries) = rememberAppPlayer(playerEpoch)
@@ -121,6 +122,14 @@ fun PlayerScreen(
         player.play()
         recent = (listOf(current.url) + recent.filter { it != current.url }).take(30)
         prefs.edit().putString("lasturl_$pk", current.url).putString("recent", recent.joinToString("\n")).apply()
+    }
+    // Keep the playing group in sync with the actual playing channel's group, so the pane
+    // always highlights the correct category when opened.
+    LaunchedEffect(current.url, groupNames) {
+        if (current.group in groupNames && playingGroup != current.group) {
+            playingGroup = current.group
+            prefs.edit().putString("ctx_$pk", current.group).apply()
+        }
     }
     HomeRowsEffect(channels, recent)
     LaunchedEffect(deepLink) {
@@ -147,9 +156,7 @@ fun PlayerScreen(
     LaunchedEffect(group) { listState.scrollToItem(0) }
     LaunchedEffect(panel) {
         if (panel) {
-            focusPending = true
-            val i = visible.indexOfFirst { it.url == current.url }
-            if (i >= 0) listState.scrollToItem(i)   // the row then focuses itself when it is composed
+            paneFocusPending = true
         } else {
             root.requestWhenReady()
         }
@@ -226,7 +233,7 @@ fun PlayerScreen(
                 Modifier.fillMaxSize().background(Color.Black)
                     .focusProperties { canFocus = !settingsOpen }   // focus stays in the settings window while it is open
                     .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) activity.tryEmit(Unit); false }
-                    .onFocusChanged { if (it.hasFocus) { focusPending = false; settingsReturn = false } }
+                    .onFocusChanged { if (it.hasFocus) { settingsReturn = false } }
             ) {
                 PlaylistColumn(
                     playlists, plIndex, focusSettings = settingsReturn,
@@ -234,10 +241,13 @@ fun PlayerScreen(
                     onOpenSettings = { settingsOpen = true },
                     onAskRemove = { i -> confirmRemove = i; confirmFromList = true; settingsOpen = true }
                 )
-                ListsColumn(groupNames, group, autoFocusSelected = focusPending && !focusOnChannel, onSelect = { group = it })
+                ListsColumn(groupNames, group, autoFocusSelected = false, onSelect = { group = it })
                 ChannelsColumn(
-                    group, query, onQuery = { query = it }, visible = visible, currentUrl = current.url,
-                    listState = listState, autoFocusCurrent = focusPending && focusOnChannel,
+                    group = group, query = query, onQuery = { query = it },
+                    visible = visible, currentUrl = current.url,
+                    listState = listState,
+                    focusCurrent = paneFocusPending,
+                    onFocusDone = { paneFocusPending = false },
                     onPick = { ch ->
                         playingUrl = ch.url
                         queue = visible
