@@ -46,7 +46,8 @@ fun buildPlayer(ctx: Context): ExoPlayer {
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         } else base
     val load = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(10_000, 30_000, 1_000, 2_000)
+        .setBufferDurationsMs(30_000, 50_000, 2_500, 5_000)
+        .setPrioritizeTimeOverSizeThresholds(true)
         .build()
     return ExoPlayer.Builder(ctx)
         .setLoadControl(load)
