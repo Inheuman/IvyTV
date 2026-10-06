@@ -1,3 +1,5 @@
+// The buildscript block cannot read the version catalog, so the Kotlin version is repeated here.
+// Keep it equal to `kotlin` in gradle/libs.versions.toml.
 buildscript {
     repositories { google(); mavenCentral() }
     dependencies {
@@ -6,6 +8,6 @@ buildscript {
 }
 
 plugins {
-    id("com.android.application") version "9.1.1" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.3.21" apply false
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.kotlin.compose) apply false
 }

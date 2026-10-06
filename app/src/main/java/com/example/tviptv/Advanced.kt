@@ -18,14 +18,17 @@ object AppAdvanced {
     @Volatile var enabled = false
     @Volatile var decoderMode = 0        // 0 = automatic, 1 = hardware first, 2 = software first
     @Volatile var audioDelayMs = 0       // -500..+500 ms; positive = sound later, negative = sound earlier
+    @Volatile var diskCache = false      // keep recent stream data on disk (bounded)
 
     val effectiveDecoder: Int get() = if (enabled) decoderMode else 0
     val effectiveDelayUs: Long get() = if (enabled) audioDelayMs * 1000L else 0L
+    val effectiveCache: Boolean get() = enabled && diskCache
 
     fun load(p: SharedPreferences) {
         enabled = p.getBoolean("adv_features", false)
         decoderMode = p.getInt("decoder_mode", 0).coerceIn(0, 2)
         audioDelayMs = p.getInt("audio_delay_ms", 0).coerceIn(-500, 500)
+        diskCache = p.getBoolean("disk_cache", false)
     }
 }
 
