@@ -1,7 +1,9 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.androidx.baselineprofile)
 }
+
 android {
     namespace = "com.example.tviptv"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -31,6 +33,13 @@ android {
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
+
+baselineProfile {
+    // Generate the baseline profile automatically when building the release variant.
+    // On CI, this uses the Gradle Managed Device configured in the :baselineprofile module.
+    automaticGenerationDuringBuild = true
+}
+
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.material3)
@@ -51,4 +60,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+
+    // The baseline profile generator module (test-only)
+    baselineProfile(project(":baselineprofile"))
 }
