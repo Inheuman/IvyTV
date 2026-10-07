@@ -50,6 +50,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.activity.compose)
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation(libs.androidx.lifecycle.runtime.compose)
 
     // Media3: HLS, DASH and RTSP, with OkHttp as the network layer
