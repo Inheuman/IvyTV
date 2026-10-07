@@ -1,13 +1,12 @@
 name: Generate Baseline Profile
 
 on:
-  workflow_dispatch: # Allows manual trigger
-  # You can also add a schedule or push trigger
+  workflow_dispatch:
 
 jobs:
   generate-profile:
     runs-on: macos-latest
-    timeout-minutes: 45 # Give it plenty of time for emulator setup
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -21,16 +20,12 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Clean Managed Devices
-        run: ./gradlew cleanManagedDevices --unused-only
+        with:
+          gradle-version: "9.5.0"
 
       - name: Generate Baseline Profile
         run: |
-          ./gradlew :app:generateBaselineProfile \
+          gradle :app:generateBaselineProfile \
             -Pandroid.testoptions.manageddevices.emulator.gpu="swiftshader_indirect" \
             -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=BaselineProfile \
             -Pandroid.experimental.testOptions.managedDevices.setupTimeoutMinutes=20
