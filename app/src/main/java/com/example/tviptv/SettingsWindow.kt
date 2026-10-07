@@ -6,6 +6,8 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,11 +44,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val DECODER_NAMES = listOf("Automatic", "Hardware first", "Software first")
-private val SECTIONS = listOf("Playlist", "General", "Advanced")
+private val SECTIONS = listOf("Playlist", "General", "Backup & restore", "Advanced")
 
 @Composable
 private fun SectionTitle(text: String) {
@@ -116,7 +124,7 @@ fun SettingsWindow(
 
     BackHandler(enabled = page == "eq") { page = "main"; returned = true }
 
-    // Confirmation overlay: dimmed background, centered card.
+    // Confirmation overlay for playlist removal.
     if (confirm != null && target != null) {
         Box(Modifier.fillMaxSize().background(Color(0xDD000000))) {
             RemoveConfirm(target.name, onCancel = onCancel, onRemove = { onConfirm(confirm) })
@@ -124,7 +132,7 @@ fun SettingsWindow(
         return
     }
 
-    // Equalizer is a full-width subpage, replacing the two-column layout while open.
+    // Equalizer subpage.
     if (page == "eq" && advanced) {
         Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
             Text("Equalizer", fontSize = 40.sp, modifier = Modifier.padding(bottom = 24.dp))
@@ -145,7 +153,6 @@ fun SettingsWindow(
         Text("Settings", fontSize = 40.sp, modifier = Modifier.padding(bottom = 24.dp))
 
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            // Left: sections — focus-follows-selection (cheap; only swaps the right pane).
             LazyColumn(
                 Modifier
                     .width(260.dp)
@@ -163,7 +170,6 @@ fun SettingsWindow(
 
             Spacer(Modifier.width(32.dp))
 
-            // Right: selected section's content
             Column(
                 Modifier
                     .weight(1f)
@@ -197,6 +203,11 @@ fun SettingsWindow(
                             }
                         }
                     )
+                    "Backup & restore" -> BackupSection(
+                        prefs = prefs,
+                        autoFocusFirst = !returned,
+                        onRestored = onPlayerSettingsChanged
+                    )
                     "Advanced" -> AdvancedSection(
                         advanced = advanced,
                         eqOn = eqOn,
@@ -220,6 +231,141 @@ fun SettingsWindow(
         Row2("Close", false, null) { onClose() }
     }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Backup & restore section
+// ─────────────────────────────────────────────────────────────────────────────
+
+private enum class BackupPage { MAIN, RESTORE_LIST, RESTORE_CONFIRM }
+
+@Composable
+private fun BackupSection(
+    prefs: SharedPreferences,
+    autoFocusFirst: Boolean,
+    onRestored: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var page by remember { mutableStateOf(BackupPage.MAIN) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var backups by remember { mutableStateOf<List<File>>(emptyList()) }
+    var pendingRestore by remember { mutableStateOf<File?>(null) }
+
+    // SAF picker for "Browse for file…". The result is a content:// URI; we copy the bytes
+    // to a temp file so the rest of the code can work with a plain File.
+    val browseLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            status = "Reading file…"
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val temp = File(ctx.cacheDir, "import_temp.ivbr")
+                    ctx.contentResolver.openInputStream(uri)?.use { input ->
+                        temp.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    BackupRestore.import(ctx, temp)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            status = if (ok) "Restored. Restart Ivy TV to apply all changes." else "Could not read that file."
+            if (ok) onRestored()
+        }
+    }
+
+    fun startBrowse() {
+        try {
+            browseLauncher.launch(arrayOf("*/*"))
+        } catch (_: Exception) {
+            status = "File picker isn't available on this device."
+        }
+    }
+
+    fun startRestorePick() {
+        scope.launch {
+            backups = withContext(Dispatchers.IO) { BackupRestore.listBackups(ctx) }
+            page = BackupPage.RESTORE_LIST
+        }
+    }
+
+    when (page) {
+        BackupPage.MAIN -> {
+            val dirLabel = remember { BackupRestore.backupDirLabel(ctx) }
+            SectionTitle("Backup & restore")
+            Row2("Export backup    ▶", false, null, autoFocus = autoFocusFirst) {
+                scope.launch {
+                    status = "Writing backup…"
+                    val file = withContext(Dispatchers.IO) { BackupRestore.export(ctx) }
+                    status = if (file != null) "Saved: ${file.name}" else "Could not write backup."
+                }
+            }
+            Row2("Restore from backup…    ▶", false, null) { startRestorePick() }
+            Row2("Browse for file…    ▶", false, null) { startBrowse() }
+            Spacer(Modifier.height(8.dp))
+            status?.let { Hint(it) }
+            Hint("Backups are saved to:\n$dirLabel")
+            Hint(
+                "A backup contains your playlists, favorites, recent channels, and app settings " +
+                    "(including the equalizer). Keep the file private — it contains your playlist " +
+                    "credentials in a form a determined person can read."
+            )
+        }
+
+        BackupPage.RESTORE_LIST -> {
+            SectionTitle("Choose a backup")
+            if (backups.isEmpty()) {
+                Hint("No backups found in the backup folder.")
+                Row2("Browse for file…    ▶", false, null, autoFocus = true) { startBrowse() }
+                Row2("Back    ◀", false, null) { page = BackupPage.MAIN }
+            } else {
+                val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+                LazyColumn(Modifier.fillMaxWidth().height(300.dp).focusRestorer()) {
+                    items(backups, key = { it.absolutePath }) { f ->
+                        Row2(
+                            "${f.name}    (${fmt.format(Date(f.lastModified()))})",
+                            false, null,
+                            autoFocus = f == backups.first()
+                        ) {
+                            pendingRestore = f
+                            page = BackupPage.RESTORE_CONFIRM
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row2("Back    ◀", false, null) { page = BackupPage.MAIN }
+            }
+        }
+
+        BackupPage.RESTORE_CONFIRM -> {
+            val f = pendingRestore
+            SectionTitle("Restore this backup?")
+            Text(f?.name ?: "", fontSize = 20.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            Spacer(Modifier.height(8.dp))
+            Row2("Restore    ▶", false, null, autoFocus = true) {
+                if (f != null) {
+                    scope.launch {
+                        status = "Restoring…"
+                        val ok = withContext(Dispatchers.IO) { BackupRestore.import(ctx, f) }
+                        status = if (ok) "Restored. Restart Ivy TV to apply all changes." else "Restore failed — file may be corrupted."
+                        if (ok) onRestored()
+                        page = BackupPage.MAIN
+                    }
+                } else {
+                    page = BackupPage.MAIN
+                }
+            }
+            Row2("Cancel    ◀", false, null) { pendingRestore = null; page = BackupPage.RESTORE_LIST }
+            Hint("This replaces your current playlists, favorites, recent channels and settings.")
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Existing sections
+// ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
 private fun PlaylistSection(
