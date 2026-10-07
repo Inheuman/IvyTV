@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.sp
 /**
  * Column 1: playlists, "+ Add playlist" and the Settings entry.
  * Focus moves freely; only OK commits a switch (playlist loading is expensive).
- * [settingsFocusDone] clears the "return from settings" flag once focus has been restored.
  */
 @Composable
 fun PlaylistColumn(
@@ -46,7 +45,7 @@ fun PlaylistColumn(
         }
     }
 
-    LazyColumn(Modifier.width(170.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
+    LazyColumn(Modifier.width(170.dp).fillMaxHeight().padding(Design.PadH).focusRestorer()) {
         itemsIndexed(playlists, key = { i, _ -> i }) { i, p ->
             Row2(
                 p.name, i == active, null,
@@ -72,7 +71,7 @@ fun PlaylistColumn(
  */
 @Composable
 fun ListsColumn(groupNames: List<String>, group: String, autoFocusSelected: Boolean, onSelect: (String) -> Unit) {
-    LazyColumn(Modifier.width(200.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
+    LazyColumn(Modifier.width(200.dp).fillMaxHeight().padding(Design.PadH).focusRestorer()) {
         items(groupNames, key = { it }) { g ->
             Row2(
                 g, g == group, null,
@@ -100,7 +99,7 @@ fun ChannelsColumn(
         }
     }
 
-    Column(Modifier.width(360.dp).fillMaxHeight().padding(12.dp)) {
+    Column(Modifier.width(360.dp).fillMaxHeight().padding(Design.PadH)) {
         if (group == "Search") {
             OutlinedTextField(
                 query, onQuery, singleLine = true, label = { Text("Search channels") },
@@ -114,15 +113,18 @@ fun ChannelsColumn(
                     "Search" -> if (query.isBlank()) "Type to search." else "No matches."
                     else -> "Empty"
                 },
-                color = Color.Gray, modifier = Modifier.padding(12.dp)
+                color = Color.Gray, modifier = Modifier.padding(Design.PadH)
             )
         }
         LazyColumn(state = listState) {
-            items(visible, key = { it.url }) { ch ->
+            itemsIndexed(visible, key = { _, ch -> ch.url }) { index, ch ->
                 Row2(
-                    ch.name, ch.url == currentUrl, ch.logo,
+                    label = ch.name,
+                    selected = ch.url == currentUrl,
+                    logo = ch.logo,
                     autoFocus = false,
                     focusRequester = if (ch.url == currentUrl) currentFocus else null,
+                    channelNumber = index + 1,
                     onClick = { onPick(ch) }
                 )
             }
