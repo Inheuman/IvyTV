@@ -3,18 +3,35 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Read the human-readable version from version.properties at the repo root.
+// This is the same file the CI workflow uses to tag releases, so the version
+// the app reports (and the update checker compares against) matches the GitHub tag.
+val appVersionName: String = run {
+    val propsFile = rootProject.file("version.properties")
+    if (propsFile.exists()) {
+        java.util.Properties().apply {
+            propsFile.inputStream().use { load(it) }
+        }.getProperty("version")?.trim()?.ifBlank { null } ?: "1.0.0"
+    } else "1.0.0"
+}
+
 android {
     namespace = "com.example.tviptv"
     compileSdk = libs.versions.compileSdk.get().toInt()
     defaultConfig {
         applicationId = "com.example.tviptv"
         minSdk = libs.versions.minSdk.get().toInt()
-        targetSdk = libs.versions.compileSdk.get().toInt()
+        targetSdk = libs.versions.compileSdk.get().toInt()   // always the same as compileSdk
+
+        // versionName mirrors version.properties; versionCode still uses the run number so
+        // side-loaded updates overwrite cleanly regardless of how versionName is bumped.
+        versionName = appVersionName
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "1"}"
     }
     signingConfigs {
         create("release") {
+            // Read the keystore path and passwords from the environment (set by CI from secrets).
+            // Locally these may be unset, so the release build skips signing in that case.
             val ksFile = System.getenv("KEYSTORE_FILE")
             val ksPass = System.getenv("KEYSTORE_PASSWORD")
             val ksAlias = System.getenv("KEY_ALIAS")
@@ -55,6 +72,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation(libs.androidx.lifecycle.runtime.compose)
 
+    // Media3: HLS, DASH and RTSP, with OkHttp as the network layer
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.exoplayer.dash)
@@ -63,7 +81,7 @@ dependencies {
     implementation(libs.androidx.media3.ui)
 
     implementation(libs.androidx.tvprovider)
-    implementation(libs.androidx.profileinstaller)
+    implementation(libs.androidx.profileinstaller)   // activates baseline profiles on sideloaded installs
     implementation(libs.okhttp)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
