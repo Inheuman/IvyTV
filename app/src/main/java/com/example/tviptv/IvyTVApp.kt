@@ -1,6 +1,7 @@
 package com.example.tviptv
 
 import android.app.Application
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
@@ -11,14 +12,15 @@ import java.util.concurrent.TimeUnit
 class IvyTVApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        scheduleUpdateCheck()
+        try {
+            scheduleUpdateCheck()
+        } catch (t: Throwable) {
+            // WorkManager may not be ready on every device/version combination. If scheduling
+            // fails, skip the update check for this launch rather than crashing the whole app.
+            Log.w("IvyTVApp", "Update check scheduling failed", t)
+        }
     }
 
-    /**
-     * Schedules a daily check for updates. WorkManager handles the batching and lifecycle — we just
-     * declare the interval and constraints. Using KEEP so the schedule survives app restarts without
-     * being reset (which would push the next run out by another full day each time).
-     */
     private fun scheduleUpdateCheck() {
         val request = PeriodicWorkRequestBuilder<UpdateWorker>(24, TimeUnit.HOURS)
             .setConstraints(
