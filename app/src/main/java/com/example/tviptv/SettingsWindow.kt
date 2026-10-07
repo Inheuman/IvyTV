@@ -317,7 +317,7 @@ private fun BackupSection(
         BackupPage.RESTORE_CONFIRM -> {
             val f = pendingRestore
             SectionTitle("Restore this backup?")
-            Text(f?.name ?: "", fontSize = 20.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            Text(f?.name ?: "", fontSize = 20.sp, modifier = Modifier.padding(horizontal = Design.PadH, vertical = 4.dp))
             Spacer(Modifier.height(8.dp))
             Row2("Restore    ▶", false, null, autoFocus = true) {
                 if (f != null) {
@@ -350,7 +350,7 @@ private fun PlaylistSection(
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<String?>(null) }
     SectionTitle("Playlist")
-    Text(name, fontSize = 22.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+    Text(name, fontSize = 22.sp, modifier = Modifier.padding(horizontal = Design.PadH, vertical = 4.dp))
     status?.let { Hint(it) }
     Spacer(Modifier.height(12.dp))
     Row2("Refresh playlist now    ▶", false, null, autoFocus = focusFirst) {
