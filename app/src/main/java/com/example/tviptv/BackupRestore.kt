@@ -86,7 +86,6 @@ object BackupRestore {
     private fun serialize(prefs: SharedPreferences): String {
         val root = JSONObject()
         root.put("format_version", FORMAT_VERSION)
-        root.put("app_version", BuildConfig.VERSION_NAME)
         root.put("exported_at", System.currentTimeMillis())
         root.put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
 
