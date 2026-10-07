@@ -12,12 +12,20 @@ import java.util.concurrent.TimeUnit
 class IvyTVApp : Application() {
     override fun onCreate() {
         super.onCreate()
+
+        // Install the crash logger FIRST so anything that fails below is captured.
+        try {
+            CrashLogger.install(this)
+        } catch (t: Throwable) {
+            Log.e("IvyTVApp", "Failed to install crash logger", t)
+        }
+
+        // Then schedule the daily update check.
         try {
             scheduleUpdateCheck()
         } catch (t: Throwable) {
-            // WorkManager may not be ready on every device/version combination. If scheduling
-            // fails, skip the update check for this launch rather than crashing the whole app.
             Log.w("IvyTVApp", "Update check scheduling failed", t)
+            CrashLogger.report(this, "workmanager_init", t)
         }
     }
 
@@ -28,7 +36,7 @@ class IvyTVApp : Application() {
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build()
             )
-            .setInitialDelay(2, TimeUnit.MINUTES)   // don't compete with app startup
+            .setInitialDelay(2, TimeUnit.MINUTES)
             .build()
 
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
