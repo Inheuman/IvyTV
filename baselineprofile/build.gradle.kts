@@ -13,7 +13,7 @@ android {
     }
     testOptions {
         managedDevices {
-            devices {
+            localDevices {
                 create("pixel6Api31") {
                     device = "Pixel 6"
                     apiLevel = 31
