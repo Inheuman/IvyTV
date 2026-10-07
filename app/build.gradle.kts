@@ -8,11 +8,15 @@ plugins {
 // the app reports (and the update checker compares against) matches the GitHub tag.
 val appVersionName: String = run {
     val propsFile = rootProject.file("version.properties")
-    if (propsFile.exists()) {
-        java.util.Properties().apply {
-            propsFile.inputStream().use { load(it) }
-        }.getProperty("version")?.trim()?.ifBlank { null } ?: "1.0.0"
-    } else "1.0.0"
+    if (!propsFile.exists()) {
+        "1.0.0"
+    } else {
+        val props = java.util.Properties()
+        propsFile.inputStream().use { stream ->
+            props.load(stream)
+        }
+        props.getProperty("version")?.trim()?.ifBlank { null } ?: "1.0.0"
+    }
 }
 
 android {
