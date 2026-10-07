@@ -17,16 +17,17 @@ android {
         create("release") {
             // Read the keystore path and passwords from the environment (set by CI from secrets).
             // Locally these may be unset, so the release build skips signing in that case.
-            val keystorePath = System.getenv("KEYSTORE_FILE")
-            val keystorePassword = System.getenv("KEYSTORE_PASSWORD")
-            val alias = System.getenv("KEY_ALIAS")
-            val keyPassword = System.getenv("KEY_PASSWORD")
+            // The local variable names are prefixed with "ks" to avoid colliding with the DSL properties.
+            val ksFile = System.getenv("KEYSTORE_FILE")
+            val ksPass = System.getenv("KEYSTORE_PASSWORD")
+            val ksAlias = System.getenv("KEY_ALIAS")
+            val ksKeyPass = System.getenv("KEY_PASSWORD")
 
-            if (keystorePath != null && keystorePassword != null && alias != null && keyPassword != null) {
-                storeFile = file(keystorePath)
-                storePassword = keystorePassword
-                keyAlias = alias
-                keyPassword = keyPassword
+            if (ksFile != null && ksPass != null && ksAlias != null && ksKeyPass != null) {
+                storeFile = file(ksFile)
+                storePassword = ksPass
+                keyAlias = ksAlias
+                keyPassword = ksKeyPass
             }
         }
     }
