@@ -41,6 +41,12 @@ jobs:
           mkdir -p release
           cp app/build/outputs/apk/release/app-release.apk "release/app-release.apk"
 
+      - name: Upload APK as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ivytv-apk
+          path: release/app-release.apk
+
       - name: Delete existing release with same tag
         run: |
           gh release delete "${{ steps.version.outputs.tag }}" --yes --cleanup-tag 2>/dev/null || true
@@ -48,13 +54,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: ${{ steps.version.outputs.tag }}
-          body_path: CHANGELOG.md
-          files: release/app-release.apk
-          draft: false
-          prerelease: false
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" \
+            --title "${{ steps.version.outputs.tag }}" \
+            --notes-file CHANGELOG.md \
+            release/app-release.apk
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
