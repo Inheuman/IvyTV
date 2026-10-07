@@ -13,4 +13,3 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Ivy-TV"
 include(":app")
-include(":baselineprofile")
