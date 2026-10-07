@@ -27,19 +27,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Column 1: playlists, "+ Add playlist" and the Settings entry. */
+/**
+ * Column 1: playlists, "+ Add playlist" and the Settings entry.
+ * Focus moves freely through the rows; only OK commits a switch (playlist loading is expensive).
+ */
 @Composable
 fun PlaylistColumn(
     playlists: List<Playlist>, active: Int, focusSettings: Boolean,
     onSelect: (Int) -> Unit, onAdd: () -> Unit, onOpenSettings: () -> Unit, onAskRemove: (Int) -> Unit
 ) {
-    val activeFocus = remember { FocusRequester() }
-    LazyColumn(Modifier.width(170.dp).fillMaxHeight().padding(12.dp).focusRestorer(activeFocus)) {
+    LazyColumn(Modifier.width(170.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
         itemsIndexed(playlists, key = { i, _ -> i }) { i, p ->
             Row2(
                 p.name, i == active, null,
                 onLong = { onAskRemove(i) },
-                focusRequester = if (i == active) activeFocus else null,
                 onClick = { if (i != active) onSelect(i) }
             )
         }
@@ -51,18 +52,16 @@ fun PlaylistColumn(
 
 /**
  * Column 2: the lists. Moving onto a list shows it at once (no OK needed).
- * Coming back from the channels always lands on the list that is showing, so the view never jumps.
+ * Focus-follows-selection is cheap here — it only re-filters the in-memory channel list.
  */
 @Composable
 fun ListsColumn(groupNames: List<String>, group: String, autoFocusSelected: Boolean, onSelect: (String) -> Unit) {
-    val selectedFocus = remember { FocusRequester() }
-    LazyColumn(Modifier.width(200.dp).fillMaxHeight().padding(12.dp).focusRestorer(selectedFocus)) {
+    LazyColumn(Modifier.width(200.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
         items(groupNames, key = { it }) { g ->
             Row2(
                 g, g == group, null,
                 autoFocus = autoFocusSelected && g == group,
-                onFocus = { onSelect(g) },
-                focusRequester = if (g == group) selectedFocus else null
+                onFocus = { if (g != group) onSelect(g) }
             ) { onSelect(g) }
         }
     }
