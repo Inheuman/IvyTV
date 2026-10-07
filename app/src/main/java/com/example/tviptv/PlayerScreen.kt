@@ -31,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
@@ -120,7 +119,6 @@ fun PlayerScreen(
         recent = (listOf(current.url) + recent.filter { it != current.url }).take(30)
         prefs.edit().putString("lasturl_$pk", current.url).putString("recent", recent.joinToString("\n")).apply()
     }
-    // Keep the playing group and the zap queue in sync with the actual playing channel's group.
     LaunchedEffect(current.url, groupNames) {
         if (current.group in groupNames && playingGroup != current.group) {
             playingGroup = current.group
