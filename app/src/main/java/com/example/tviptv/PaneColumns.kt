@@ -29,13 +29,23 @@ import androidx.compose.ui.unit.sp
 
 /**
  * Column 1: playlists, "+ Add playlist" and the Settings entry.
- * Focus moves freely through the rows; only OK commits a switch (playlist loading is expensive).
+ * Focus moves freely; only OK commits a switch (playlist loading is expensive).
+ * [settingsFocusDone] clears the "return from settings" flag once focus has been restored.
  */
 @Composable
 fun PlaylistColumn(
-    playlists: List<Playlist>, active: Int, focusSettings: Boolean,
+    playlists: List<Playlist>, active: Int,
+    focusSettings: Boolean, settingsFocusDone: () -> Unit,
     onSelect: (Int) -> Unit, onAdd: () -> Unit, onOpenSettings: () -> Unit, onAskRemove: (Int) -> Unit
 ) {
+    val settingsRow = remember { FocusRequester() }
+    LaunchedEffect(focusSettings) {
+        if (focusSettings) {
+            settingsRow.requestWhenReady()
+            settingsFocusDone()
+        }
+    }
+
     LazyColumn(Modifier.width(170.dp).fillMaxHeight().padding(12.dp).focusRestorer()) {
         itemsIndexed(playlists, key = { i, _ -> i }) { i, p ->
             Row2(
@@ -46,7 +56,13 @@ fun PlaylistColumn(
         }
         item { Row2("+ Add playlist", false, null) { onAdd() } }
         item { Spacer(Modifier.height(8.dp)) }
-        item { Row2("Settings", false, null, autoFocus = focusSettings) { onOpenSettings() } }
+        item {
+            Row2(
+                "Settings", false, null,
+                focusRequester = settingsRow,
+                onClick = onOpenSettings
+            )
+        }
     }
 }
 
