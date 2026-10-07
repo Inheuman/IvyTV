@@ -6,9 +6,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,8 +34,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -72,17 +69,6 @@ private fun Hint(text: String) {
     )
 }
 
-/** Small right-aligned badge used for toggle rows: [ ON ] / [ OFF ]. */
-@Composable
-private fun Badge(text: String) {
-    Text(
-        "[ $text ]",
-        color = Color.White,
-        fontSize = 14.sp,
-        fontWeight = FontWeight.Medium
-    )
-}
-
 /** Two-column Settings window: sections on the left, the selected section's content on the right. */
 @Composable
 fun SettingsWindow(
@@ -104,7 +90,6 @@ fun SettingsWindow(
     var section by remember { mutableStateOf("Playlist") }
     var page by remember { mutableStateOf("main") }
     var returned by remember { mutableStateOf(false) }
-    val sectionFocus = remember { FocusRequester() }
 
     fun save() {
         prefs.edit()
@@ -131,7 +116,7 @@ fun SettingsWindow(
 
     BackHandler(enabled = page == "eq") { page = "main"; returned = true }
 
-    // Confirmation overlay: rendered on top of everything, dimming the background.
+    // Confirmation overlay: dimmed background, centered card.
     if (confirm != null && target != null) {
         Box(Modifier.fillMaxSize().background(Color(0xDD000000))) {
             RemoveConfirm(target.name, onCancel = onCancel, onRemove = { onConfirm(confirm) })
@@ -160,20 +145,19 @@ fun SettingsWindow(
         Text("Settings", fontSize = 40.sp, modifier = Modifier.padding(bottom = 24.dp))
 
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            // Left: sections
+            // Left: sections — focus-follows-selection (cheap; only swaps the right pane).
             LazyColumn(
                 Modifier
                     .width(260.dp)
                     .fillMaxHeight()
-                    .focusRestorer(sectionFocus)
+                    .focusRestorer()
             ) {
                 items(SECTIONS, key = { it }) { s ->
                     Row2(
                         s, s == section, null,
                         autoFocus = !returned && s == section,
-                        focusRequester = if (s == section) sectionFocus else null,
-                        onClick = { section = s; returned = false }
-                    )
+                        onFocus = { if (s != section) { section = s; returned = false } }
+                    ) { section = s; returned = false }
                 }
             }
 
@@ -197,6 +181,7 @@ fun SettingsWindow(
                     "General" -> GeneralSection(
                         bootOn = bootOn,
                         overlayOk = overlayOk,
+                        ctx = ctx,
                         onToggleBoot = {
                             bootOn = !bootOn
                             prefs.edit().putBoolean("start_on_boot", bootOn).apply()
@@ -259,23 +244,17 @@ private fun PlaylistSection(
 
 @Composable
 private fun GeneralSection(
-    bootOn: Boolean, overlayOk: Boolean, onToggleBoot: () -> Unit
+    bootOn: Boolean, overlayOk: Boolean, ctx: android.content.Context, onToggleBoot: () -> Unit
 ) {
     SectionTitle("Startup")
     Row2(
-        "Start last channel when TV turns on",
+        "Start last channel when TV turns on    [ ${if (bootOn) "ON" else "OFF"} ]",
         false, null, autoFocus = true
     ) { onToggleBoot() }
-    // Right-aligned toggle state
-    Text(
-        if (bootOn) "[ ON ]" else "[ OFF ]",
-        fontSize = 14.sp, color = Color.White,
-        modifier = Modifier.padding(start = 12.dp, bottom = 4.dp)
-    )
     if (bootOn) {
         Hint(
             if (overlayOk) "Ivy TV opens by itself when the TV starts up and plays your last channel. Works after a full start-up, not after a wake from standby."
-            else "Allow \"Display over other apps\" for Ivy TV in the TV's Settings > Apps > Special app access. If your TV has no such screen, run: adb shell appops set ${'$'}{ctx.packageName} SYSTEM_ALERT_WINDOW allow"
+            else "Allow \"Display over other apps\" for Ivy TV in the TV's Settings > Apps > Special app access. If your TV has no such screen, run: adb shell appops set ${ctx.packageName} SYSTEM_ALERT_WINDOW allow"
         )
     }
 }
@@ -293,19 +272,13 @@ private fun AdvancedSection(
     ) { onToggleAdvanced() }
     if (advanced) {
         Spacer(Modifier.height(12.dp))
-        Row2(
-            "Equalizer (${if (eqOn) "on" else "off"})…    ▶",
-            false, null
-        ) { onOpenEq() }
+        Row2("Equalizer (${if (eqOn) "on" else "off"})…    ▶", false, null) { onOpenEq() }
         AdjustRow(
             "◀  Audio sync delay: ${if (delayMs > 0) "+$delayMs" else "$delayMs"} ms  ▶",
             onStep = onDelayStep,
             onReset = onDelayReset
         )
-        Row2(
-            "Video decoder    < ${DECODER_NAMES[decoder]} >",
-            false, null
-        ) { onDecoderCycle() }
+        Row2("Video decoder    < ${DECODER_NAMES[decoder]} >", false, null) { onDecoderCycle() }
         Spacer(Modifier.height(4.dp))
         Hint(
             "Audio delay: ◀ ▶ changes it in 10 ms steps, OK resets. Positive = sound later, negative = sound earlier. " +
@@ -326,7 +299,7 @@ private fun RemoveConfirm(name: String, onCancel: () -> Unit, onRemove: () -> Un
         Column(
             Modifier
                 .width(560.dp)
-                .background(Color(0xFF1A1A1A), shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                .background(Color(0xFF1A1A1A), shape = RoundedCornerShape(16.dp))
                 .padding(32.dp)
         ) {
             Text("Remove playlist?", fontSize = 26.sp, fontWeight = FontWeight.Medium)
