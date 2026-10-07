@@ -56,27 +56,6 @@ import java.util.Locale
 private val DECODER_NAMES = listOf("Automatic", "Hardware first", "Software first")
 private val SECTIONS = listOf("Playlist", "General", "Backup & restore", "Advanced", "About")
 
-@Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text,
-        color = Color(0xFFBDBDBD),
-        fontSize = 14.sp,
-        fontWeight = FontWeight.Medium,
-        modifier = Modifier.padding(start = 12.dp, bottom = 8.dp)
-    )
-}
-
-@Composable
-private fun Hint(text: String) {
-    Text(
-        text,
-        color = Color(0xFFAAAAAA),
-        fontSize = 13.sp,
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-    )
-}
-
 /** Two-column Settings window: sections on the left, the selected section's content on the right. */
 @Composable
 fun SettingsWindow(
