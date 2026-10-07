@@ -1,2 +1,0 @@
-Lcom/example/tviptv/**;
-HSPLcom/example/tviptv/**;->**(**)**
