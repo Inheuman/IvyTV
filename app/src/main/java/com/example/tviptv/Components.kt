@@ -49,13 +49,11 @@ val FocusBg = Color(0xFF333333)
 val SelectedBg = Color(0xFF1C1C1C)
 private val NoInteraction = MutableInteractionSource()
 
-/** Quick, linear scrolling when focus moves to a row that is off screen. */
 @OptIn(ExperimentalFoundationApi::class)
 val QuickScroll = object : BringIntoViewSpec {
     override val scrollAnimationSpec: AnimationSpec<Float> = tween(durationMillis = 80, easing = LinearEasing)
 }
 
-/** Requests focus as soon as the target is attached: retries once per frame instead of waiting a fixed time. */
 suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
     repeat(tries) {
         if (runCatching { requestFocus() }.isSuccess) return
@@ -64,17 +62,15 @@ suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
 }
 
 /**
- * The one list row used everywhere. No clip layer and no ripple: a single rounded rect drawn in the draw phase.
- * [onFocus] runs when the row gets focus (used to switch lists without pressing OK). It is invoked from a
- * LaunchedEffect keyed on the focused state, so the parent state write happens *after* the composition has
- * settled. This avoids a Compose focus/composition race where writing state inside onFocusChanged causes the
- * focused node to be recreated without its focus flag, leaving the focus invisible until the next key press.
+ * The one list row used everywhere. [channelNumber] is optional — when present it is drawn
+ * as a fixed-width leading column so channel lists become scannable by number.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Row2(
     label: String, selected: Boolean, logo: String?, onLong: (() -> Unit)? = null,
     autoFocus: Boolean = false, onFocus: (() -> Unit)? = null, focusRequester: FocusRequester? = null,
+    channelNumber: Int? = null,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -85,10 +81,10 @@ fun Row2(
     val fr = focusRequester ?: own
     if (autoFocus) LaunchedEffect(Unit) { fr.requestWhenReady() }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp)
+        Modifier.fillMaxWidth().padding(vertical = Design.RowGap)
             .drawBehind {
                 val c = if (focused) FocusBg else if (selected) SelectedBg else Color.Transparent
-                if (c != Color.Transparent) drawRoundRect(c, cornerRadius = CornerRadius(8.dp.toPx()))
+                if (c != Color.Transparent) drawRoundRect(c, cornerRadius = CornerRadius(Design.Corner.toPx()))
             }
             .onFocusChanged { focused = it.isFocused }
             .then(if (onLong == null) Modifier else Modifier.onPreviewKeyEvent { e ->
@@ -96,21 +92,29 @@ fun Row2(
             })
             .focusRequester(fr)
             .combinedClickable(interactionSource = NoInteraction, indication = null, onClick = onClick, onLongClick = onLong)
-            .padding(12.dp),
+            .padding(horizontal = Design.PadH, vertical = Design.PadV),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (logo != null) AsyncImage(logo, null, Modifier.size(36.dp).padding(end = 8.dp))
+        if (channelNumber != null) {
+            Text(
+                "$channelNumber",
+                fontSize = 14.sp,
+                color = Color(0xFFAAAAAA),
+                maxLines = 1,
+                modifier = Modifier.padding(end = 12.dp).width(Design.ChannelNumberWidth)
+            )
+        }
+        if (logo != null) AsyncImage(logo, null, Modifier.size(Design.LogoSize).padding(end = 8.dp))
         Text(label, maxLines = 1, color = Color.White)
     }
 }
 
-/** A row you adjust with Left/Right (OK resets it). */
 @Composable
 fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp)
-            .drawBehind { if (focused) drawRoundRect(FocusBg, cornerRadius = CornerRadius(8.dp.toPx())) }
+        Modifier.fillMaxWidth().padding(vertical = Design.RowGap)
+            .drawBehind { if (focused) drawRoundRect(FocusBg, cornerRadius = CornerRadius(Design.Corner.toPx())) }
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -124,14 +128,13 @@ fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
                     else -> false
                 }
             }
-            .focusable().padding(12.dp),
+            .focusable().padding(horizontal = Design.PadH, vertical = Design.PadV),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, maxLines = 1, color = Color.White)
     }
 }
 
-/** Clock for the pane: 12-hour, no seconds, no AM/PM. Wakes once per minute. */
 @Composable
 fun ClockText(modifier: Modifier = Modifier) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -145,7 +148,6 @@ fun ClockText(modifier: Modifier = Modifier) {
     Text(fmt.format(Date(now)), fontSize = 22.sp, modifier = modifier)
 }
 
-/** The video layer. It never changes parent; only the player behind it is swapped when settings require a rebuild. */
 @Composable
 fun VideoSurface(exo: ExoPlayer) {
     AndroidView(
