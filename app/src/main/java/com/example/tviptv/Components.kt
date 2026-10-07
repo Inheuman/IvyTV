@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,15 +46,31 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/**
+ * Single source of truth for spacing and shape in the UI.
+ * Keep these consistent across every screen — inconsistency is what makes an app
+ * look "assembled" rather than "designed".
+ */
+object Design {
+    val Corner = 8.dp
+    val PadH = 12.dp
+    val PadV = 8.dp
+    val RowGap = 2.dp
+    val LogoSize = 36.dp
+    val ChannelNumberWidth = 48.dp
+}
+
 val FocusBg = Color(0xFF333333)
 val SelectedBg = Color(0xFF1C1C1C)
 private val NoInteraction = MutableInteractionSource()
 
+/** Quick, linear scrolling when focus moves to a row that is off screen. */
 @OptIn(ExperimentalFoundationApi::class)
 val QuickScroll = object : BringIntoViewSpec {
     override val scrollAnimationSpec: AnimationSpec<Float> = tween(durationMillis = 80, easing = LinearEasing)
 }
 
+/** Requests focus as soon as the target is attached: retries once per frame instead of waiting a fixed time. */
 suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
     repeat(tries) {
         if (runCatching { requestFocus() }.isSuccess) return
@@ -62,8 +79,11 @@ suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
 }
 
 /**
- * The one list row used everywhere. [channelNumber] is optional — when present it is drawn
- * as a fixed-width leading column so channel lists become scannable by number.
+ * The one list row used everywhere. No clip layer and no ripple: a single rounded rect drawn in the draw phase.
+ * [channelNumber] is optional — when present it is drawn as a fixed-width leading column so channel lists
+ * become scannable by number.
+ * [onFocus] runs when the row gets focus. It is invoked from a LaunchedEffect keyed on the focused state,
+ * so the parent state write happens *after* the composition has settled.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -101,7 +121,7 @@ fun Row2(
                 fontSize = 14.sp,
                 color = Color(0xFFAAAAAA),
                 maxLines = 1,
-                modifier = Modifier.padding(end = 12.dp).width(Design.ChannelNumberWidth)
+                modifier = Modifier.width(Design.ChannelNumberWidth)
             )
         }
         if (logo != null) AsyncImage(logo, null, Modifier.size(Design.LogoSize).padding(end = 8.dp))
@@ -109,6 +129,7 @@ fun Row2(
     }
 }
 
+/** A row you adjust with Left/Right (OK resets it). */
 @Composable
 fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
@@ -135,6 +156,7 @@ fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
     }
 }
 
+/** Clock for the pane: 12-hour, no seconds, no AM/PM. Wakes once per minute. */
 @Composable
 fun ClockText(modifier: Modifier = Modifier) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -148,6 +170,7 @@ fun ClockText(modifier: Modifier = Modifier) {
     Text(fmt.format(Date(now)), fontSize = 22.sp, modifier = modifier)
 }
 
+/** The video layer. It never changes parent; only the player behind it is swapped when settings require a rebuild. */
 @Composable
 fun VideoSurface(exo: ExoPlayer) {
     AndroidView(
