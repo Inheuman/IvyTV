@@ -15,7 +15,6 @@ import coil3.SingletonImageLoader
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
-    // The deep link (from the TV home screen rows) is a flow so the UI only collects it while the app is visible.
     private val deepLink = MutableStateFlow<String?>(null)
 
     private fun read(i: Intent?) {
@@ -26,15 +25,33 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         read(intent)
-        SingletonImageLoader.setSafe { buildImageLoader(it) }
+
+        try {
+            SingletonImageLoader.setSafe { buildImageLoader(it) }
+        } catch (t: Throwable) {
+            CrashLogger.report(this, "image_loader_init", t)
+        }
+
         val prefs = getSharedPreferences("iptv", Context.MODE_PRIVATE)
-        AppEqualizer.load(prefs)
-        AppAdvanced.load(prefs)
-        setContent {
-            val link by deepLink.collectAsStateWithLifecycle()
-            AppTheme {
-                Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) { App(link) }
+        try {
+            AppEqualizer.load(prefs)
+            AppAdvanced.load(prefs)
+        } catch (t: Throwable) {
+            CrashLogger.report(this, "settings_load", t)
+        }
+
+        try {
+            setContent {
+                val link by deepLink.collectAsStateWithLifecycle()
+                AppTheme {
+                    Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) {
+                        App(link)
+                    }
+                }
             }
+        } catch (t: Throwable) {
+            CrashLogger.report(this, "compose_init", t)
+            throw t   // rethrow so the uncaught handler also records it
         }
     }
 
