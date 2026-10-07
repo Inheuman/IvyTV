@@ -1,6 +1,6 @@
 # One place for every version. Update a version here and every module follows.
 [versions]
-agp = "9.1.1"
+agp = "9.0.0"
 kotlin = "2.4.10"
 compileSdk = "37"
 minSdk = "24"
