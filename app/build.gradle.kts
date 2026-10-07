@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -11,7 +13,7 @@ val appVersionName: String = run {
     if (!propsFile.exists()) {
         "1.0.0"
     } else {
-        val props = java.util.Properties()
+        val props = Properties()
         propsFile.inputStream().use { stream ->
             props.load(stream)
         }
