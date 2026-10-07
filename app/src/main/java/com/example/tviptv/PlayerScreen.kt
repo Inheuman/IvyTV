@@ -48,10 +48,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 
-/**
- * The playing screen: video, the channel footer, the navigation pane and the settings window.
- * The video layer is a constant sibling underneath; every overlay and the key handling sit above it.
- */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PlayerScreen(
@@ -59,7 +55,8 @@ fun PlayerScreen(
     onSelectPlaylist: (Int) -> Unit, onAddPlaylist: () -> Unit, onRemovePlaylist: (Int) -> Unit,
     onEditPlaylist: (Int) -> Unit, onRefresh: suspend () -> Boolean
 ) {
-    // Saved state follows the playlist (not its position in the list).
+    if (channels.isEmpty()) return
+
     val pk = remember { (playlists.getOrNull(plIndex)?.url ?: "").hashCode() }
     var recent by remember { mutableStateOf(prefs.getString("recent", "")!!.split("\n").filter { it.isNotBlank() }) }
     var query by remember { mutableStateOf("") }
@@ -70,9 +67,9 @@ fun PlayerScreen(
         (prefs.getString("ctx_$pk", null) ?: prefs.getString("ctx_$plIndex", null) ?: "All")
             .let { if (it in groupNames) it else "All" }
     }
-    var playingGroup by remember { mutableStateOf(savedCtx) }   // the list the playing channel was picked from
-    var group by remember { mutableStateOf(savedCtx) }          // the list shown in the pane
-    var queue by remember { mutableStateOf(listFor(savedCtx)) } // what Left/Right/CH+/CH- cycle through
+    var playingGroup by remember { mutableStateOf(savedCtx) }
+    var group by remember { mutableStateOf(savedCtx) }
+    var queue by remember { mutableStateOf(listFor(savedCtx)) }
     var panel by remember {
         mutableStateOf(!prefs.contains("lasturl_$pk") && !prefs.contains("lasturl_$plIndex") && !prefs.contains("last_$plIndex"))
     }
@@ -90,12 +87,11 @@ fun PlayerScreen(
     var settingsReturn by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
     var confirmFromList by remember { mutableStateOf(false) }
-    var playerEpoch by remember { mutableIntStateOf(0) }   // bumped when a setting needs a fresh player
+    var playerEpoch by remember { mutableIntStateOf(0) }
     val activity = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
     val root = remember { FocusRequester() }
     val listState = rememberLazyListState()
 
-    // Filtering runs off the UI thread; search is debounced so typing and the D-pad never wait on it.
     val firstList = remember { listFor(group) }
     val recentKey = if (group == "Recent") recent else null
     val queryKey = if (group == "Search") query else null
@@ -106,28 +102,29 @@ fun PlayerScreen(
         if (g == "Search") delay(150)
         value = withContext(Dispatchers.Default) { filterChannels(g, channels, r, q) }
     }
-    val current = remember(playingUrl, channels) { channels.firstOrNull { it.url == playingUrl } ?: channels[0] }
+    val current = remember(playingUrl, channels) {
+        channels.firstOrNull { it.url == playingUrl } ?: channels.first()
+    }
 
     // ---- playback ----
     val (player, retries) = rememberAppPlayer(playerEpoch)
-    val lastSwitch = remember { longArrayOf(0L) }
+    val lastUrl = remember { arrayOfNulls<String>(1) }
     LaunchedEffect(current.url, player) {
         retries[0] = 0
-        val now = SystemClock.elapsedRealtime()
-        val rapid = now - lastSwitch[0] < 400
-        lastSwitch[0] = now
-        if (rapid) delay(200)   // holding Left/Right: skip the channels you pass over
+        val rapid = lastUrl[0] == current.url
+        lastUrl[0] = current.url
+        if (rapid) delay(200)
         player.setMediaItem(MediaItem.fromUri(current.url))
         player.prepare()
         player.play()
         recent = (listOf(current.url) + recent.filter { it != current.url }).take(30)
         prefs.edit().putString("lasturl_$pk", current.url).putString("recent", recent.joinToString("\n")).apply()
     }
-    // Keep the playing group in sync with the actual playing channel's group, so the pane
-    // always highlights the correct category when opened.
+    // Keep the playing group and the zap queue in sync with the actual playing channel's group.
     LaunchedEffect(current.url, groupNames) {
         if (current.group in groupNames && playingGroup != current.group) {
             playingGroup = current.group
+            queue = filterChannels(current.group, channels, recent, "")
             prefs.edit().putString("ctx_$pk", current.group).apply()
         }
     }
@@ -143,23 +140,18 @@ fun PlayerScreen(
     // ---- footer and pane timing ----
     LaunchedEffect(current.url, ping) { banner = true; delay(3500); banner = false; delay(300); previewUrl = null }
     LaunchedEffect(current.url, panel) { previewUrl = null }
-    // Key presses and typing send a signal (no recomposition); each signal restarts the 3.5 s countdown.
     LaunchedEffect(query) { activity.tryEmit(Unit) }
     LaunchedEffect(settingsOpen) { activity.tryEmit(Unit) }
     LaunchedEffect(panel) {
         if (panel) activity.onStart { emit(Unit) }.collectLatest { delay(3500L); if (!settingsOpen) panel = false }
     }
-    // A list you browsed to stays selected for 5 s after the pane is gone, then snaps back to the playing list.
     LaunchedEffect(panel, group, playingGroup) {
         if (!panel && group != playingGroup) { delay(5000); group = playingGroup }
     }
     LaunchedEffect(group) { listState.scrollToItem(0) }
     LaunchedEffect(panel) {
-        if (panel) {
-            paneFocusPending = true
-        } else {
-            root.requestWhenReady()
-        }
+        if (panel) paneFocusPending = true
+        else root.requestWhenReady()
     }
     LaunchedEffect(panel) { if (!panel) { settingsOpen = false; confirmRemove = null } }
 
@@ -192,7 +184,6 @@ fun PlayerScreen(
     Box(Modifier.fillMaxSize()) {
         VideoSurface(player)
 
-        // Key handling while watching (the pane has its own focus).
         if (!panel) {
             Box(
                 Modifier.fillMaxSize().focusRequester(root).focusable().onKeyEvent { e ->
@@ -231,12 +222,13 @@ fun PlayerScreen(
         AnimatedVisibility(visible = panel, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
             Row(
                 Modifier.fillMaxSize().background(Color.Black)
-                    .focusProperties { canFocus = !settingsOpen }   // focus stays in the settings window while it is open
+                    .focusProperties { canFocus = !settingsOpen }
                     .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) activity.tryEmit(Unit); false }
-                    .onFocusChanged { if (it.hasFocus) { settingsReturn = false } }
             ) {
                 PlaylistColumn(
-                    playlists, plIndex, focusSettings = settingsReturn,
+                    playlists, plIndex,
+                    focusSettings = settingsReturn,
+                    settingsFocusDone = { settingsReturn = false },
                     onSelect = onSelectPlaylist, onAdd = onAddPlaylist,
                     onOpenSettings = { settingsOpen = true },
                     onAskRemove = { i -> confirmRemove = i; confirmFromList = true; settingsOpen = true }
@@ -260,7 +252,6 @@ fun PlayerScreen(
             }
         }
 
-        // Full-screen settings window over the pane: stays until closed, same fade as the other overlays.
         AnimatedVisibility(visible = settingsOpen, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
             SettingsWindow(
                 prefs, playlists, plIndex, confirmRemove,
