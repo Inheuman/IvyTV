@@ -65,7 +65,10 @@ suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
 
 /**
  * The one list row used everywhere. No clip layer and no ripple: a single rounded rect drawn in the draw phase.
- * [onFocus] runs when the row gets focus (used to switch lists without pressing OK).
+ * [onFocus] runs when the row gets focus (used to switch lists without pressing OK). It is invoked from a
+ * LaunchedEffect keyed on the focused state, so the parent state write happens *after* the composition has
+ * settled. This avoids a Compose focus/composition race where writing state inside onFocusChanged causes the
+ * focused node to be recreated without its focus flag, leaving the focus invisible until the next key press.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -75,6 +78,9 @@ fun Row2(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focused) {
+        if (focused) onFocus?.invoke()
+    }
     val own = remember { FocusRequester() }
     val fr = focusRequester ?: own
     if (autoFocus) LaunchedEffect(Unit) { fr.requestWhenReady() }
@@ -84,10 +90,7 @@ fun Row2(
                 val c = if (focused) FocusBg else if (selected) SelectedBg else Color.Transparent
                 if (c != Color.Transparent) drawRoundRect(c, cornerRadius = CornerRadius(8.dp.toPx()))
             }
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocus?.invoke()
-            }
+            .onFocusChanged { focused = it.isFocused }
             .then(if (onLong == null) Modifier else Modifier.onPreviewKeyEvent { e ->
                 if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_STAR) { onLong(); true } else false
             })
