@@ -54,7 +54,7 @@ import java.util.Date
 import java.util.Locale
 
 private val DECODER_NAMES = listOf("Automatic", "Hardware first", "Software first")
-private val SECTIONS = listOf("Playlist", "General", "Backup & restore", "Advanced")
+private val SECTIONS = listOf("Playlist", "General", "Backup & restore", "Advanced", "About")
 
 @Composable
 private fun SectionTitle(text: String) {
