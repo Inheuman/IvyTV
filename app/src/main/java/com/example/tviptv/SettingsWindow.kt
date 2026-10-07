@@ -223,6 +223,7 @@ fun SettingsWindow(
                         onDelayStep = { d -> delayMs = (delayMs + d * 10).coerceIn(-500, 500); save() },
                         onDelayReset = { delayMs = 0; save() }
                     )
+                    "About" -> AboutSection(autoFocusFirst = !returned)
                 }
             }
         }
@@ -252,8 +253,6 @@ private fun BackupSection(
     var backups by remember { mutableStateOf<List<File>>(emptyList()) }
     var pendingRestore by remember { mutableStateOf<File?>(null) }
 
-    // SAF picker for "Browse for file…". The result is a content:// URI; we copy the bytes
-    // to a temp file so the rest of the code can work with a plain File.
     val browseLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
