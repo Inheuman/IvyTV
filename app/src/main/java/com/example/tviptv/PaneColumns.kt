@@ -14,7 +14,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import androidx.compose.material3.Text as M3Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -25,12 +25,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Text
 
-/**
- * Column 1: playlists, "+ Add playlist" and the Settings entry.
- * Focus moves freely; only OK commits a switch (playlist loading is expensive).
- */
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun PlaylistColumn(
     playlists: List<Playlist>, active: Int,
@@ -65,10 +63,7 @@ fun PlaylistColumn(
     }
 }
 
-/**
- * Column 2: the lists. Moving onto a list shows it at once (no OK needed).
- * Focus-follows-selection is cheap here — it only re-filters the in-memory channel list.
- */
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun ListsColumn(groupNames: List<String>, group: String, autoFocusSelected: Boolean, onSelect: (String) -> Unit) {
     LazyColumn(Modifier.width(200.dp).fillMaxHeight().padding(Design.PadH).focusRestorer()) {
@@ -82,7 +77,7 @@ fun ListsColumn(groupNames: List<String>, group: String, autoFocusSelected: Bool
     }
 }
 
-/** Column 3: the channels of the shown list (plus the search box for the Search list). */
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun ChannelsColumn(
     group: String, query: String, onQuery: (String) -> Unit, visible: List<Channel>, currentUrl: String,
@@ -102,7 +97,7 @@ fun ChannelsColumn(
     Column(Modifier.width(360.dp).fillMaxHeight().padding(Design.PadH)) {
         if (group == "Search") {
             OutlinedTextField(
-                query, onQuery, singleLine = true, label = { Text("Search channels") },
+                query, onQuery, singleLine = true, label = { M3Text("Search channels") },
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
             )
         }
@@ -132,14 +127,11 @@ fun ChannelsColumn(
     }
 }
 
-/** Column 4: the playing channel and the clock (top right). */
+/** Column 4: the clock only (top right). */
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun RowScope.InfoColumn(current: Channel) {
+fun RowScope.InfoColumn() {
     Box(Modifier.weight(1f).fillMaxHeight().padding(24.dp)) {
         ClockText(Modifier.align(Alignment.TopEnd))
-        Column(Modifier.padding(top = 44.dp)) {
-            Text(current.name, fontSize = 22.sp, maxLines = 2)
-            Text(current.group, color = Color.Gray)
-        }
     }
 }
