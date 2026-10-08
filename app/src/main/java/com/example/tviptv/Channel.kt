@@ -7,7 +7,10 @@ data class Channel(
     val streamUrl: String = "",
     val category: String = "General"
 ) {
-    // Alias to keep backward compatibility with existing code calling channel.url
+    // Backward compatibility aliases for legacy code in PlayerScreen.kt
     val url: String 
         get() = streamUrl
+
+    val group: String 
+        get() = category
 }
