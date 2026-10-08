@@ -112,6 +112,14 @@ fun Row2(
 
     var focused by remember { mutableStateOf(false) }
 
+    // The parent's onFocus callback writes state (e.g. the current group in ListsColumn).
+    // Run it from an effect keyed on `focused` so the write happens after composition
+    // settles, not mid-focus-pass. Writing from inside onFocusChanged invalidates the
+    // focused node and drops the highlight until the next key press.
+    LaunchedEffect(focused) {
+        if (focused) onFocus?.invoke()
+    }
+
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1.0f,
         animationSpec = spring(
@@ -159,17 +167,19 @@ fun Row2(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         border = border,
         modifier = Modifier
+            // Focus modifiers must be the outermost ones in the chain so they attach
+            // directly to the surface's focus node. Any layout modifier placed before
+            // them (graphicsLayer, padding, fillMaxWidth) causes the focus signal to
+            // bypass the surface's internal focused state tracking, leaving the row
+            // focused but visually un-highlighted.
+            .onFocusChanged { focused = it.isFocused }
+            .focusRequester(fr)
             .fillMaxWidth()
             .padding(vertical = Design.RowGap)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocus?.invoke()
-            }
-            .focusRequester(fr)
     ) {
         Row(
             Modifier.padding(horizontal = Design.PadH, vertical = Design.PadV),
