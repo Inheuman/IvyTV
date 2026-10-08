@@ -36,6 +36,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -103,6 +106,7 @@ fun SettingsWindow(
 
     BackHandler(enabled = page == "eq") { page = "main"; returned = true }
 
+    // Confirmation overlay for playlist removal.
     if (confirm != null && target != null) {
         Box(Modifier.fillMaxSize().background(Color(0xDD000000))) {
             RemoveConfirm(target.name, onCancel = onCancel, onRemove = { onConfirm(confirm) })
@@ -110,6 +114,7 @@ fun SettingsWindow(
         return
     }
 
+    // Equalizer subpage.
     if (page == "eq" && advanced) {
         Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
             Text("Equalizer", fontSize = 40.sp, modifier = Modifier.padding(bottom = 24.dp))
@@ -125,20 +130,31 @@ fun SettingsWindow(
         return
     }
 
+    // ── Main two-column layout ──
     Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
         Text("Settings", fontSize = 40.sp, modifier = Modifier.padding(bottom = 24.dp))
 
         Row(Modifier.weight(1f).fillMaxWidth()) {
+            // Section column (left).
+            //  - Up/Down never leave this column (FocusRequester.Cancel).
+            //  - The currently-selected row carries `sectionFocus` so the content column
+            //    can send focus back to it in a single Left press.
+            val sectionFocus = remember { FocusRequester() }
             LazyColumn(
                 Modifier
                     .width(260.dp)
                     .fillMaxHeight()
                     .focusRestorer()
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        down = FocusRequester.Cancel
+                    }
             ) {
                 items(SECTIONS, key = { it }) { s ->
                     Row2(
                         s, s == section, null,
                         autoFocus = !returned && s == section,
+                        focusRequester = if (s == section) sectionFocus else null,
                         onFocus = { if (s != section) { section = s; returned = false } }
                     ) { section = s; returned = false }
                 }
@@ -146,60 +162,70 @@ fun SettingsWindow(
 
             Spacer(Modifier.width(32.dp))
 
-            Column(
+            // Content column (right). Wrapped in a Box so we can attach focusProperties
+            // that redirect Left back to the section column in a single key press.
+            Box(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
+                    .focusProperties {
+                        left = sectionFocus
+                    }
             ) {
-                when (section) {
-                    "Playlist" -> PlaylistSection(
-                        playlists.getOrNull(active)?.name ?: "",
-                        focusFirst = !returned,
-                        onRefresh = onRefresh,
-                        onEdit = onEdit,
-                        onRemove = { onAskRemove(active) }
-                    )
-                    "General" -> GeneralSection(
-                        bootOn = bootOn,
-                        overlayOk = overlayOk,
-                        ctx = ctx,
-                        onToggleBoot = {
-                            bootOn = !bootOn
-                            prefs.edit().putBoolean("start_on_boot", bootOn).apply()
-                            if (bootOn && !overlayOk) {
-                                try {
-                                    ctx.startActivity(
-                                        Intent(
-                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                            Uri.parse("package:${ctx.packageName}")
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    when (section) {
+                        "Playlist" -> PlaylistSection(
+                            playlists.getOrNull(active)?.name ?: "",
+                            focusFirst = !returned,
+                            onRefresh = onRefresh,
+                            onEdit = onEdit,
+                            onRemove = { onAskRemove(active) }
+                        )
+                        "General" -> GeneralSection(
+                            bootOn = bootOn,
+                            overlayOk = overlayOk,
+                            ctx = ctx,
+                            onToggleBoot = {
+                                bootOn = !bootOn
+                                prefs.edit().putBoolean("start_on_boot", bootOn).apply()
+                                if (bootOn && !overlayOk) {
+                                    try {
+                                        ctx.startActivity(
+                                            Intent(
+                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                Uri.parse("package:${ctx.packageName}")
+                                            )
                                         )
-                                    )
-                                } catch (_: Exception) { /* some TVs have no such screen */ }
+                                    } catch (_: Exception) { /* some TVs have no such screen */ }
+                                }
                             }
-                        }
-                    )
-                    "Backup & restore" -> BackupSection(
-                        prefs = prefs,
-                        autoFocusFirst = !returned,
-                        onRestored = onPlayerSettingsChanged
-                    )
-                    "Advanced" -> AdvancedSection(
-                        advanced = advanced,
-                        eqOn = eqOn,
-                        decoder = decoder,
-                        delayMs = delayMs,
-                        onToggleAdvanced = {
-                            advanced = !advanced
-                            if (!advanced) page = "main"
-                            save()
-                        },
-                        onOpenEq = { page = "eq" },
-                        onDecoderCycle = { decoder = (decoder + 1) % 3; save() },
-                        onDelayStep = { d -> delayMs = (delayMs + d * 10).coerceIn(-500, 500); save() },
-                        onDelayReset = { delayMs = 0; save() }
-                    )
-                    "About" -> AboutSection(autoFocusFirst = !returned)
+                        )
+                        "Backup & restore" -> BackupSection(
+                            prefs = prefs,
+                            autoFocusFirst = !returned,
+                            onRestored = onPlayerSettingsChanged
+                        )
+                        "Advanced" -> AdvancedSection(
+                            advanced = advanced,
+                            eqOn = eqOn,
+                            decoder = decoder,
+                            delayMs = delayMs,
+                            onToggleAdvanced = {
+                                advanced = !advanced
+                                if (!advanced) page = "main"
+                                save()
+                            },
+                            onOpenEq = { page = "eq" },
+                            onDecoderCycle = { decoder = (decoder + 1) % 3; save() },
+                            onDelayStep = { d -> delayMs = (delayMs + d * 10).coerceIn(-500, 500); save() },
+                            onDelayReset = { delayMs = 0; save() }
+                        )
+                        "About" -> AboutSection(autoFocusFirst = !returned)
+                    }
                 }
             }
         }
