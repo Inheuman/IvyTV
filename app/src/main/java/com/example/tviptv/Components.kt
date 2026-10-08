@@ -1,6 +1,7 @@
 package com.example.tviptv
 
 import android.view.KeyEvent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -11,7 +12,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -178,7 +178,6 @@ fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
     }
 }
 
-/** Clock for the pane: 12-hour, no seconds, no AM/PM. Wakes once per minute. */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun ClockText(modifier: Modifier = Modifier) {
@@ -197,7 +196,6 @@ fun ClockText(modifier: Modifier = Modifier) {
     )
 }
 
-/** The video layer. It never changes parent; only the player behind it is swapped when settings require a rebuild. */
 @Composable
 fun VideoSurface(exo: ExoPlayer) {
     AndroidView(
@@ -212,8 +210,8 @@ fun VideoSurface(exo: ExoPlayer) {
  *
  * A horizontal line with a square that moves along it. The square follows a
  * continuous loop: center → left → right → center, taking 1.5 seconds per loop.
- * Wherever the square is, the line is not drawn — so the square appears to be
- * a segment that separates the line into two pieces.
+ * The square is inset by its own width on each side of the track, so it never
+ * touches the left or right end of the line.
  */
 @Composable
 fun BufferingBar(
@@ -230,7 +228,6 @@ fun BufferingBar(
         targetValue = 0.5f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
-                // One loop: center → left → right → center, 1.5s total.
                 durationMillis = 1500
                 0.5f at 0    using FastOutSlowInEasing
                 0.0f at 375  using FastOutSlowInEasing
@@ -246,7 +243,10 @@ fun BufferingBar(
     val squareSizePx = with(density) { squareSize.toPx() }
     val gapPx = with(density) { gap.toPx() }
 
-    val travelRange = trackWidthPx - 2 * squareSizePx
+    // The square is inset by its own width from each end of the track:
+    //   progress = 0f → square's left edge at x = squareSize
+    //   progress = 1f → square's right edge at x = trackWidth - squareSize
+    val travelRange = (trackWidthPx - 3 * squareSizePx).coerceAtLeast(0f)
     val squareLeftPx = squareSizePx + travelRange * progress
 
     val leftSegmentEndPx = squareLeftPx - gapPx
@@ -292,14 +292,15 @@ fun BufferingBar(
 
 /**
  * Full-screen centered version of [BufferingBar] used as a player overlay.
- * Fades in and out with the [visible] flag.
+ * Fades in over 150ms and fades out over 200ms so it never "pops" away when
+ * the player transitions out of buffering.
  */
 @Composable
 fun BufferingOverlay(visible: Boolean) {
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(tween(150)),
-        exit = fadeOut(tween(150))
+        exit = fadeOut(tween(200))
     ) {
         Box(
             Modifier.fillMaxSize(),
