@@ -68,7 +68,7 @@ fun ChannelRail(
     Box(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 16.dp)
+            .padding(vertical = 12.dp)
     ) {
         if (channels.isEmpty()) {
             Text(
