@@ -15,8 +15,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,30 +41,18 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.foundation.lazy.list.PivotOffsets
-import androidx.tv.foundation.lazy.list.TvLazyColumn
-import androidx.tv.foundation.lazy.list.itemsIndexed
-import androidx.tv.foundation.lazy.list.rememberTvLazyListState
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
-import coil.compose.AsyncImage
-import coil.request.CachePolicy
-import coil.request.ImageRequest
 
 /**
- * High-Performance Multi-Pane Column Navigation for IvyTV.
- * Features:
- * 1. Auto-Focus on load (Focuses index 0 category on screen entry)
- * 2. Empty Channel Focus Trapping Prevention (Cancels D-Pad Right if no channels exist)
- * 3. TV Safe Overscan Insets (48.dp horizontal, 27.dp vertical padding)
- * 4. Optimized Channel Logo Caching with Coil (Disabled crossfade & disk caching for 60fps TV perf)
+ * Clean, Build-Safe Multi-Pane Column Navigation for IvyTV.
+ * Uses standard Compose LazyColumn to ensure 100% build compatibility with Android TV UI.
  */
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalTvMaterial3Api::class)
 @Composable
@@ -78,14 +67,14 @@ fun PaneColumns(
 ) {
     var activeFocusedColumn by remember { mutableIntStateOf(0) }
 
-    val categoryListState = rememberTvLazyListState()
-    val channelListState = rememberTvLazyListState()
+    val categoryListState = rememberLazyListState()
+    val channelListState = rememberLazyListState()
 
     val categoryFocusRequesters = remember(categories.size) {
         List(categories.size) { FocusRequester() }
     }
     
-    // Improvement 1: Auto-Focus on screen load
+    // Auto-Focus first category on screen entry
     val initialFocusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         if (categories.isNotEmpty()) {
@@ -94,13 +83,13 @@ fun PaneColumns(
     }
 
     Row(
-        // Improvement 3: TV Safe Overscan Protection Insets (16:9 standard padding)
+        // TV Safe Overscan Padding
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 48.dp, vertical = 27.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Column 1: Category / Playlist Pane
+        // Column 1: Category Pane
         PaneColumnContainer(
             title = "Categories",
             isActiveColumn = activeFocusedColumn == 0,
@@ -108,9 +97,8 @@ fun PaneColumns(
                 .weight(0.35f)
                 .fillMaxHeight()
         ) {
-            TvLazyColumn(
+            LazyColumn(
                 state = categoryListState,
-                pivotOffsets = PivotOffsets(parentFraction = 0.3f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(8.dp),
                 modifier = Modifier
@@ -136,7 +124,7 @@ fun PaneColumns(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(if (index == 0) Modifier.focusRequester(initialFocusRequester) else Modifier.focusRequester(focusRequester))
-                            // Improvement 2: Prevent D-Pad right navigation into an empty channel list
+                            // Prevent D-Pad Right navigation into an empty channel list
                             .focusProperties {
                                 if (channels.isEmpty()) {
                                     right = FocusRequester.Cancel
@@ -179,9 +167,8 @@ fun PaneColumns(
                     )
                 }
             } else {
-                TvLazyColumn(
+                LazyColumn(
                     state = channelListState,
-                    pivotOffsets = PivotOffsets(parentFraction = 0.3f),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(8.dp),
                     modifier = Modifier
@@ -255,7 +242,6 @@ private fun PaneItemCard(
     onFocused: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    logoUrl: String? = null,
     subtitle: String? = null
 ) {
     Surface(
@@ -279,46 +265,26 @@ private fun PaneItemCard(
                 }
             }
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            // Improvement 4: Optimized Coil image loader for TV hardware
-            if (!logoUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(logoUrl)
-                        .crossfade(false) // Prevents UI frame drops on budget TV hardware
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .build(),
-                    contentDescription = title,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-            }
+            Text(
+                text = title,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
 
-            Column(modifier = Modifier.weight(1f)) {
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = title,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                    fontSize = 14.sp,
+                    text = subtitle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-
-                if (!subtitle.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
         }
     }
