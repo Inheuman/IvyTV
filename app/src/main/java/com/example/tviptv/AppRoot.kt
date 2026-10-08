@@ -2,6 +2,10 @@ package com.example.tviptv
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -193,16 +197,30 @@ fun StatusScreen(
         Modifier.fillMaxSize().background(Color.Black).padding(64.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        if (loading) {
-            Text("Loading playlist…", fontSize = 24.sp)
-        } else {
-            Text(error ?: "Nothing to show", fontSize = 20.sp)
-            Spacer(Modifier.height(24.dp))
-            Column(Modifier.width(320.dp)) {
-                Row2("Retry", false, null) { onRetry() }
-                Row2("Add playlist", false, null) { onAdd() }
-                Row2("Edit playlist link", false, null) { onEdit() }
-                Row2("Remove this playlist", false, null) { onRemove() }
+        // Loading state: the sliding-square animation, fading in and out.
+        AnimatedVisibility(
+            visible = loading,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(200))
+        ) {
+            BufferingBar()
+        }
+
+        // Error state: message and action buttons, fading in and out.
+        AnimatedVisibility(
+            visible = !loading,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(200))
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(error ?: "Nothing to show", fontSize = 20.sp)
+                Spacer(Modifier.height(24.dp))
+                Column(Modifier.width(320.dp)) {
+                    Row2("Retry", false, null) { onRetry() }
+                    Row2("Add playlist", false, null) { onAdd() }
+                    Row2("Edit playlist link", false, null) { onEdit() }
+                    Row2("Remove this playlist", false, null) { onRemove() }
+                }
             }
         }
     }
