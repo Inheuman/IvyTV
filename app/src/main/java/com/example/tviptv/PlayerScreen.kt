@@ -41,12 +41,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -109,16 +112,32 @@ fun PlayerScreen(
 
     // ---- playback ----
     val (player, retries) = rememberAppPlayer(playerEpoch)
+
     var buffering by remember { mutableStateOf(false) }
     DisposableEffect(player) {
+        var hideJob: Job? = null
+        val scope = CoroutineScope(Dispatchers.Main)
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                buffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_BUFFERING) {
+                    hideJob?.cancel()
+                    buffering = true
+                } else if (state == Player.STATE_READY && buffering) {
+                    hideJob?.cancel()
+                    hideJob = scope.launch {
+                        delay(400)
+                        buffering = false
+                    }
+                }
             }
         }
         player.addListener(listener)
-        onDispose { player.removeListener(listener) }
+        onDispose {
+            hideJob?.cancel()
+            player.removeListener(listener)
+        }
     }
+
     val lastUrl = remember { arrayOfNulls<String>(1) }
     LaunchedEffect(current.url, player) {
         retries[0] = 0
@@ -192,7 +211,7 @@ fun PlayerScreen(
     Box(Modifier.fillMaxSize()) {
         VideoSurface(player)
 
-        if (!panel) BufferingOverlay(buffering)
+        BufferingOverlay(visible = buffering && !panel)
 
         if (!panel) {
             Box(
