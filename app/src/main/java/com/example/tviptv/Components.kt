@@ -62,7 +62,6 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
-import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -103,7 +102,8 @@ suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
  *    on every recomposition.
  *  - The logo ImageRequest is remembered per-URL so the builder chain isn't rebuilt per frame.
  *  - The logo is decoded at exactly the size it will be drawn — no larger — to reduce decode cost.
- *  - AsyncImage has a fixed size modifier so the row layout doesn't shift when the image loads.
+ *  - Crossfade and cache policies are configured on the shared ImageLoader in PlayerFactory.kt,
+ *    because Coil 3 removed those from the per-request builder.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -138,16 +138,17 @@ fun Row2(
     val scale = remember { ClickableSurfaceDefaults.scale(focusedScale = 1.02f) }
 
     // Image request — built once per unique logo URL, decoded at draw size.
+    // Crossfade and cache policies are set on the shared ImageLoader, so we only
+    // configure the URL and target size here.
     val ctx = LocalContext.current
     val density = LocalDensity.current
-    val logoRequest = remember(logo) {
-        logo?.let { url ->
+    val logoRequest: ImageRequest? = remember(logo) {
+        if (logo == null) {
+            null
+        } else {
             val sizePx = with(density) { Design.LogoSize.toPx().toInt() }
             ImageRequest.Builder(ctx)
-                .data(url)
-                .crossfade(false)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .memoryCachePolicy(CachePolicy.ENABLED)
+                .data(logo)
                 .size(sizePx, sizePx)
                 .build()
         }
