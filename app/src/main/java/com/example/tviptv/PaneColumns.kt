@@ -1,48 +1,25 @@
 package com.example.tviptv
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
@@ -51,241 +28,313 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 
 /**
- * Clean, Build-Safe Multi-Pane Column Navigation for IvyTV.
- * Uses standard Compose LazyColumn to ensure 100% build compatibility with Android TV UI.
+ * Vertical TV layout with YouTube-style peek and snap navigation.
+ * Video stream remains tuned to the active channel while browsing the channel list.
  */
-@OptIn(ExperimentalComposeUiApi::class, ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun PaneColumns(
-    categories: List<String>,
-    selectedCategoryIndex: Int,
-    onCategorySelected: (Int) -> Unit,
+    initialChannel: Channel,
     channels: List<Channel>,
-    selectedChannelIndex: Int,
-    onChannelSelected: (Channel) -> Unit,
+    recentlyWatched: List<Channel>,
+    categories: List<String>,
+    onCategorySelected: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var activeFocusedColumn by remember { mutableIntStateOf(0) }
-
-    val categoryListState = rememberLazyListState()
-    val channelListState = rememberLazyListState()
-
-    val categoryFocusRequesters = remember(categories.size) {
-        List(categories.size) { FocusRequester() }
-    }
-    
-    // Auto-Focus first category on screen entry
-    val initialFocusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        if (categories.isNotEmpty()) {
-            initialFocusRequester.requestFocus()
-        }
-    }
-
-    Row(
-        // TV Safe Overscan Padding
+    TvNavigationUi(
+        initialChannel = initialChannel,
+        channels = channels,
+        recentlyWatched = recentlyWatched,
+        categories = categories,
+        onCategorySelected = onCategorySelected,
         modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 48.dp, vertical = 27.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // Column 1: Category Pane
-        PaneColumnContainer(
-            title = "Categories",
-            isActiveColumn = activeFocusedColumn == 0,
-            modifier = Modifier
-                .weight(0.35f)
-                .fillMaxHeight()
-        ) {
-            LazyColumn(
-                state = categoryListState,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(8.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .focusRestorer()
-            ) {
-                itemsIndexed(
-                    items = categories,
-                    key = { _, category -> category }
-                ) { index, category ->
-                    val isSelected = index == selectedCategoryIndex
-                    val focusRequester = categoryFocusRequesters.getOrNull(index) ?: remember { FocusRequester() }
-
-                    PaneItemCard(
-                        title = category,
-                        isSelected = isSelected,
-                        onFocused = {
-                            activeFocusedColumn = 0
-                        },
-                        onClick = {
-                            onCategorySelected(index)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (index == 0) Modifier.focusRequester(initialFocusRequester) else Modifier.focusRequester(focusRequester))
-                            // Prevent D-Pad Right navigation into an empty channel list
-                            .focusProperties {
-                                if (channels.isEmpty()) {
-                                    right = FocusRequester.Cancel
-                                }
-                            }
-                    )
-                }
-            }
-        }
-
-        // Column 2: Channels Pane
-        PaneColumnContainer(
-            title = "Channels",
-            isActiveColumn = activeFocusedColumn == 1,
-            modifier = Modifier
-                .weight(0.65f)
-                .fillMaxHeight()
-                .onPreviewKeyEvent { keyEvent ->
-                    if (keyEvent.key == Key.DirectionLeft || keyEvent.key == Key.Back) {
-                        val activeCategoryRequester = categoryFocusRequesters.getOrNull(
-                            selectedCategoryIndex.coerceIn(0, (categories.size - 1).coerceAtLeast(0))
-                        ) ?: categoryFocusRequesters.firstOrNull() ?: initialFocusRequester
-
-                        activeCategoryRequester.requestFocus()
-                        true
-                    } else {
-                        false
-                    }
-                }
-        ) {
-            if (channels.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No channels available",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp
-                    )
-                }
-            } else {
-                LazyColumn(
-                    state = channelListState,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(8.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .focusRestorer()
-                ) {
-                    itemsIndexed(
-                        items = channels,
-                        key = { _, channel -> channel.name }
-                    ) { index, channel ->
-                        val isSelected = index == selectedChannelIndex
-
-                        PaneItemCard(
-                            title = channel.name,
-                            isSelected = isSelected,
-                            onFocused = {
-                                activeFocusedColumn = 1
-                            },
-                            onClick = {
-                                onChannelSelected(channel)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PaneColumnContainer(
-    title: String,
-    isActiveColumn: Boolean,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    val borderColor by animateColorAsState(
-        targetValue = if (isActiveColumn) MaterialTheme.colorScheme.primary else Color.Transparent,
-        label = "columnBorderColor"
     )
-
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
-            .border(
-                width = if (isActiveColumn) 2.dp else 1.dp,
-                color = if (isActiveColumn) borderColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
-                shape = RoundedCornerShape(12.dp)
-            )
-            .padding(8.dp)
-    ) {
-        Text(
-            text = title,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
-            color = if (isActiveColumn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        content()
-    }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun PaneItemCard(
-    title: String,
-    isSelected: Boolean,
-    onFocused: () -> Unit,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null
+fun TvNavigationUi(
+    initialChannel: Channel,
+    channels: List<Channel>,
+    recentlyWatched: List<Channel>,
+    categories: List<String>,
+    onCategorySelected: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface,
-            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            pressedContainerColor = MaterialTheme.colorScheme.primaryContainer
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = if (isSelected) Border(BorderStroke(1.dp, MaterialTheme.colorScheme.secondary), RoundedCornerShape(8.dp)) else Border.None,
-            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), RoundedCornerShape(8.dp))
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+    // Playback state remains locked on tuned channel until explicit click/OK press
+    var currentlyPlayingChannel by remember { mutableStateOf(initialChannel) }
+    
+    // Active section state for dynamic dimming and visual depth
+    var focusedSection by remember { mutableIntStateOf(0) } // 0: Channel Browser, 1: Recently Watched, 2: Categories
+
+    LazyColumn(
         modifier = modifier
-            .graphicsLayer { clip = false }
-            .onFocusChanged { focusState ->
-                if (focusState.isFocused) {
-                    onFocused()
-                }
-            }
+            .fillMaxSize()
+            .padding(start = 48.dp, end = 48.dp, top = 27.dp),
+        verticalArrangement = Arrangement.spacedBy(32.dp),
+        contentPadding = PaddingValues(bottom = 48.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-        ) {
-            Text(
-                text = title,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        // SECTION 1: Channel List Browser & Currently Playing Video Stream Frame
+        item {
+            val sectionAlpha by animateFloatAsState(
+                targetValue = if (focusedSection == 0) 1.0f else 0.5f,
+                animationSpec = tween(300),
+                label = "section0Alpha"
             )
 
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(540.dp) // Leaves peek space at screen bottom for Recently Watched
+                    .alpha(sectionAlpha),
+                horizontalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                // Left Pane: Channel List Navigation
+                Column(
+                    modifier = Modifier
+                        .weight(0.45f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = "All Channels",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusRestorer()
+                    ) {
+                        items(channels) { channel ->
+                            val isTunedChannel = channel.id == currentlyPlayingChannel.id
+
+                            Surface(
+                                onClick = { 
+                                    // Updates video playback ONLY when selected
+                                    currentlyPlayingChannel = channel 
+                                },
+                                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+                                colors = ClickableSurfaceDefaults.colors(
+                                    containerColor = if (isTunedChannel) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    focusedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                                ),
+                                border = ClickableSurfaceDefaults.border(
+                                    focusedBorder = Border(
+                                        border = BorderStroke(
+                                            2.dp, 
+                                            MaterialTheme.colorScheme.primary
+                                        )
+                                    )
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged { if (it.isFocused) focusedSection = 0 }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = channel.name,
+                                        fontSize = 15.sp,
+                                        fontWeight = if (isTunedChannel) FontWeight.Bold else FontWeight.Normal,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (isTunedChannel) {
+                                        Text(
+                                            text = "PLAYING",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Right Pane: Playing Video Surface
+                Column(
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.Black),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Tuned Stream: ${currentlyPlayingChannel.name}",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    // Metadata Badges
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = currentlyPlayingChannel.name,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        StreamBadge(text = "1080p")
+                        StreamBadge(text = "60 FPS")
+                        StreamBadge(text = "Dolby 5.1")
+                    }
+                }
             }
         }
+
+        // SECTION 2: Recently Watched Carousel (Peeked at bottom edge)
+        item {
+            val sectionAlpha by animateFloatAsState(
+                targetValue = if (focusedSection == 1) 1.0f else 0.6f,
+                animationSpec = tween(300),
+                label = "section1Alpha"
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(sectionAlpha),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Recently Watched",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(vertical = 8.dp)
+                ) {
+                    items(recentlyWatched) { channel ->
+                        Surface(
+                            onClick = { currentlyPlayingChannel = channel },
+                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+                            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+                            border = ClickableSurfaceDefaults.border(
+                                focusedBorder = Border(
+                                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                )
+                            ),
+                            modifier = Modifier
+                                .width(200.dp)
+                                .height(110.dp)
+                                .onFocusChanged { if (it.isFocused) focusedSection = 1 }
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = channel.name,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // SECTION 3: Categories Carousel
+        item {
+            val sectionAlpha by animateFloatAsState(
+                targetValue = if (focusedSection == 2) 1.0f else 0.6f,
+                animationSpec = tween(300),
+                label = "section2Alpha"
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(sectionAlpha),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Categories",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(vertical = 8.dp)
+                ) {
+                    items(categories) { category ->
+                        Surface(
+                            onClick = { onCategorySelected(category) },
+                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+                            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+                            border = ClickableSurfaceDefaults.border(
+                                focusedBorder = Border(
+                                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                )
+                            ),
+                            modifier = Modifier
+                                .width(160.dp)
+                                .height(80.dp)
+                                .onFocusChanged { if (it.isFocused) focusedSection = 2 }
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = category,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamBadge(text: String) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = text,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
