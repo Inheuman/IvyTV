@@ -35,32 +35,60 @@ object Net {
         }
         .build()
 
-    fun fetchText(url: String): String {
+    /**
+     * Streams the response body directly to [target] so we never hold the whole playlist
+     * in memory. Returns true if the file was written, false on HTTP errors.
+     */
+    fun downloadTo(url: String, target: File): Boolean {
         val request = Request.Builder().url(url).header("User-Agent", "IvyTV").build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            return response.body?.string() ?: ""
+            val body = response.body ?: throw IOException("Empty response body")
+            body.byteStream().use { input ->
+                target.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            }
         }
+        return true
     }
 }
 
-/** Uses the saved copy while it is under 6 hours old; otherwise downloads again (falls back to the saved copy offline). */
+/**
+ * Uses the saved copy while it is under 6 hours old; otherwise downloads again
+ * (falls back to the saved copy offline).
+ *
+ * The playlist is never loaded into a String — both the download and the parse
+ * stream line-by-line, so playlists with tens of thousands of channels parse
+ * with a small, bounded memory footprint.
+ */
 suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, force: Boolean): List<Channel> =
     withContext(Dispatchers.IO) {
         val file = File(ctx.filesDir, "pl_${url.hashCode()}.m3u")
         val key = "fetched_${url.hashCode()}"
         val fresh = file.exists() && System.currentTimeMillis() - prefs.getLong(key, 0L) < SIX_HOURS
+
         if (!force && fresh) {
-            M3u.parse(file.readText())
-        } else try {
-            val text = Net.fetchText(url)
-            val list = M3u.parse(text)
-            if (list.isNotEmpty()) {
-                file.writeText(text)
+            return@withContext M3u.parseFile(file)
+        }
+
+        try {
+            // Download to a temp file first, then rename, so a failed download
+            // never overwrites a good cached copy.
+            val temp = File(ctx.filesDir, "pl_${url.hashCode()}.tmp")
+            Net.downloadTo(url, temp)
+            if (temp.length() == 0L) throw IOException("Empty playlist")
+
+            val parsed = M3u.parseFile(temp)
+            if (parsed.isNotEmpty()) {
+                if (file.exists()) file.delete()
+                temp.renameTo(file)
                 prefs.edit().putLong(key, System.currentTimeMillis()).apply()
+            } else {
+                temp.delete()
             }
-            list
+            parsed
         } catch (e: Exception) {
-            if (file.exists()) M3u.parse(file.readText()) else throw e
+            if (file.exists()) M3u.parseFile(file) else throw e
         }
     }
