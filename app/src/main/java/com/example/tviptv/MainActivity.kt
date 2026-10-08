@@ -1,62 +1,57 @@
 package com.example.tviptv
 
-import android.content.Context
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Surface
-import androidx.compose.runtime.getValue
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.SingletonImageLoader
-import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
-    private val deepLink = MutableStateFlow<String?>(null)
-
-    private fun read(i: Intent?) {
-        val d = i?.data
-        deepLink.value = if (d?.host == "play") d.getQueryParameter("u") else null
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        read(intent)
 
-        try {
-            SingletonImageLoader.setSafe { buildImageLoader(it) }
-        } catch (t: Throwable) {
-            CrashLogger.report(this, "image_loader_init", t)
-        }
+        val sampleChannels = listOf(
+            Channel("1", "BBC One"),
+            Channel("2", "BBC Two"),
+            Channel("3", "ITV 1"),
+            Channel("4", "Sky Sports Main Event"),
+            Channel("5", "Sky Cinema Action"),
+            Channel("6", "Eurosport 1"),
+            Channel("7", "CNN International"),
+            Channel("8", "Discovery Channel")
+        )
 
-        val prefs = getSharedPreferences("iptv", Context.MODE_PRIVATE)
-        try {
-            AppEqualizer.load(prefs)
-            AppAdvanced.load(prefs)
-        } catch (t: Throwable) {
-            CrashLogger.report(this, "settings_load", t)
-        }
+        val sampleRecentlyWatched = listOf(
+            Channel("4", "Sky Sports Main Event"),
+            Channel("1", "BBC One"),
+            Channel("5", "Sky Cinema Action")
+        )
 
-        try {
-            setContent {
-                val link by deepLink.collectAsStateWithLifecycle()
-                AppTheme {
-                    Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) {
-                        App(link)
-                    }
-                }
+        val sampleCategories = listOf(
+            "Live TV",
+            "Sports",
+            "Movies",
+            "Series",
+            "Favorites",
+            "Settings"
+        )
+
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TvNavigationUi(
+                    initialChannel = sampleChannels.first(),
+                    channels = sampleChannels,
+                    recentlyWatched = sampleRecentlyWatched,
+                    categories = sampleCategories,
+                    onCategorySelected = { /* Filter or navigate */ },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                )
             }
-        } catch (t: Throwable) {
-            CrashLogger.report(this, "compose_init", t)
-            throw t   // rethrow so the uncaught handler also records it
         }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        read(intent)
     }
 }
