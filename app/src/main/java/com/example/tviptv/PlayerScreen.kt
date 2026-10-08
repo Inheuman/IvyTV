@@ -16,8 +16,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Text
+import androidx.compose.material3.Text as M3Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,6 +40,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -107,6 +109,16 @@ fun PlayerScreen(
 
     // ---- playback ----
     val (player, retries) = rememberAppPlayer(playerEpoch)
+    var buffering by remember { mutableStateOf(false) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                buffering = state == Player.STATE_BUFFERING
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
     val lastUrl = remember { arrayOfNulls<String>(1) }
     LaunchedEffect(current.url, player) {
         retries[0] = 0
@@ -153,7 +165,6 @@ fun PlayerScreen(
     }
     LaunchedEffect(panel) { if (!panel) { settingsOpen = false; confirmRemove = null } }
 
-    // Back: the most recently registered handler wins.
     BackHandler(enabled = panel) { panel = false }
     BackHandler(enabled = settingsOpen) { settingsOpen = false; settingsReturn = true }
     BackHandler(enabled = confirmRemove != null) {
@@ -161,7 +172,6 @@ fun PlayerScreen(
         if (confirmFromList) { confirmFromList = false; settingsOpen = false; settingsReturn = true }
     }
 
-    // ---- channel switching ----
     fun queueNow() = if (queue.any { it.url == current.url }) queue else channels
     fun zap(d: Int) {
         val q = queueNow()
@@ -181,6 +191,8 @@ fun PlayerScreen(
 
     Box(Modifier.fillMaxSize()) {
         VideoSurface(player)
+
+        if (!panel) BufferingOverlay(buffering)
 
         if (!panel) {
             Box(
@@ -246,7 +258,7 @@ fun PlayerScreen(
                         panel = false
                     }
                 )
-                InfoColumn(current)
+                InfoColumn()
             }
         }
 
@@ -274,9 +286,9 @@ private fun Footer(shown: Channel, num: Int, previewing: Boolean, playingGroup: 
         Modifier.fillMaxWidth().background(Color(0xCC000000)).padding(24.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("$num", fontSize = 28.sp, modifier = Modifier.padding(end = 20.dp))
-        Text(shown.name, fontSize = 24.sp, modifier = Modifier.weight(1f))
-        Text(
+        M3Text("$num", fontSize = 28.sp, modifier = Modifier.padding(end = 20.dp), color = Color.White)
+        M3Text(shown.name, fontSize = 24.sp, modifier = Modifier.weight(1f), color = Color.White)
+        M3Text(
             if (previewing) "OK to watch" else playingGroup,
             fontSize = 14.sp, color = Color.Gray, modifier = Modifier.padding(end = 16.dp)
         )
