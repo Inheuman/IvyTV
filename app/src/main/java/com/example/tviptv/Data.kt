@@ -164,11 +164,19 @@ fun matchScore(name: String, query: String): Int {
 /**
  * The channels of a list.
  *
- * "All", "Recent" and "Search" are built in; any other name is a playlist group.
+ * "All", "Favorites", "Recent" and "Search" are built in; any other name is a playlist group.
  * Search uses [matchScore] to rank results — the best match comes first.
+ * [favs] is the set of favourite channel URLs; it's used by the "Favorites" branch.
  */
-fun filterChannels(g: String, channels: List<Channel>, recent: List<String>, q: String): List<Channel> = when (g) {
+fun filterChannels(
+    g: String,
+    channels: List<Channel>,
+    recent: List<String>,
+    q: String,
+    favs: Set<String> = emptySet()
+): List<Channel> = when (g) {
     "All" -> channels
+    "Favorites" -> channels.filter { it.url in favs }
     "Recent" -> {
         val byUrl = channels.associateBy { it.url }
         recent.mapNotNull { byUrl[it] }
