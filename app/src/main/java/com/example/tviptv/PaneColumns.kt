@@ -22,15 +22,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,10 +49,14 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 
 /**
- * Multi-Pane Column Navigation for IvyTV using TV Material 3 Surface.
- * Native spatial navigation ensures focused items in both Category and Channel panes
- * remain visually highlighted when navigating with the D-Pad.
+ * Enhanced Multi-Pane Column Navigation for IvyTV.
+ * Features:
+ * - Focus restoration across columns using `focusRestorer()`
+ * - D-Pad Left intercept to easily move focus back to categories
+ * - Auto-scrolling to keep focused items visible
+ * - Distinct visual indicators for Focused vs. Selected states
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PaneColumns(
     categories: List<String>,
@@ -59,6 +71,23 @@ fun PaneColumns(
 
     val categoryListState = rememberLazyListState()
     val channelListState = rememberLazyListState()
+
+    val categoryFocusRequesters = remember(categories.size) {
+        List(categories.size) { FocusRequester() }
+    }
+
+    // Auto-scroll when selection changes
+    LaunchedEffect(selectedCategoryIndex) {
+        if (selectedCategoryIndex in categories.indices) {
+            categoryListState.animateScrollToItem(selectedCategoryIndex)
+        }
+    }
+
+    LaunchedEffect(selectedChannelIndex) {
+        if (selectedChannelIndex in channels.indices) {
+            channelListState.animateScrollToItem(selectedChannelIndex)
+        }
+    }
 
     Row(
         modifier = modifier
@@ -78,13 +107,16 @@ fun PaneColumns(
                 state = categoryListState,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(8.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusRestorer()
             ) {
                 itemsIndexed(
                     items = categories,
                     key = { index, category -> "cat_${index}_$category" }
                 ) { index, category ->
                     val isSelected = index == selectedCategoryIndex
+                    val focusRequester = categoryFocusRequesters.getOrNull(index) ?: remember { FocusRequester() }
 
                     PaneItemCard(
                         title = category,
@@ -95,7 +127,9 @@ fun PaneColumns(
                         onClick = {
                             onCategorySelected(index)
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
                     )
                 }
             }
@@ -108,6 +142,18 @@ fun PaneColumns(
             modifier = Modifier
                 .weight(0.65f)
                 .fillMaxHeight()
+                .onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.key == Key.DirectionLeft || keyEvent.key == Key.Back) {
+                        val activeCategoryRequester = categoryFocusRequesters.getOrNull(
+                            selectedCategoryIndex.coerceIn(0, (categories.size - 1).coerceAtLeast(0))
+                        ) ?: categoryFocusRequesters.firstOrNull()
+
+                        activeCategoryRequester?.requestFocus()
+                        true
+                    } else {
+                        false
+                    }
+                }
         ) {
             if (channels.isEmpty()) {
                 Box(
@@ -125,7 +171,9 @@ fun PaneColumns(
                     state = channelListState,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(8.dp),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusRestorer()
                 ) {
                     itemsIndexed(
                         items = channels,
@@ -208,7 +256,7 @@ private fun PaneItemCard(
             border = if (isSelected) Border(BorderStroke(1.dp, MaterialTheme.colorScheme.secondary), RoundedCornerShape(8.dp)) else Border.None,
             focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), RoundedCornerShape(8.dp))
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
         modifier = modifier.onFocusChanged { focusState ->
             if (focusState.isFocused) {
                 onFocused()
