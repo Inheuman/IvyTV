@@ -2,6 +2,7 @@ package com.example.tviptv
 
 import android.content.SharedPreferences
 import androidx.compose.runtime.Immutable
+import java.io.File
 
 @Immutable
 data class Channel(val name: String, val url: String, val group: String, val logo: String?)
@@ -11,26 +12,89 @@ data class Playlist(val name: String, val url: String)
 
 /** Reads an M3U playlist into channels (duplicate stream links are dropped). */
 object M3u {
+
     private val attr = Regex("""([\w-]+)="([^"]*)"""")
 
-    fun parse(text: String): List<Channel> {
-        val out = mutableListOf<Channel>()
-        var meta: String? = null
-        for (raw in text.lineSequence()) {
-            val l = raw.trim()
-            if (l.startsWith("#EXTINF")) {
-                meta = l
-            } else if (l.isNotEmpty() && !l.startsWith("#") && meta != null) {
-                val a = attr.findAll(meta).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
-                out += Channel(
-                    meta.substringAfterLast(",").trim().ifEmpty { "Channel" }, l,
-                    a["group-title"]?.ifBlank { null } ?: "Other", a["tvg-logo"]?.ifBlank { null }
-                )
-                meta = null
+    /** URL schemes we consider valid stream URLs. */
+    private val URL_SCHEMES = listOf(
+        "http://", "https://",
+        "rtsp://", "rtmp://", "rtmps://",
+        "udp://", "rtp://", "rtp+udp://",
+        "mms://", "mmsh://",
+        "file://"
+    )
+
+    /** Streams the file line-by-line so a large playlist never loads fully into memory. */
+    fun parseFile(file: File): List<Channel> =
+        file.bufferedReader().use { reader -> parse(reader.lineSequence()) }
+
+    /** Convenience for callers that already have the text in memory. */
+    fun parse(text: String): List<Channel> = parse(text.lineSequence())
+
+    /**
+     * Streams lines and yields one [Channel] per URL. Holds at most one pending
+     * [Channel]'s metadata in memory at a time, so it stays efficient on very
+     * large playlists.
+     */
+    private fun parse(lines: Sequence<String>): List<Channel> {
+        val out = ArrayList<Channel>(1024)
+
+        // Metadata collected from the most recent #EXTINF (and possibly a follow-up
+        // #EXTGRP), waiting for the URL line that will complete the entry.
+        var pendingName: String? = null
+        var pendingGroup: String? = null
+        var pendingLogo: String? = null
+        var pendingExtGrp: String? = null
+
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+
+            when {
+                // File header — nothing to collect.
+                line.startsWith("#EXTM3U") -> Unit
+
+                // Main channel metadata line.
+                line.startsWith("#EXTINF") -> {
+                    val a = attr.findAll(line).associate {
+                        it.groupValues[1].lowercase() to it.groupValues[2]
+                    }
+                    pendingName = line.substringAfterLast(",").trim().ifEmpty { null }
+                    pendingGroup = a["group-title"]?.ifBlank { null }
+                    pendingLogo = a["tvg-logo"]?.ifBlank { null }
+                }
+
+                // Alternative group directive that appears on its own line.
+                line.startsWith("#EXTGRP:") -> {
+                    pendingExtGrp = line.substringAfter(":").trim().ifBlank { null }
+                }
+
+                // Any other directive — ignore.
+                line.startsWith("#") -> Unit
+
+                // Stream URL — completes the entry.
+                isStreamUrl(line) -> {
+                    if (pendingName != null) {
+                        out += Channel(
+                            name = pendingName,
+                            url = line,
+                            group = pendingGroup ?: pendingExtGrp ?: "Other",
+                            logo = pendingLogo
+                        )
+                    }
+                    pendingName = null
+                    pendingGroup = null
+                    pendingLogo = null
+                    pendingExtGrp = null
+                }
             }
         }
+
         return out.distinctBy { it.url }
     }
+
+    private fun isStreamUrl(line: String): Boolean =
+        URL_SCHEMES.any { line.startsWith(it, ignoreCase = true) }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -43,18 +107,8 @@ object M3u {
  * The algorithm:
  *  - Case-insensitive.
  *  - Subsequence match: every character of the query must appear in the name, in order.
- *  - Scores favour:
- *      · prefix matches (query is the start of the name)
- *      · tight clustering (query characters close together)
- *      · matches at word boundaries (after a space, dash, or underscore)
+ *  - Scores favour prefix matches, tight clusters, and matches at word boundaries.
  *  - Returns 0 when the query is not a subsequence of the name.
- *
- * Examples (name, query → score band):
- *   "ESPN HD",       "espn"    → high    (prefix, tight cluster)
- *   "ESPN2 HD",      "espn"    → high    (prefix, tight cluster)
- *   "Fox Sports 1",  "fs1"     → medium  (boundary matches with gaps)
- *   "Extra Sports",  "espn"    → low     (matches spread far apart)
- *   "Discovery",     "xyz"     → 0       (no subsequence)
  */
 fun matchScore(name: String, query: String): Int {
     if (query.isBlank()) return 0
@@ -70,15 +124,12 @@ fun matchScore(name: String, query: String): Int {
     }
     if (qi < q.length) return 0
 
-    // Score in three passes, each adding to a running total.
     var score = 100
 
-    // Pass 1: prefix match.
+    // Prefix match bonus.
     if (n.startsWith(q)) score += 500
 
-    // Pass 2: boundary-aware subsequence match.
-    // Prefer positions where the matched character is either at a word boundary
-    // (start of name, or just after space / dash / underscore / dot / paren).
+    // Boundary-aware subsequence scoring.
     var queryIdx = 0
     var lastMatch = -1
     var boundaryHits = 0
@@ -91,23 +142,20 @@ fun matchScore(name: String, query: String): Int {
             if (isBoundary) boundaryHits++
 
             if (lastMatch >= 0) {
-                val gap = idx - lastMatch - 1
-                totalGap += gap
+                totalGap += idx - lastMatch - 1
             }
             lastMatch = idx
             queryIdx++
         }
     }
 
-    // Rewards
     score += boundaryHits * 80
     score -= totalGap * 3
 
-    // Pass 3: full-name exact match gets a big bonus.
+    // Exact full-name match gets a big bonus.
     if (n == q) score += 2000
 
-    // Pass 4: prefer shorter names when all else is equal, so "ESPN" beats "ESPN Extra HD".
-    // (Capped so long names aren't penalised infinitely.)
+    // Prefer shorter names when all else is equal.
     score -= minOf(n.length, 60)
 
     return maxOf(score, 1)
@@ -117,8 +165,7 @@ fun matchScore(name: String, query: String): Int {
  * The channels of a list.
  *
  * "All", "Recent" and "Search" are built in; any other name is a playlist group.
- * Search uses [matchScore] to rank results — the best match comes first, so
- * typing "fs1" surfaces "Fox Sports 1" above other partial matches.
+ * Search uses [matchScore] to rank results — the best match comes first.
  */
 fun filterChannels(g: String, channels: List<Channel>, recent: List<String>, q: String): List<Channel> = when (g) {
     "All" -> channels
@@ -135,7 +182,7 @@ fun filterChannels(g: String, channels: List<Channel>, recent: List<String>, q: 
                     if (s > 0) ch to s else null
                 }
                 .sortedByDescending { it.second }
-                .take(300)   // cap results so huge playlists don't produce unwieldy lists
+                .take(300)
                 .map { it.first }
                 .toList()
         }
