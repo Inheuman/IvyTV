@@ -19,15 +19,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -37,9 +40,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
-import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -47,9 +51,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Single source of truth for spacing and shape in the UI.
- */
 object Design {
     val Corner = 8.dp
     val PadH = 12.dp
@@ -59,13 +60,13 @@ object Design {
     val ChannelNumberWidth = 48.dp
 }
 
-/** Quick, linear scrolling when focus moves to a row that is off screen. */
+private val FocusBg = Color(0xFF333333)
+
 @OptIn(ExperimentalFoundationApi::class)
 val QuickScroll = object : BringIntoViewSpec {
     override val scrollAnimationSpec: AnimationSpec<Float> = tween(durationMillis = 80, easing = LinearEasing)
 }
 
-/** Requests focus as soon as the target is attached: retries once per frame instead of waiting a fixed time. */
 suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
     repeat(tries) {
         if (runCatching { requestFocus() }.isSuccess) return
@@ -73,13 +74,6 @@ suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
     }
 }
 
-/**
- * The one list row used everywhere.
- *
- * Uses androidx.tv.material3.Surface, which handles focus state, animated background,
- * scaling, and border automatically. This eliminates the manual focus tracking and
- * the LaunchedEffect(focused) workaround that was needed to avoid invisible-focus bugs.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun Row2(
@@ -95,17 +89,19 @@ fun Row2(
     Surface(
         onClick = onClick,
         onLongClick = onLong,
-        colors = SurfaceDefaults.colors(
+        colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) Color(0xFF1C1C1C) else Color.Transparent,
             contentColor = Color.White,
             focusedContainerColor = Color(0xFF333333),
             focusedContentColor = Color.White,
         ),
-        shape = SurfaceDefaults.shape(RoundedCornerShape(Design.Corner)),
-        scale = SurfaceDefaults.scale(focusedScale = 1.02f),
-        border = SurfaceDefaults.border(
-            focusedBorder = BorderStroke(2.dp, Color.White),
-            shape = RoundedCornerShape(Design.Corner)
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(Design.Corner)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+        border = ClickableSurfaceDefaults.border(
+            focusedBorder = Border(
+                border = BorderStroke(2.dp, Color.White),
+                shape = RoundedCornerShape(Design.Corner)
+            )
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -134,17 +130,18 @@ fun Row2(
     }
 }
 
-/**
- * A row you adjust with Left/Right (OK resets it). Kept as a custom focusable Row
- * because it needs to consume Left/Right for value stepping — TV Surface doesn't
- * support that.
- */
-@OptIn(ExperimentalComposeUiApi::class, ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
-    var focused by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(vertical = Design.RowGap)
+            .drawBehind {
+                if (focused) drawRoundRect(
+                    FocusBg,
+                    cornerRadius = CornerRadius(Design.Corner.toPx())
+                )
+            }
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -166,7 +163,6 @@ fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
     }
 }
 
-/** Clock for the pane: 12-hour, no seconds, no AM/PM. Wakes once per minute. */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun ClockText(modifier: Modifier = Modifier) {
@@ -181,7 +177,6 @@ fun ClockText(modifier: Modifier = Modifier) {
     Text(fmt.format(Date(now)), fontSize = 22.sp, modifier = modifier)
 }
 
-/** The video layer. It never changes parent; only the player behind it is swapped when settings require a rebuild. */
 @Composable
 fun VideoSurface(exo: ExoPlayer) {
     AndroidView(
