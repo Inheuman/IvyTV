@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -66,7 +67,7 @@ fun PlayerScreen(
     var recent by remember { mutableStateOf(prefs.getString("recent", "")!!.split("\n").filter { it.isNotBlank() }) }
     var query by remember { mutableStateOf("") }
     val groupNames = remember(channels) {
-        (listOf("Search", "Recent", "All") + channels.map { it.group }).distinct()
+        (listOf("Favorites", "Recent", "All") + channels.map { it.group }).distinct()
     }
     fun listFor(g: String) = filterChannels(g, channels, recent, query)
 
@@ -89,6 +90,7 @@ fun PlayerScreen(
 
     var railOpen by remember { mutableStateOf(false) }
     var railFocusTrigger by remember { mutableStateOf(false) }
+    var searchFocusPending by remember { mutableStateOf(false) }
     var previewUrl by remember { mutableStateOf<String?>(null) }
     var ping by remember { mutableIntStateOf(0) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -98,17 +100,19 @@ fun PlayerScreen(
     val activity = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
     val root = remember { FocusRequester() }
     val railFocus = remember { FocusRequester() }
-    val firstChipFocus = remember { FocusRequester() }
+    val chipsFocus = remember { FocusRequester() }
+    val searchFocus = remember { FocusRequester() }
+    val settingsFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
 
     val recentKey = if (group == "Recent") recent else null
-    val queryKey = if (group == "Search") query else null
-    val visible by produceState<List<Channel>>(emptyList(), group, recentKey, queryKey, channels) {
+    val queryKey = if (group == "Favorites") favs else query
+    val visible by produceState<List<Channel>>(emptyList(), group, recentKey, queryKey, favs, channels) {
         val g = group
         val r = recent
         val q = query
         if (g == "Search") delay(150)
-        value = withContext(Dispatchers.Default) { filterChannels(g, channels, r, q) }
+        value = withContext(Dispatchers.Default) { filterChannels(g, channels, r, q, favs) }
     }
     val current = remember(playingUrl, channels) {
         channels.firstOrNull { it.url == playingUrl } ?: channels.first()
@@ -142,7 +146,6 @@ fun PlayerScreen(
         }
     }
 
-    // Channel-switch dim.
     var switching by remember { mutableStateOf(false) }
     LaunchedEffect(current.url) {
         switching = true
@@ -171,32 +174,20 @@ fun PlayerScreen(
     }
     HomeRowsEffect(channels, recent)
 
-    // ---- footer/pane timing ----
-    LaunchedEffect(current.url, ping) {
-        // When the rail is closed, flash the footer banner briefly on channel change.
-        if (!railOpen) {
-            delay(100)
-        }
-    }
     LaunchedEffect(query) { activity.tryEmit(Unit) }
     LaunchedEffect(settingsOpen) { activity.tryEmit(Unit) }
     LaunchedEffect(railOpen) {
         if (railOpen) activity.onStart { emit(Unit) }.collectLatest {
-            delay(4000L)
+            delay(4500L)
             if (!settingsOpen) railOpen = false
         }
     }
     LaunchedEffect(railOpen) {
-        if (railOpen) {
-            railFocusTrigger = true
-        } else {
-            root.requestWhenReady()
-        }
+        if (railOpen) railFocusTrigger = true
+        else root.requestWhenReady()
     }
     LaunchedEffect(group) { listState.scrollToItem(0) }
-    LaunchedEffect(railOpen) {
-        if (!railOpen) { settingsOpen = false; confirmRemove = null }
-    }
+    LaunchedEffect(railOpen) { if (!railOpen) { settingsOpen = false; confirmRemove = null } }
     LaunchedEffect(deepLink) {
         deepLink?.let { u ->
             if (channels.any { it.url == u }) {
@@ -225,10 +216,8 @@ fun PlayerScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        // Video layer, always visible.
         VideoSurface(player)
 
-        // Channel-switch dim overlay.
         AnimatedVisibility(
             visible = switching,
             enter = fadeIn(tween(150)),
@@ -237,10 +226,8 @@ fun PlayerScreen(
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)))
         }
 
-        // Buffering spinner.
         BufferingOverlay(visible = buffering && !railOpen)
 
-        // Clock, always visible when the rail is open.
         AnimatedVisibility(
             visible = railOpen,
             enter = fadeIn(tween(150)),
@@ -250,7 +237,7 @@ fun PlayerScreen(
             ClockText(Modifier.padding(horizontal = 32.dp, vertical = 24.dp))
         }
 
-        // Rail: chips + channel rail.
+        // Overlay: top row (gear + search), channel rail (middle), chips (bottom).
         AnimatedVisibility(
             visible = railOpen,
             enter = fadeIn(tween(150)),
@@ -268,47 +255,57 @@ fun PlayerScreen(
                         false
                     }
             ) {
-                // Top: group chips
+                // Top: settings gear (left) + search bar (center).
+                SearchBar(
+                    query = query,
+                    onQuery = { query = it; if (group != "Search") group = "Search" },
+                    onOpenSettings = { settingsOpen = true },
+                    searchFocus = searchFocus,
+                    settingsFocus = settingsFocus,
+                    autoFocus = searchFocusPending,
+                    onFocusChanged = { if (it) searchFocusPending = false }
+                )
+
+                // Middle: channel rail.
+                Box(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ChannelRail(
+                        channels = visible,
+                        currentUrl = current.url,
+                        previewUrl = previewUrl,
+                        favs = favs,
+                        listState = listState,
+                        railFocus = railFocus,
+                        focusCurrentTrigger = railFocusTrigger,
+                        onFocusDone = { railFocusTrigger = false },
+                        onPreview = { ch -> previewUrl = ch.url },
+                        onCommit = { ch ->
+                            playingUrl = ch.url
+                            queue = visible
+                            playingGroup = group
+                            prefs.edit().putString("ctx_$pk", if (group == "Search") "All" else group).apply()
+                            previewUrl = null
+                            railOpen = false
+                        },
+                        onFavToggle = { ch -> toggleFav(ch.url) }
+                    )
+                }
+
+                // Bottom: group chips.
                 GroupChips(
                     groupNames = groupNames,
                     group = group,
                     favCount = favs.size,
-                    onSelect = { g ->
-                        group = g
-                        previewUrl = null
-                    },
-                    firstChipFocus = firstChipFocus,
-                    onAnyFocus = { railFocusTrigger = false }
-                )
-
-                // Middle: empty space for the video (spacer takes remaining height)
-                Box(Modifier.weight(1f).fillMaxWidth())
-
-                // Bottom: channel rail
-                ChannelRail(
-                    channels = visible,
-                    currentUrl = current.url,
-                    previewUrl = previewUrl,
-                    favs = favs,
-                    listState = listState,
-                    railFocus = railFocus,
-                    focusCurrentTrigger = railFocusTrigger,
-                    onFocusDone = { railFocusTrigger = false },
-                    onPreview = { ch -> previewUrl = ch.url },
-                    onCommit = { ch ->
-                        playingUrl = ch.url
-                        queue = visible
-                        playingGroup = group
-                        prefs.edit().putString("ctx_$pk", if (group == "Search") "All" else group).apply()
-                        previewUrl = null
-                        railOpen = false
-                    },
-                    onFavToggle = { ch -> toggleFav(ch.url) }
+                    onSelect = { g -> group = g; previewUrl = null },
+                    firstChipFocus = chipsFocus,
+                    onAnyFocus = { }
                 )
             }
         }
 
-        // Watching (rail closed): capture D-pad to open the rail or zap.
+        // Watching (rail closed): any D-pad key opens the rail, CH+/CH- zaps.
         if (!railOpen) {
             Box(
                 Modifier
@@ -319,16 +316,9 @@ fun PlayerScreen(
                         if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                         when (e.nativeKeyEvent.keyCode) {
                             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
-                            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU -> {
-                                if (e.nativeKeyEvent.repeatCount == 0) {
-                                    railOpen = true
-                                }
-                                true
-                            }
+                            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU,
                             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                if (e.nativeKeyEvent.repeatCount == 0) {
-                                    railOpen = true
-                                }
+                                if (e.nativeKeyEvent.repeatCount == 0) railOpen = true
                                 true
                             }
                             KeyEvent.KEYCODE_CHANNEL_UP -> { zap(-1); true }
@@ -364,5 +354,20 @@ fun PlayerScreen(
                 onPlayerSettingsChanged = { playerEpoch++ }
             )
         }
+    }
+}
+
+@Composable
+private fun Footer(shown: Channel, num: Int, previewing: Boolean, playingGroup: String) {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xCC000000)).padding(24.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        M3Text("$num", fontSize = 28.sp, modifier = Modifier.padding(end = 20.dp), color = Color.White)
+        M3Text(shown.name, fontSize = 24.sp, modifier = Modifier.weight(1f), color = Color.White)
+        M3Text(
+            if (previewing) "OK to watch" else playingGroup,
+            fontSize = 14.sp, color = Color.Gray, modifier = Modifier.padding(end = 16.dp)
+        )
     }
 }
