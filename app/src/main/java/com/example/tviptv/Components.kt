@@ -2,15 +2,26 @@ package com.example.tviptv
 
 import android.view.KeyEvent
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,10 +42,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -163,6 +178,7 @@ fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
     }
 }
 
+/** Clock for the pane: 12-hour, no seconds, no AM/PM. Wakes once per minute. */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun ClockText(modifier: Modifier = Modifier) {
@@ -174,9 +190,14 @@ fun ClockText(modifier: Modifier = Modifier) {
         }
     }
     val fmt = remember { SimpleDateFormat("h:mm", Locale.getDefault()) }
-    Text(fmt.format(Date(now)), fontSize = 22.sp, modifier = modifier)
+    Text(
+        fmt.format(Date(now)),
+        fontSize = 32.sp,
+        modifier = modifier
+    )
 }
 
+/** The video layer. It never changes parent; only the player behind it is swapped when settings require a rebuild. */
 @Composable
 fun VideoSurface(exo: ExoPlayer) {
     AndroidView(
@@ -184,4 +205,107 @@ fun VideoSurface(exo: ExoPlayer) {
         update = { it.player = exo },
         modifier = Modifier.fillMaxSize()
     )
+}
+
+/**
+ * Reusable buffering/loading indicator.
+ *
+ * A horizontal line with a square that moves along it. The square follows a
+ * continuous loop: center → left → right → center, taking 1.5 seconds per loop.
+ * Wherever the square is, the line is not drawn — so the square appears to be
+ * a segment that separates the line into two pieces.
+ */
+@Composable
+fun BufferingBar(
+    modifier: Modifier = Modifier,
+    trackWidth: Dp = 220.dp,
+    trackHeight: Dp = 4.dp,
+    squareSize: Dp = 24.dp,
+    gap: Dp = 8.dp,
+    color: Color = Color.White,
+) {
+    val transition = rememberInfiniteTransition(label = "buffering")
+    val progress by transition.animateFloat(
+        initialValue = 0.5f,
+        targetValue = 0.5f,
+        animationSpec = infiniteRepeatable(
+            animation = keyframes {
+                // One loop: center → left → right → center, 1.5s total.
+                durationMillis = 1500
+                0.5f at 0    using FastOutSlowInEasing
+                0.0f at 375  using FastOutSlowInEasing
+                1.0f at 1125 using FastOutSlowInEasing
+                0.5f at 1500 using FastOutSlowInEasing
+            }
+        ),
+        label = "bufferingProgress"
+    )
+
+    val density = LocalDensity.current
+    val trackWidthPx = with(density) { trackWidth.toPx() }
+    val squareSizePx = with(density) { squareSize.toPx() }
+    val gapPx = with(density) { gap.toPx() }
+
+    val travelRange = trackWidthPx - 2 * squareSizePx
+    val squareLeftPx = squareSizePx + travelRange * progress
+
+    val leftSegmentEndPx = squareLeftPx - gapPx
+    val rightSegmentStartPx = squareLeftPx + squareSizePx + gapPx
+
+    Box(
+        modifier
+            .width(trackWidth)
+            .height(squareSize),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val centerY = size.height / 2f
+            val lineTop = centerY - trackHeight.toPx() / 2f
+            val lineHeight = trackHeight.toPx()
+
+            if (leftSegmentEndPx > 0f) {
+                drawRect(
+                    color = color,
+                    topLeft = Offset(0f, lineTop),
+                    size = Size(leftSegmentEndPx, lineHeight)
+                )
+            }
+
+            val rightWidth = size.width - rightSegmentStartPx
+            if (rightWidth > 0f) {
+                drawRect(
+                    color = color,
+                    topLeft = Offset(rightSegmentStartPx, lineTop),
+                    size = Size(rightWidth, lineHeight)
+                )
+            }
+
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(squareLeftPx, 0f),
+                size = Size(squareSizePx, size.height),
+                cornerRadius = CornerRadius(3.dp.toPx())
+            )
+        }
+    }
+}
+
+/**
+ * Full-screen centered version of [BufferingBar] used as a player overlay.
+ * Fades in and out with the [visible] flag.
+ */
+@Composable
+fun BufferingOverlay(visible: Boolean) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(150)),
+        exit = fadeOut(tween(150))
+    ) {
+        Box(
+            Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            BufferingBar()
+        }
+    }
 }
