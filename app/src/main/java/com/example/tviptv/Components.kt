@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -61,6 +62,8 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -78,8 +81,6 @@ object Design {
 private val FocusBg = Color(0xFF333333)
 private val SelectedBg = Color(0xFF1C1C1C)
 private val ChannelNumberColor = Color(0xFFAAAAAA)
-
-/** Stable colors for a row that isn't focused and isn't selected. */
 private val RowBorderStroke = BorderStroke(2.dp, Color.White)
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -97,10 +98,12 @@ suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
 /**
  * The one list row used everywhere.
  *
- * Performance note: the color/shape/border/scale objects passed to `ClickableSurfaceDefaults`
- * are remembered so they are not reallocated on every recomposition. Without this, each
- * visible row allocates several objects per scroll tick — a major contributor to jank on
- * large lists. `selected` is the only input that affects the colors, so it's the only key.
+ * Performance notes:
+ *  - Color/shape/border/scale objects for [Surface] are remembered so they aren't reallocated
+ *    on every recomposition.
+ *  - The logo ImageRequest is remembered per-URL so the builder chain isn't rebuilt per frame.
+ *  - The logo is decoded at exactly the size it will be drawn — no larger — to reduce decode cost.
+ *  - AsyncImage has a fixed size modifier so the row layout doesn't shift when the image loads.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -114,8 +117,7 @@ fun Row2(
     val fr = focusRequester ?: own
     if (autoFocus) LaunchedEffect(Unit) { fr.requestWhenReady() }
 
-    // These are the objects ClickableSurfaceDefaults returns. They depend only on `selected`,
-    // so remember them across recompositions where selected hasn't changed.
+    // Surface appearance — depends only on `selected`.
     val shape = remember { RoundedCornerShape(Design.Corner) }
     val colors = remember(selected) {
         ClickableSurfaceDefaults.colors(
@@ -135,11 +137,27 @@ fun Row2(
     }
     val scale = remember { ClickableSurfaceDefaults.scale(focusedScale = 1.02f) }
 
+    // Image request — built once per unique logo URL, decoded at draw size.
+    val ctx = LocalContext.current
+    val density = LocalDensity.current
+    val logoRequest = remember(logo) {
+        logo?.let { url ->
+            val sizePx = with(density) { Design.LogoSize.toPx().toInt() }
+            ImageRequest.Builder(ctx)
+                .data(url)
+                .crossfade(false)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .size(sizePx, sizePx)
+                .build()
+        }
+    }
+
     Surface(
         onClick = onClick,
         onLongClick = onLong,
         colors = colors,
-        shape = shape.let { ClickableSurfaceDefaults.shape(it) },
+        shape = ClickableSurfaceDefaults.shape(shape),
         scale = scale,
         border = border,
         modifier = Modifier
@@ -161,8 +179,12 @@ fun Row2(
                     modifier = Modifier.width(Design.ChannelNumberWidth)
                 )
             }
-            if (logo != null) {
-                AsyncImage(logo, null, Modifier.size(Design.LogoSize).padding(end = 8.dp))
+            if (logoRequest != null) {
+                AsyncImage(
+                    model = logoRequest,
+                    contentDescription = null,
+                    modifier = Modifier.size(Design.LogoSize).padding(end = 8.dp)
+                )
             }
             Text(label, maxLines = 1)
         }
