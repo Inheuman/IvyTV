@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -33,6 +34,7 @@ import androidx.tv.material3.Text
 fun PlaylistColumn(
     playlists: List<Playlist>, active: Int,
     columnFocus: FocusRequester,
+    columnFocusChanged: (Boolean) -> Unit,
     focusSettings: Boolean, settingsFocusDone: () -> Unit,
     onSelect: (Int) -> Unit, onAdd: () -> Unit, onOpenSettings: () -> Unit, onAskRemove: (Int) -> Unit
 ) {
@@ -49,6 +51,7 @@ fun PlaylistColumn(
             .width(170.dp)
             .fillMaxHeight()
             .padding(Design.PadH)
+            .onFocusChanged { columnFocusChanged(it.hasFocus) }
             .focusRequester(columnFocus)
             .focusRestorer()
     ) {
@@ -76,6 +79,7 @@ fun PlaylistColumn(
 fun ListsColumn(
     groupNames: List<String>, group: String,
     columnFocus: FocusRequester,
+    columnFocusChanged: (Boolean) -> Unit,
     autoFocusSelected: Boolean, onSelect: (String) -> Unit
 ) {
     LazyColumn(
@@ -83,6 +87,7 @@ fun ListsColumn(
             .width(200.dp)
             .fillMaxHeight()
             .padding(Design.PadH)
+            .onFocusChanged { columnFocusChanged(it.hasFocus) }
             .focusRequester(columnFocus)
             .focusRestorer()
     ) {
@@ -101,6 +106,7 @@ fun ListsColumn(
 fun ChannelsColumn(
     group: String, query: String, onQuery: (String) -> Unit, visible: List<Channel>, currentUrl: String,
     columnFocus: FocusRequester,
+    columnFocusChanged: (Boolean) -> Unit,
     listState: LazyListState, focusCurrent: Boolean, onFocusDone: () -> Unit, onPick: (Channel) -> Unit
 ) {
     val currentFocus = remember { FocusRequester() }
@@ -133,6 +139,7 @@ fun ChannelsColumn(
         }
         LazyColumn(
             Modifier
+                .onFocusChanged { columnFocusChanged(it.hasFocus) }
                 .focusRequester(columnFocus)
                 .focusRestorer(),
             state = listState
