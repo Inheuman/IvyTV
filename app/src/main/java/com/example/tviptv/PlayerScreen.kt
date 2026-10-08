@@ -96,6 +96,12 @@ fun PlayerScreen(
     val root = remember { FocusRequester() }
     val listState = rememberLazyListState()
 
+    // Focus requesters for the three pane columns. Used to route Left/Right
+    // deterministically so focus never relies on geometric traversal between columns.
+    val playlistColumnFocus = remember { FocusRequester() }
+    val listsColumnFocus = remember { FocusRequester() }
+    val channelsColumnFocus = remember { FocusRequester() }
+
     val firstList = remember { listFor(group) }
     val recentKey = if (group == "Recent") recent else null
     val queryKey = if (group == "Search") query else null
@@ -113,7 +119,6 @@ fun PlayerScreen(
     // ---- playback ----
     val (player, retries) = rememberAppPlayer(playerEpoch)
 
-    // Buffering overlay state with a short debounce so quick state transitions don't flicker.
     var buffering by remember { mutableStateOf(false) }
     DisposableEffect(player) {
         var hideJob: Job? = null
@@ -219,12 +224,9 @@ fun PlayerScreen(
 
     Box(Modifier.fillMaxSize()) {
         // Video layer. Must not be wrapped in Crossfade, AnimatedVisibility, or any modifier
-        // that changes its composition identity — that would detach the underlying SurfaceView
-        // and leave audio playing with a black screen.
+        // that changes its composition identity.
         VideoSurface(player)
 
-        // Channel-switch dim overlay. Fades in when the URL changes and out shortly after.
-        // Drawn on top of the video, never as a wrapper around it.
         AnimatedVisibility(
             visible = switching,
             enter = fadeIn(tween(150)),
@@ -233,7 +235,6 @@ fun PlayerScreen(
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)))
         }
 
-        // Buffering spinner, above the video and the dim overlay.
         BufferingOverlay(visible = buffering && !panel)
 
         if (!panel) {
@@ -275,20 +276,49 @@ fun PlayerScreen(
             Row(
                 Modifier.fillMaxSize().background(Color.Black)
                     .focusProperties { canFocus = !settingsOpen }
+                    .onPreviewKeyEvent { e ->
+                        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        if (settingsOpen) return@onPreviewKeyEvent false
+
+                        when (e.nativeKeyEvent.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                when {
+                                    channelsColumnFocus.hasFocus() -> { listsColumnFocus.requestWhenReady(); true }
+                                    listsColumnFocus.hasFocus() -> { playlistColumnFocus.requestWhenReady(); true }
+                                    else -> false
+                                }
+                            }
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                when {
+                                    playlistColumnFocus.hasFocus() -> { listsColumnFocus.requestWhenReady(); true }
+                                    listsColumnFocus.hasFocus() -> { channelsColumnFocus.requestWhenReady(); true }
+                                    else -> false
+                                }
+                            }
+                            else -> false
+                        }
+                    }
                     .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) activity.tryEmit(Unit); false }
             ) {
                 PlaylistColumn(
                     playlists, plIndex,
+                    columnFocus = playlistColumnFocus,
                     focusSettings = settingsReturn,
                     settingsFocusDone = { settingsReturn = false },
                     onSelect = onSelectPlaylist, onAdd = onAddPlaylist,
                     onOpenSettings = { settingsOpen = true },
                     onAskRemove = { i -> confirmRemove = i; confirmFromList = true; settingsOpen = true }
                 )
-                ListsColumn(groupNames, group, autoFocusSelected = false, onSelect = { group = it })
+                ListsColumn(
+                    groupNames, group,
+                    columnFocus = listsColumnFocus,
+                    autoFocusSelected = false,
+                    onSelect = { group = it }
+                )
                 ChannelsColumn(
                     group = group, query = query, onQuery = { query = it },
                     visible = visible, currentUrl = current.url,
+                    columnFocus = channelsColumnFocus,
                     listState = listState,
                     focusCurrent = paneFocusPending,
                     onFocusDone = { paneFocusPending = false },
