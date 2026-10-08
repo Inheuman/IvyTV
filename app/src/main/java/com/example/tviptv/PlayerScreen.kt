@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -113,6 +115,7 @@ fun PlayerScreen(
     // ---- playback ----
     val (player, retries) = rememberAppPlayer(playerEpoch)
 
+    // Buffering overlay state with a short debounce so quick state transitions don't flicker.
     var buffering by remember { mutableStateOf(false) }
     DisposableEffect(player) {
         var hideJob: Job? = null
@@ -136,6 +139,16 @@ fun PlayerScreen(
             hideJob?.cancel()
             player.removeListener(listener)
         }
+    }
+
+    // Channel-switch crossfade: overlay a brief dim on the video surface when the
+    // playing URL changes, so the cut between the old and new stream reads as a soft
+    // dissolve rather than a hard frame swap.
+    var switching by remember { mutableStateOf(false) }
+    LaunchedEffect(current.url) {
+        switching = true
+        delay(200)
+        switching = false
     }
 
     val lastUrl = remember { arrayOfNulls<String>(1) }
@@ -209,7 +222,21 @@ fun PlayerScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        VideoSurface(player)
+        // Video layer with a crossfade overlay during channel switches.
+        Crossfade(
+            targetState = switching,
+            animationSpec = tween(durationMillis = 200),
+            label = "videoSwitch"
+        ) { isSwitching ->
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .alpha(if (isSwitching) 0.85f else 0f)
+            ) {
+                VideoSurface(player)
+            }
+        }
 
         BufferingOverlay(visible = buffering && !panel)
 
