@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,7 +30,7 @@ import kotlinx.coroutines.launch
 fun AboutSection(autoFocusFirst: Boolean) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val currentVersion = remember { appVersion(ctx) }
+    val currentVersion = remember { UpdateChecker.installedVersionName(ctx) }
 
     var status by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
@@ -41,7 +40,7 @@ fun AboutSection(autoFocusFirst: Boolean) {
         scope.launch {
             checking = true
             status = "Checking…"
-            val info = UpdateChecker.check(currentVersion)
+            val info = UpdateChecker.check(ctx)
             update = info
             status = if (info == null) "You're on the latest version ($currentVersion)."
                      else "Update available: ${info.tagName}"
@@ -94,16 +93,4 @@ fun AboutSection(autoFocusFirst: Boolean) {
             }
         }
     }
-}
-
-/**
- * Reads the installed version from PackageManager. `versionName` is set from
- * GITHUB_RUN_NUMBER in the build script, so it may look like "1.0.42" rather than a
- * semantic version. This still works for the comparison because UpdateChecker treats
- * missing components as zero.
- */
-private fun appVersion(ctx: android.content.Context): String = try {
-    ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "unknown"
-} catch (_: Exception) {
-    "unknown"
 }
