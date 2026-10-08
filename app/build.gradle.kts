@@ -5,31 +5,43 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// Read the human-readable version from version.properties at the repo root.
+// Read version name and code from version.properties at the repo root.
+// Falls back to sensible defaults if the file is missing or malformed.
 val appVersionName: String = run {
     val propsFile = rootProject.file("version.properties")
     if (!propsFile.exists()) {
         "1.0.0"
     } else {
         val props = Properties()
-        propsFile.inputStream().use { stream ->
-            props.load(stream)
-        }
+        propsFile.inputStream().use { props.load(it) }
         props.getProperty("version")?.trim()?.ifBlank { null } ?: "1.0.0"
+    }
+}
+
+val appVersionCode: Int = run {
+    val propsFile = rootProject.file("version.properties")
+    if (!propsFile.exists()) {
+        1
+    } else {
+        val props = Properties()
+        propsFile.inputStream().use { props.load(it) }
+        props.getProperty("versionCode")?.trim()?.toIntOrNull() ?: 1
     }
 }
 
 android {
     namespace = "com.example.tviptv"
     compileSdk = libs.versions.compileSdk.get().toInt()
+
     defaultConfig {
         applicationId = "com.example.tviptv"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.compileSdk.get().toInt()
 
         versionName = appVersionName
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = appVersionCode
     }
+
     signingConfigs {
         create("release") {
             val ksFile = System.getenv("KEYSTORE_FILE")
@@ -45,6 +57,7 @@ android {
             }
         }
     }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -58,8 +71,13 @@ android {
             isMinifyEnabled = false
         }
     }
+
     buildFeatures { compose = true }
-    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
 }
 
 dependencies {
