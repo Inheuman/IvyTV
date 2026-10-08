@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -30,11 +29,6 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 
-/**
- * Top row of group chips: All, Favorites, Recent, Search, then each group from the playlist.
- * Focus moves horizontally through the chips, one per category. Selecting a chip changes
- * the channel list shown in the rail below.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun GroupChips(
@@ -47,7 +41,6 @@ fun GroupChips(
 ) {
     val listState = rememberLazyListState()
 
-    // Scroll the selected chip into view when it changes (e.g. after zapping via CH+/CH-).
     LaunchedEffect(group) {
         val i = groupNames.indexOf(group)
         if (i >= 0) listState.animateScrollToItem(i)
@@ -56,7 +49,7 @@ fun GroupChips(
     Box(
         Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color(0xE6000000), Color.Transparent)))
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
     ) {
         LazyRow(
             state = listState,
