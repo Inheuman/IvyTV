@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -237,7 +236,7 @@ fun PlayerScreen(
             ClockText(Modifier.padding(horizontal = 32.dp, vertical = 24.dp))
         }
 
-        // Overlay: top row (gear + search), channel rail (middle), chips (bottom).
+        // Overlay: top row (gear + search), video spacer, channel rail, chips.
         AnimatedVisibility(
             visible = railOpen,
             enter = fadeIn(tween(150)),
@@ -266,10 +265,12 @@ fun PlayerScreen(
                     onFocusChanged = { if (it) searchFocusPending = false }
                 )
 
-                // Middle: channel rail.
-                Box(
-                    Modifier.weight(1f).fillMaxWidth(),
-                    contentAlignment = Alignment.Center
+                // Spacer absorbs the video area so the rail and chips sit at the bottom.
+                Box(Modifier.weight(1f).fillMaxWidth())
+
+                // Bottom stack: channel rail directly above group chips.
+                Column(
+                    Modifier.fillMaxWidth()
                 ) {
                     ChannelRail(
                         channels = visible,
@@ -291,21 +292,20 @@ fun PlayerScreen(
                         },
                         onFavToggle = { ch -> toggleFav(ch.url) }
                     )
-                }
 
-                // Bottom: group chips.
-                GroupChips(
-                    groupNames = groupNames,
-                    group = group,
-                    favCount = favs.size,
-                    onSelect = { g -> group = g; previewUrl = null },
-                    firstChipFocus = chipsFocus,
-                    onAnyFocus = { }
-                )
+                    GroupChips(
+                        groupNames = groupNames,
+                        group = group,
+                        favCount = favs.size,
+                        onSelect = { g -> group = g; previewUrl = null },
+                        firstChipFocus = chipsFocus,
+                        onAnyFocus = { }
+                    )
+                }
             }
         }
 
-        // Watching (rail closed): any D-pad key opens the rail, CH+/CH- zaps.
+        // Watching (rail closed).
         if (!railOpen) {
             Box(
                 Modifier
