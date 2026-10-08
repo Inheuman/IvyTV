@@ -131,7 +131,13 @@ fun ChannelsColumn(
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun RowScope.InfoColumn() {
-    Box(Modifier.weight(1f).fillMaxHeight().padding(24.dp)) {
-        ClockText(Modifier.align(Alignment.TopEnd))
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .padding(horizontal = 16.dp, vertical = 24.dp),
+        contentAlignment = Alignment.TopEnd
+    ) {
+        ClockText()
     }
 }
