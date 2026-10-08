@@ -32,6 +32,7 @@ import androidx.tv.material3.Text
 @Composable
 fun PlaylistColumn(
     playlists: List<Playlist>, active: Int,
+    columnFocus: FocusRequester,
     focusSettings: Boolean, settingsFocusDone: () -> Unit,
     onSelect: (Int) -> Unit, onAdd: () -> Unit, onOpenSettings: () -> Unit, onAskRemove: (Int) -> Unit
 ) {
@@ -43,7 +44,14 @@ fun PlaylistColumn(
         }
     }
 
-    LazyColumn(Modifier.width(170.dp).fillMaxHeight().padding(Design.PadH).focusRestorer()) {
+    LazyColumn(
+        Modifier
+            .width(170.dp)
+            .fillMaxHeight()
+            .padding(Design.PadH)
+            .focusRequester(columnFocus)
+            .focusRestorer()
+    ) {
         itemsIndexed(playlists, key = { i, _ -> i }) { i, p ->
             Row2(
                 p.name, i == active, null,
@@ -65,8 +73,19 @@ fun PlaylistColumn(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun ListsColumn(groupNames: List<String>, group: String, autoFocusSelected: Boolean, onSelect: (String) -> Unit) {
-    LazyColumn(Modifier.width(200.dp).fillMaxHeight().padding(Design.PadH).focusRestorer()) {
+fun ListsColumn(
+    groupNames: List<String>, group: String,
+    columnFocus: FocusRequester,
+    autoFocusSelected: Boolean, onSelect: (String) -> Unit
+) {
+    LazyColumn(
+        Modifier
+            .width(200.dp)
+            .fillMaxHeight()
+            .padding(Design.PadH)
+            .focusRequester(columnFocus)
+            .focusRestorer()
+    ) {
         items(groupNames, key = { it }) { g ->
             Row2(
                 g, g == group, null,
@@ -81,6 +100,7 @@ fun ListsColumn(groupNames: List<String>, group: String, autoFocusSelected: Bool
 @Composable
 fun ChannelsColumn(
     group: String, query: String, onQuery: (String) -> Unit, visible: List<Channel>, currentUrl: String,
+    columnFocus: FocusRequester,
     listState: LazyListState, focusCurrent: Boolean, onFocusDone: () -> Unit, onPick: (Channel) -> Unit
 ) {
     val currentFocus = remember { FocusRequester() }
@@ -111,7 +131,12 @@ fun ChannelsColumn(
                 color = Color.Gray, modifier = Modifier.padding(Design.PadH)
             )
         }
-        LazyColumn(state = listState) {
+        LazyColumn(
+            Modifier
+                .focusRequester(columnFocus)
+                .focusRestorer(),
+            state = listState
+        ) {
             itemsIndexed(visible, key = { _, ch -> ch.url }) { index, ch ->
                 Row2(
                     label = ch.name,
