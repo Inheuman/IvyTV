@@ -15,15 +15,28 @@ import coil3.request.crossfade
 import okio.Path.Companion.toOkioPath
 
 /**
- * Tuned for live IPTV: starts after ~2.5 s of data, shares one OkHttp stack,
- * plays HLS, DASH, RTSP and plain TS/UDP streams.
+ * Tuned for live IPTV: starts playback after ~1 s of data (was 2.5 s), shares one OkHttp
+ * stack, plays HLS, DASH, RTSP and plain TS/UDP streams.
+ *
+ * Buffer tuning rationale:
+ *  - minBufferMs 5000  — ExoPlayer keeps at least 5 s buffered for stability.
+ *  - maxBufferMs 20000 — cap memory/bandwidth for live TV; 20 s is plenty.
+ *  - bufferForPlaybackMs 1000 — start after 1 s of buffer (was 2.5 s). This is the
+ *    biggest lever for channel-switch speed.
+ *  - bufferForPlaybackAfterRebufferMs 2500 — resume after 2.5 s of buffer, so a stall
+ *    doesn't turn into a "resume → stall → resume" loop.
  */
 fun buildPlayer(ctx: Context): ExoPlayer {
     val http = OkHttpDataSource.Factory(Net.streamClient).setUserAgent("IvyTV")
     val base: DataSource.Factory = DefaultDataSource.Factory(ctx, http)
 
     val load = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(30_000, 50_000, 2_500, 5_000)
+        .setBufferDurationsMs(
+            /* minBufferMs = */ 5_000,
+            /* maxBufferMs = */ 20_000,
+            /* bufferForPlaybackMs = */ 1_000,
+            /* bufferForPlaybackAfterRebufferMs = */ 2_500
+        )
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
 
