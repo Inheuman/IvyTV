@@ -125,11 +125,8 @@ fun Row2(
     val fr = focusRequester ?: own
     if (autoFocus) LaunchedEffect(Unit) { fr.requestWhenReady() }
 
-    // Local focus state to drive the scale animation.
     var focused by remember { mutableStateOf(false) }
 
-    // Spring-driven scale. Low stiffness with a slight bounce — feels responsive
-    // without being twitchy on TV.
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.08f else 1.0f,
         animationSpec = spring(
@@ -139,7 +136,6 @@ fun Row2(
         label = "rowScale"
     )
 
-    // Surface appearance — depends only on `selected`.
     val shape = remember { RoundedCornerShape(Design.Corner) }
     val colors = remember(selected) {
         ClickableSurfaceDefaults.colors(
@@ -159,13 +155,12 @@ fun Row2(
     }
 
     // Image request — built once per unique logo URL, decoded at draw size.
-    // The pixel size is computed outside the remember block so the compiler doesn't
-    // mis-scope the lambda. Crossfade and cache policies live on the shared
-    // ImageLoader (PlayerFactory.kt), because Coil 3 removed those from the
-    // per-request builder.
+    // The pixel size is computed outside the remember block. Crossfade and cache
+    // policies live on the shared ImageLoader (PlayerFactory.kt), because Coil 3
+    // removed those from the per-request builder.
     val ctx = LocalContext.current
     val density = LocalDensity.current
-    val logoSizePx = remember(density) { Design.LogoSize.toPx(density).toInt() }
+    val logoSizePx = with(density) { Design.LogoSize.roundToPx() }
     val logoRequest: ImageRequest? = remember(logo, logoSizePx) {
         if (logo == null) null
         else ImageRequest.Builder(ctx)
@@ -179,7 +174,7 @@ fun Row2(
         onLongClick = onLong,
         colors = colors,
         shape = ClickableSurfaceDefaults.shape(shape),
-        // Disable TV Material's own scale — we drive the scale ourselves below.
+        // Disable TV Material's own scale — we drive the scale ourselves.
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         border = border,
         modifier = Modifier
