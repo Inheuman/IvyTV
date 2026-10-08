@@ -58,7 +58,7 @@ fun PaneColumns(
     modifier: Modifier = Modifier
 ) {
     var activeFocusedColumn by remember { mutableIntStateOf(0) }
-    
+
     val categoryListState = rememberLazyListState()
     val channelListState = rememberLazyListState()
 
@@ -148,14 +148,13 @@ fun PaneColumns(
                 ) {
                     itemsIndexed(
                         items = channels,
-                        key = { _, channel -> channel.id }
+                        key = { index, channel -> "chan_${index}_${channel.name}" }
                     ) { index, channel ->
                         val isSelected = index == selectedChannelIndex
                         val focusRequester = channelFocusRequesters.getOrNull(index) ?: remember { FocusRequester() }
 
                         PaneItemCard(
                             title = channel.name,
-                            subtitle = channel.streamUrl,
                             isSelected = isSelected,
                             onFocused = {
                                 activeFocusedColumn = 1
