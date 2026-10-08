@@ -1,11 +1,9 @@
 package com.example.tviptv
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,26 +24,26 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Surface
 
 /**
- * Multi-Pane Column Navigation for IvyTV.
- * Highlights cards immediately when focus changes via D-Pad.
+ * Multi-Pane Column Navigation for IvyTV using TV Material 3 Surface.
+ * Native spatial navigation ensures focused items in both Category and Channel panes
+ * remain visually highlighted when navigating with the D-Pad.
  */
 @Composable
 fun PaneColumns(
@@ -62,20 +60,13 @@ fun PaneColumns(
     val categoryListState = rememberLazyListState()
     val channelListState = rememberLazyListState()
 
-    val categoryFocusRequesters = remember(categories.size) {
-        List(categories.size) { FocusRequester() }
-    }
-    val channelFocusRequesters = remember(channels.size) {
-        List(channels.size) { FocusRequester() }
-    }
-
     Row(
         modifier = modifier
             .fillMaxSize()
             .padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Column 1: Category Pane
+        // Column 1: Category / Playlist Pane
         PaneColumnContainer(
             title = "Categories",
             isActiveColumn = activeFocusedColumn == 0,
@@ -94,7 +85,6 @@ fun PaneColumns(
                     key = { index, category -> "cat_${index}_$category" }
                 ) { index, category ->
                     val isSelected = index == selectedCategoryIndex
-                    val focusRequester = categoryFocusRequesters.getOrNull(index) ?: remember { FocusRequester() }
 
                     PaneItemCard(
                         title = category,
@@ -105,16 +95,7 @@ fun PaneColumns(
                         onClick = {
                             onCategorySelected(index)
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                            .focusProperties {
-                                if (channels.isNotEmpty()) {
-                                    right = channelFocusRequesters.getOrNull(selectedChannelIndex.coerceIn(0, channels.size - 1))
-                                        ?: channelFocusRequesters.firstOrNull()
-                                        ?: FocusRequester.Default
-                                }
-                            }
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
@@ -151,7 +132,6 @@ fun PaneColumns(
                         key = { index, channel -> "chan_${index}_${channel.name}" }
                     ) { index, channel ->
                         val isSelected = index == selectedChannelIndex
-                        val focusRequester = channelFocusRequesters.getOrNull(index) ?: remember { FocusRequester() }
 
                         PaneItemCard(
                             title = channel.name,
@@ -162,14 +142,7 @@ fun PaneColumns(
                             onClick = {
                                 onChannelSelected(channel)
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester)
-                                .focusProperties {
-                                    left = categoryFocusRequesters.getOrNull(selectedCategoryIndex.coerceIn(0, categories.size - 1))
-                                        ?: categoryFocusRequesters.firstOrNull()
-                                        ?: FocusRequester.Default
-                                }
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -213,6 +186,7 @@ private fun PaneColumnContainer(
     }
 }
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun PaneItemCard(
     title: String,
@@ -222,69 +196,31 @@ private fun PaneItemCard(
     modifier: Modifier = Modifier,
     subtitle: String? = null
 ) {
-    var isFocused by remember { mutableStateOf(false) }
-
-    val cardScale by animateFloatAsState(
-        targetValue = if (isFocused) 1.02f else 1.0f,
-        label = "cardScale"
-    )
-
-    val backgroundColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> MaterialTheme.colorScheme.primaryContainer
-            isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
-            else -> MaterialTheme.colorScheme.surface
-        },
-        label = "cardBackgroundColor"
-    )
-
-    val contentColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> MaterialTheme.colorScheme.onPrimaryContainer
-            isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
-            else -> MaterialTheme.colorScheme.onSurface
-        },
-        label = "cardContentColor"
-    )
-
-    val borderStrokeColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> MaterialTheme.colorScheme.primary
-            isSelected -> MaterialTheme.colorScheme.secondary
-            else -> Color.Transparent
-        },
-        label = "cardBorderColor"
-    )
-
-    Box(
-        modifier = modifier
-            .scale(cardScale)
-            .onFocusChanged { focusState ->
-                isFocused = focusState.isFocused
-                if (focusState.isFocused) {
-                    onFocused()
-                }
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface,
+            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            pressedContainerColor = MaterialTheme.colorScheme.primaryContainer
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = if (isSelected) Border(BorderStroke(1.dp, MaterialTheme.colorScheme.secondary), RoundedCornerShape(8.dp)) else Border.None,
+            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), RoundedCornerShape(8.dp))
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+        modifier = modifier.onFocusChanged { focusState ->
+            if (focusState.isFocused) {
+                onFocused()
             }
-            .clip(RoundedCornerShape(8.dp))
-            .background(backgroundColor)
-            .border(
-                width = if (isFocused) 2.dp else if (isSelected) 1.dp else 0.dp,
-                color = borderStrokeColor,
-                shape = RoundedCornerShape(8.dp)
-            )
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                onClick()
-            }
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+        }
     ) {
-        Column {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
             Text(
                 text = title,
-                color = contentColor,
-                fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.Normal,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                 fontSize = 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -294,7 +230,7 @@ private fun PaneItemCard(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    color = contentColor.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
