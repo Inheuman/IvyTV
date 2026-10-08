@@ -39,7 +39,7 @@ import androidx.tv.material3.Surface
 
 /**
  * TV-compatible SearchBar Component for IvyTV.
- * Supports PlayerScreen parameters and uses Border.None instead of null.
+ * Uses Border.None instead of null to ensure compatibility with androidx.tv.material3.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
