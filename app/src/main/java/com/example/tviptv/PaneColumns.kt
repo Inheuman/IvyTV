@@ -15,14 +15,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +32,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -43,20 +40,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.foundation.lazy.list.PivotOffsets
+import androidx.tv.foundation.lazy.list.TvLazyColumn
+import androidx.tv.foundation.lazy.list.itemsIndexed
+import androidx.tv.foundation.lazy.list.rememberTvLazyListState
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 
 /**
- * Enhanced Multi-Pane Column Navigation for IvyTV.
- * Features:
- * - Focus restoration across columns using `focusRestorer()`
- * - D-Pad Left intercept to easily move focus back to categories
- * - Auto-scrolling to keep focused items visible
- * - Distinct visual indicators for Focused vs. Selected states
+ * High-Performance Multi-Pane Column Navigation for IvyTV.
+ * Optimized with TvLazyColumn, PivotOffsets, and stable keys for 60fps TV navigation.
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalTvMaterial3Api::class)
 @Composable
 fun PaneColumns(
     categories: List<String>,
@@ -69,24 +66,11 @@ fun PaneColumns(
 ) {
     var activeFocusedColumn by remember { mutableIntStateOf(0) }
 
-    val categoryListState = rememberLazyListState()
-    val channelListState = rememberLazyListState()
+    val categoryListState = rememberTvLazyListState()
+    val channelListState = rememberTvLazyListState()
 
     val categoryFocusRequesters = remember(categories.size) {
         List(categories.size) { FocusRequester() }
-    }
-
-    // Auto-scroll when selection changes
-    LaunchedEffect(selectedCategoryIndex) {
-        if (selectedCategoryIndex in categories.indices) {
-            categoryListState.animateScrollToItem(selectedCategoryIndex)
-        }
-    }
-
-    LaunchedEffect(selectedChannelIndex) {
-        if (selectedChannelIndex in channels.indices) {
-            channelListState.animateScrollToItem(selectedChannelIndex)
-        }
     }
 
     Row(
@@ -103,8 +87,9 @@ fun PaneColumns(
                 .weight(0.35f)
                 .fillMaxHeight()
         ) {
-            LazyColumn(
+            TvLazyColumn(
                 state = categoryListState,
+                pivotOffsets = PivotOffsets(parentFraction = 0.3f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(8.dp),
                 modifier = Modifier
@@ -113,7 +98,7 @@ fun PaneColumns(
             ) {
                 itemsIndexed(
                     items = categories,
-                    key = { index, category -> "cat_${index}_$category" }
+                    key = { _, category -> category }
                 ) { index, category ->
                     val isSelected = index == selectedCategoryIndex
                     val focusRequester = categoryFocusRequesters.getOrNull(index) ?: remember { FocusRequester() }
@@ -167,8 +152,9 @@ fun PaneColumns(
                     )
                 }
             } else {
-                LazyColumn(
+                TvLazyColumn(
                     state = channelListState,
+                    pivotOffsets = PivotOffsets(parentFraction = 0.3f),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(8.dp),
                     modifier = Modifier
@@ -177,7 +163,7 @@ fun PaneColumns(
                 ) {
                     itemsIndexed(
                         items = channels,
-                        key = { index, channel -> "chan_${index}_${channel.name}" }
+                        key = { _, channel -> channel.name }
                     ) { index, channel ->
                         val isSelected = index == selectedChannelIndex
 
@@ -256,12 +242,14 @@ private fun PaneItemCard(
             border = if (isSelected) Border(BorderStroke(1.dp, MaterialTheme.colorScheme.secondary), RoundedCornerShape(8.dp)) else Border.None,
             focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), RoundedCornerShape(8.dp))
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
-        modifier = modifier.onFocusChanged { focusState ->
-            if (focusState.isFocused) {
-                onFocused()
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+        modifier = modifier
+            .graphicsLayer { clip = false }
+            .onFocusChanged { focusState ->
+                if (focusState.isFocused) {
+                    onFocused()
+                }
             }
-        }
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
