@@ -5,10 +5,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -45,6 +48,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -97,13 +101,17 @@ suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
 /**
  * The one list row used everywhere.
  *
- * Performance notes:
- *  - Color/shape/border/scale objects for [Surface] are remembered so they aren't reallocated
- *    on every recomposition.
- *  - The logo ImageRequest is remembered per-URL so the builder chain isn't rebuilt per frame.
- *  - The logo is decoded at exactly the size it will be drawn — no larger — to reduce decode cost.
- *  - Crossfade and cache policies are configured on the shared ImageLoader in PlayerFactory.kt,
- *    because Coil 3 removed those from the per-request builder.
+ * Focus behavior:
+ *  - The row tracks focus locally so it can drive a spring-based scale animation.
+ *  - TV Material's built-in scale is disabled (focusedScale = 1f) to avoid conflicting
+ *    with our animation.
+ *  - Scale is applied via graphicsLayer, which is the fastest path for a scale-only
+ *    animation (no re-layout per frame).
+ *
+ * Performance:
+ *  - Surface colors, shape, border, and image request are remembered so they aren't
+ *    rebuilt on every recomposition.
+ *  - The logo is decoded at exactly the size it will be drawn.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -116,6 +124,20 @@ fun Row2(
     val own = remember { FocusRequester() }
     val fr = focusRequester ?: own
     if (autoFocus) LaunchedEffect(Unit) { fr.requestWhenReady() }
+
+    // Local focus state to drive the scale animation.
+    var focused by remember { mutableStateOf(false) }
+
+    // Spring-driven scale. Low stiffness with a slight bounce — feels responsive
+    // without being twitchy on TV.
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1.0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "rowScale"
+    )
 
     // Surface appearance — depends only on `selected`.
     val shape = remember { RoundedCornerShape(Design.Corner) }
@@ -135,11 +157,10 @@ fun Row2(
             )
         )
     }
-    val scale = remember { ClickableSurfaceDefaults.scale(focusedScale = 1.02f) }
 
     // Image request — built once per unique logo URL, decoded at draw size.
-    // Crossfade and cache policies are set on the shared ImageLoader, so we only
-    // configure the URL and target size here.
+    // Crossfade and cache policies live on the shared ImageLoader (PlayerFactory.kt),
+    // because Coil 3 removed those from the per-request builder.
     val ctx = LocalContext.current
     val density = LocalDensity.current
     val logoRequest: ImageRequest? = remember(logo) {
@@ -159,12 +180,20 @@ fun Row2(
         onLongClick = onLong,
         colors = colors,
         shape = ClickableSurfaceDefaults.shape(shape),
-        scale = scale,
+        // Disable TV Material's own scale — we drive the scale ourselves below.
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         border = border,
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = Design.RowGap)
-            .onFocusChanged { if (it.isFocused) onFocus?.invoke() }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocus?.invoke()
+            }
             .focusRequester(fr)
     ) {
         Row(
