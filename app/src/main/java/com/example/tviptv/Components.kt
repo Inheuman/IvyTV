@@ -159,20 +159,19 @@ fun Row2(
     }
 
     // Image request — built once per unique logo URL, decoded at draw size.
-    // Crossfade and cache policies live on the shared ImageLoader (PlayerFactory.kt),
-    // because Coil 3 removed those from the per-request builder.
+    // The pixel size is computed outside the remember block so the compiler doesn't
+    // mis-scope the lambda. Crossfade and cache policies live on the shared
+    // ImageLoader (PlayerFactory.kt), because Coil 3 removed those from the
+    // per-request builder.
     val ctx = LocalContext.current
     val density = LocalDensity.current
-    val logoRequest: ImageRequest? = remember(logo) {
-        if (logo == null) {
-            null
-        } else {
-            val sizePx = with(density) { Design.LogoSize.toPx().toInt() }
-            ImageRequest.Builder(ctx)
-                .data(logo)
-                .size(sizePx, sizePx)
-                .build()
-        }
+    val logoSizePx = remember(density) { Design.LogoSize.toPx(density).toInt() }
+    val logoRequest: ImageRequest? = remember(logo, logoSizePx) {
+        if (logo == null) null
+        else ImageRequest.Builder(ctx)
+            .data(logo)
+            .size(logoSizePx, logoSizePx)
+            .build()
     }
 
     Surface(
