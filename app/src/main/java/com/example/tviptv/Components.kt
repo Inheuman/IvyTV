@@ -98,19 +98,6 @@ suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
     }
 }
 
-/**
- * The one list row used everywhere.
- *
- * Focus: the row tracks focus locally so it can drive a spring-based scale animation.
- * TV Material's built-in scale is disabled (focusedScale = 1f) to avoid conflicting
- * with our animation. Scale is applied via graphicsLayer — the fastest path for a
- * scale-only animation (no re-layout per frame).
- *
- * Performance: Surface colors, shape, border, and scale are remembered so they aren't
- * rebuilt on every recomposition. The logo request is built inline (no remember) to
- * sidestep a Compose compiler scope issue with nested captures in remember blocks;
- * it is cheap because Row2 only recomposes when its parameters change.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun Row2(
@@ -134,27 +121,24 @@ fun Row2(
         label = "rowScale"
     )
 
+    // ClickableSurfaceDefaults.colors / .border are @Composable functions in TV Material,
+    // so they cannot be wrapped in a remember { } block. Call them inline.
     val shape = remember { RoundedCornerShape(Design.Corner) }
-    val colors = remember(selected) {
-        ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) SelectedBg else Color.Transparent,
-            contentColor = Color.White,
-            focusedContainerColor = FocusBg,
-            focusedContentColor = Color.White,
+    val colors = ClickableSurfaceDefaults.colors(
+        containerColor = if (selected) SelectedBg else Color.Transparent,
+        contentColor = Color.White,
+        focusedContainerColor = FocusBg,
+        focusedContentColor = Color.White,
+    )
+    val border = ClickableSurfaceDefaults.border(
+        focusedBorder = Border(
+            border = RowBorderStroke,
+            shape = shape
         )
-    }
-    val border = remember(shape) {
-        ClickableSurfaceDefaults.border(
-            focusedBorder = Border(
-                border = RowBorderStroke,
-                shape = shape
-            )
-        )
-    }
+    )
 
-    // Image request — built inline. Not remembered, because the Compose compiler
-    // mis-scopes remember blocks that capture composition locals in this shape.
-    // Row2 only recomposes when its parameters change, so this is cheap.
+    // Image request — built inline to avoid a Compose compiler scope issue with
+    // remember + composition locals. Row2 only recomposes when its params change.
     val ctx = LocalContext.current
     val density = LocalDensity.current
     val logoSizePx = with(density) { Design.LogoSize.roundToPx() }
@@ -172,7 +156,6 @@ fun Row2(
         onLongClick = onLong,
         colors = colors,
         shape = ClickableSurfaceDefaults.shape(shape),
-        // Disable TV Material's own scale — we drive the scale ourselves.
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         border = border,
         modifier = Modifier
@@ -273,14 +256,6 @@ fun VideoSurface(exo: ExoPlayer) {
     )
 }
 
-/**
- * Reusable buffering/loading indicator.
- *
- * A horizontal line with a square that moves along it. The square follows a
- * continuous loop: center → left → right → center, taking 1.5 seconds per loop.
- * The square is inset by its own width on each side of the track, so it never
- * touches the left or right end of the line.
- */
 @Composable
 fun BufferingBar(
     modifier: Modifier = Modifier,
@@ -355,10 +330,6 @@ fun BufferingBar(
     }
 }
 
-/**
- * Full-screen centered version of [BufferingBar] used as a player overlay.
- * Fades in over 150ms and fades out over 200ms so it never "pops" away.
- */
 @Composable
 fun BufferingOverlay(visible: Boolean) {
     AnimatedVisibility(
