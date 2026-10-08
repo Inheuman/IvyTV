@@ -144,7 +144,6 @@ fun PlayerScreen(
         }
     }
 
-    // Channel-switch dim state: set true briefly whenever the playing URL changes.
     var switching by remember { mutableStateOf(false) }
     LaunchedEffect(current.url) {
         switching = true
@@ -180,7 +179,6 @@ fun PlayerScreen(
         }
     }
 
-    // ---- footer and pane timing ----
     LaunchedEffect(current.url, ping) { banner = true; delay(3500); banner = false; delay(300); previewUrl = null }
     LaunchedEffect(current.url, panel) { previewUrl = null }
     LaunchedEffect(query) { activity.tryEmit(Unit) }
@@ -223,8 +221,6 @@ fun PlayerScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        // Video layer. Must not be wrapped in Crossfade, AnimatedVisibility, or any modifier
-        // that changes its composition identity.
         VideoSurface(player)
 
         AnimatedVisibility(
@@ -273,6 +269,10 @@ fun PlayerScreen(
         }
 
         AnimatedVisibility(visible = panel, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
+            // Which column currently has focus. Updated by each column's onFocusChanged
+            // on the LazyColumn modifier. 0=playlists, 1=lists, 2=channels.
+            var activeColumn by remember { mutableIntStateOf(2) }
+
             Row(
                 Modifier.fillMaxSize().background(Color.Black)
                     .focusProperties { canFocus = !settingsOpen }
@@ -282,16 +282,32 @@ fun PlayerScreen(
 
                         when (e.nativeKeyEvent.keyCode) {
                             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                                when {
-                                    channelsColumnFocus.hasFocus() -> { listsColumnFocus.requestWhenReady(); true }
-                                    listsColumnFocus.hasFocus() -> { playlistColumnFocus.requestWhenReady(); true }
+                                when (activeColumn) {
+                                    2 -> {
+                                        runCatching { listsColumnFocus.requestFocus() }
+                                        activeColumn = 1
+                                        true
+                                    }
+                                    1 -> {
+                                        runCatching { playlistColumnFocus.requestFocus() }
+                                        activeColumn = 0
+                                        true
+                                    }
                                     else -> false
                                 }
                             }
                             KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                                when {
-                                    playlistColumnFocus.hasFocus() -> { listsColumnFocus.requestWhenReady(); true }
-                                    listsColumnFocus.hasFocus() -> { channelsColumnFocus.requestWhenReady(); true }
+                                when (activeColumn) {
+                                    0 -> {
+                                        runCatching { listsColumnFocus.requestFocus() }
+                                        activeColumn = 1
+                                        true
+                                    }
+                                    1 -> {
+                                        runCatching { channelsColumnFocus.requestFocus() }
+                                        activeColumn = 2
+                                        true
+                                    }
                                     else -> false
                                 }
                             }
@@ -303,6 +319,7 @@ fun PlayerScreen(
                 PlaylistColumn(
                     playlists, plIndex,
                     columnFocus = playlistColumnFocus,
+                    columnFocusChanged = { if (it) activeColumn = 0 },
                     focusSettings = settingsReturn,
                     settingsFocusDone = { settingsReturn = false },
                     onSelect = onSelectPlaylist, onAdd = onAddPlaylist,
@@ -312,6 +329,7 @@ fun PlayerScreen(
                 ListsColumn(
                     groupNames, group,
                     columnFocus = listsColumnFocus,
+                    columnFocusChanged = { if (it) activeColumn = 1 },
                     autoFocusSelected = false,
                     onSelect = { group = it }
                 )
@@ -319,6 +337,7 @@ fun PlayerScreen(
                     group = group, query = query, onQuery = { query = it },
                     visible = visible, currentUrl = current.url,
                     columnFocus = channelsColumnFocus,
+                    columnFocusChanged = { if (it) activeColumn = 2 },
                     listState = listState,
                     focusCurrent = paneFocusPending,
                     onFocusDone = { paneFocusPending = false },
