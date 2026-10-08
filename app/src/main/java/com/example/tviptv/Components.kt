@@ -4,33 +4,30 @@ import android.view.KeyEvent
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -40,6 +37,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Surface
+import androidx.tv.material3.SurfaceDefaults
+import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -48,8 +49,6 @@ import java.util.Locale
 
 /**
  * Single source of truth for spacing and shape in the UI.
- * Keep these consistent across every screen — inconsistency is what makes an app
- * look "assembled" rather than "designed".
  */
 object Design {
     val Corner = 8.dp
@@ -59,10 +58,6 @@ object Design {
     val LogoSize = 36.dp
     val ChannelNumberWidth = 48.dp
 }
-
-val FocusBg = Color(0xFF333333)
-val SelectedBg = Color(0xFF1C1C1C)
-private val NoInteraction = MutableInteractionSource()
 
 /** Quick, linear scrolling when focus moves to a row that is off screen. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -79,13 +74,13 @@ suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
 }
 
 /**
- * The one list row used everywhere. No clip layer and no ripple: a single rounded rect drawn in the draw phase.
- * [channelNumber] is optional — when present it is drawn as a fixed-width leading column so channel lists
- * become scannable by number.
- * [onFocus] runs when the row gets focus. It is invoked from a LaunchedEffect keyed on the focused state,
- * so the parent state write happens *after* the composition has settled.
+ * The one list row used everywhere.
+ *
+ * Uses androidx.tv.material3.Surface, which handles focus state, animated background,
+ * scaling, and border automatically. This eliminates the manual focus tracking and
+ * the LaunchedEffect(focused) workaround that was needed to avoid invisible-focus bugs.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun Row2(
     label: String, selected: Boolean, logo: String?, onLong: (() -> Unit)? = null,
@@ -93,49 +88,63 @@ fun Row2(
     channelNumber: Int? = null,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focused) {
-        if (focused) onFocus?.invoke()
-    }
     val own = remember { FocusRequester() }
     val fr = focusRequester ?: own
     if (autoFocus) LaunchedEffect(Unit) { fr.requestWhenReady() }
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = Design.RowGap)
-            .drawBehind {
-                val c = if (focused) FocusBg else if (selected) SelectedBg else Color.Transparent
-                if (c != Color.Transparent) drawRoundRect(c, cornerRadius = CornerRadius(Design.Corner.toPx()))
-            }
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (onLong == null) Modifier else Modifier.onPreviewKeyEvent { e ->
-                if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_STAR) { onLong(); true } else false
-            })
+
+    Surface(
+        onClick = onClick,
+        onLongClick = onLong,
+        colors = SurfaceDefaults.colors(
+            containerColor = if (selected) Color(0xFF1C1C1C) else Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = Color(0xFF333333),
+            focusedContentColor = Color.White,
+        ),
+        shape = SurfaceDefaults.shape(RoundedCornerShape(Design.Corner)),
+        scale = SurfaceDefaults.scale(focusedScale = 1.02f),
+        border = SurfaceDefaults.border(
+            focusedBorder = BorderStroke(2.dp, Color.White),
+            shape = RoundedCornerShape(Design.Corner)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = Design.RowGap)
+            .onFocusChanged { if (it.isFocused) onFocus?.invoke() }
             .focusRequester(fr)
-            .combinedClickable(interactionSource = NoInteraction, indication = null, onClick = onClick, onLongClick = onLong)
-            .padding(horizontal = Design.PadH, vertical = Design.PadV),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        if (channelNumber != null) {
-            Text(
-                "$channelNumber",
-                fontSize = 14.sp,
-                color = Color(0xFFAAAAAA),
-                maxLines = 1,
-                modifier = Modifier.width(Design.ChannelNumberWidth)
-            )
+        Row(
+            Modifier.padding(horizontal = Design.PadH, vertical = Design.PadV),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (channelNumber != null) {
+                Text(
+                    "$channelNumber",
+                    fontSize = 14.sp,
+                    color = Color(0xFFAAAAAA),
+                    maxLines = 1,
+                    modifier = Modifier.width(Design.ChannelNumberWidth)
+                )
+            }
+            if (logo != null) {
+                AsyncImage(logo, null, Modifier.size(Design.LogoSize).padding(end = 8.dp))
+            }
+            Text(label, maxLines = 1)
         }
-        if (logo != null) AsyncImage(logo, null, Modifier.size(Design.LogoSize).padding(end = 8.dp))
-        Text(label, maxLines = 1, color = Color.White)
     }
 }
 
-/** A row you adjust with Left/Right (OK resets it). */
+/**
+ * A row you adjust with Left/Right (OK resets it). Kept as a custom focusable Row
+ * because it needs to consume Left/Right for value stepping — TV Surface doesn't
+ * support that.
+ */
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalTvMaterial3Api::class)
 @Composable
 fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
+    var focused by remember { androidx.compose.runtime.mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(vertical = Design.RowGap)
-            .drawBehind { if (focused) drawRoundRect(FocusBg, cornerRadius = CornerRadius(Design.Corner.toPx())) }
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -149,14 +158,16 @@ fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
                     else -> false
                 }
             }
-            .focusable().padding(horizontal = Design.PadH, vertical = Design.PadV),
+            .focusable()
+            .padding(horizontal = Design.PadH, vertical = Design.PadV),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, maxLines = 1, color = Color.White)
+        Text(label, maxLines = 1)
     }
 }
 
 /** Clock for the pane: 12-hour, no seconds, no AM/PM. Wakes once per minute. */
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun ClockText(modifier: Modifier = Modifier) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
