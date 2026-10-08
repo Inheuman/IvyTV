@@ -2,6 +2,7 @@ package com.example.tviptv
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
@@ -52,7 +54,7 @@ fun TvNavigationUi(
         verticalArrangement = Arrangement.spacedBy(32.dp),
         contentPadding = PaddingValues(bottom = 48.dp)
     ) {
-        // SECTION 1: Active Stream Player & Clean Channel List (Occupies ~80% Screen Height)
+        // SECTION 1: Active Stream Player & Clean Channel List
         item {
             val sectionAlpha by animateFloatAsState(
                 targetValue = if (focusedSection == 0) 1.0f else 0.5f,
@@ -108,12 +110,11 @@ fun TvNavigationUi(
                                     focusedContainerColor = MaterialTheme.colorScheme.primaryContainer
                                 ),
                                 border = ClickableSurfaceDefaults.border(
-                                    focusedBorder = androidx.tv.material3.Border(
-                                        border = androidx.compose.foundation.BorderStroke(
+                                    focusedBorder = Border(
+                                        border = BorderStroke(
                                             2.dp, 
                                             MaterialTheme.colorScheme.primary
-                                        ),
-                                        shape = RoundedCornerShape(8.dp)
+                                        )
                                     )
                                 ),
                                 modifier = Modifier
