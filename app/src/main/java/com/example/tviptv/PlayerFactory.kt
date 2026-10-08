@@ -11,6 +11,7 @@ import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
 import okio.Path.Companion.toOkioPath
 
 /**
@@ -33,8 +34,16 @@ fun buildPlayer(ctx: Context): ExoPlayer {
         .build()
 }
 
-/** Logos: 15% RAM cache + 64 MB disk cache, loaded through the shared OkHttp stack. */
+/**
+ * Logos: 15% RAM cache + 64 MB disk cache, loaded through the shared OkHttp stack.
+ *
+ * Coil 3 moved crossfade and per-request cache policies to the ImageLoader. Turning
+ * crossfade off here means images appear instantly when a row comes into view, which is
+ * what we want on TV — no fade animation competing with the row's own focus animation.
+ * Both memory and disk caches are enabled by default; requests use them automatically.
+ */
 fun buildImageLoader(ctx: Context): ImageLoader = ImageLoader.Builder(ctx)
+    .crossfade(false)
     .memoryCache { MemoryCache.Builder().maxSizePercent(ctx, 0.15).build() }
     .diskCache {
         DiskCache.Builder()
