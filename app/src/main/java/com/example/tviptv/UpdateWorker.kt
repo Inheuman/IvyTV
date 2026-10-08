@@ -16,11 +16,10 @@ class UpdateWorker(
 
     override suspend fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences("iptv", Context.MODE_PRIVATE)
-        val currentVersion = prefs.getString("app_version_name", null) ?: return Result.success()
 
-        val info = UpdateChecker.check(currentVersion) ?: return Result.success()
+        val info = UpdateChecker.check(applicationContext) ?: return Result.success()
 
-        // Only notify once per version. If the user already saw a notification for v1.3.0,
+        // Only notify once per version. If the user already saw a notification for v1.2.0,
         // don't show it again tomorrow.
         val lastNotified = prefs.getString("last_notified_version", null)
         if (lastNotified == info.version) return Result.success()
