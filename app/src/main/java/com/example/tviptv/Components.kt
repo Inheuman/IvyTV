@@ -271,11 +271,11 @@ fun BufferingBar(
         targetValue = 0.5f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
-                durationMillis = 1500
+                durationMillis = 1700
                 0.5f at 0    using FastOutSlowInEasing
-                0.0f at 375  using FastOutSlowInEasing
-                1.0f at 1125 using FastOutSlowInEasing
-                0.5f at 1500 using FastOutSlowInEasing
+                0.0f at 425  using FastOutSlowInEasing
+                1.0f at 1275 using FastOutSlowInEasing
+                0.5f at 1700 using FastOutSlowInEasing
             }
         ),
         label = "bufferingProgress"
