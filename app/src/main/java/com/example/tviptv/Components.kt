@@ -76,6 +76,11 @@ object Design {
 }
 
 private val FocusBg = Color(0xFF333333)
+private val SelectedBg = Color(0xFF1C1C1C)
+private val ChannelNumberColor = Color(0xFFAAAAAA)
+
+/** Stable colors for a row that isn't focused and isn't selected. */
+private val RowBorderStroke = BorderStroke(2.dp, Color.White)
 
 @OptIn(ExperimentalFoundationApi::class)
 val QuickScroll = object : BringIntoViewSpec {
@@ -89,6 +94,14 @@ suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
     }
 }
 
+/**
+ * The one list row used everywhere.
+ *
+ * Performance note: the color/shape/border/scale objects passed to `ClickableSurfaceDefaults`
+ * are remembered so they are not reallocated on every recomposition. Without this, each
+ * visible row allocates several objects per scroll tick — a major contributor to jank on
+ * large lists. `selected` is the only input that affects the colors, so it's the only key.
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun Row2(
@@ -101,23 +114,34 @@ fun Row2(
     val fr = focusRequester ?: own
     if (autoFocus) LaunchedEffect(Unit) { fr.requestWhenReady() }
 
+    // These are the objects ClickableSurfaceDefaults returns. They depend only on `selected`,
+    // so remember them across recompositions where selected hasn't changed.
+    val shape = remember { RoundedCornerShape(Design.Corner) }
+    val colors = remember(selected) {
+        ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) SelectedBg else Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = FocusBg,
+            focusedContentColor = Color.White,
+        )
+    }
+    val border = remember(shape) {
+        ClickableSurfaceDefaults.border(
+            focusedBorder = Border(
+                border = RowBorderStroke,
+                shape = shape
+            )
+        )
+    }
+    val scale = remember { ClickableSurfaceDefaults.scale(focusedScale = 1.02f) }
+
     Surface(
         onClick = onClick,
         onLongClick = onLong,
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) Color(0xFF1C1C1C) else Color.Transparent,
-            contentColor = Color.White,
-            focusedContainerColor = Color(0xFF333333),
-            focusedContentColor = Color.White,
-        ),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(Design.Corner)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
-        border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, Color.White),
-                shape = RoundedCornerShape(Design.Corner)
-            )
-        ),
+        colors = colors,
+        shape = shape.let { ClickableSurfaceDefaults.shape(it) },
+        scale = scale,
+        border = border,
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = Design.RowGap)
@@ -132,7 +156,7 @@ fun Row2(
                 Text(
                     "$channelNumber",
                     fontSize = 14.sp,
-                    color = Color(0xFFAAAAAA),
+                    color = ChannelNumberColor,
                     maxLines = 1,
                     modifier = Modifier.width(Design.ChannelNumberWidth)
                 )
@@ -243,9 +267,6 @@ fun BufferingBar(
     val squareSizePx = with(density) { squareSize.toPx() }
     val gapPx = with(density) { gap.toPx() }
 
-    // The square is inset by its own width from each end of the track:
-    //   progress = 0f → square's left edge at x = squareSize
-    //   progress = 1f → square's right edge at x = trackWidth - squareSize
     val travelRange = (trackWidthPx - 3 * squareSizePx).coerceAtLeast(0f)
     val squareLeftPx = squareSizePx + travelRange * progress
 
@@ -292,8 +313,7 @@ fun BufferingBar(
 
 /**
  * Full-screen centered version of [BufferingBar] used as a player overlay.
- * Fades in over 150ms and fades out over 200ms so it never "pops" away when
- * the player transitions out of buffering.
+ * Fades in over 150ms and fades out over 200ms so it never "pops" away.
  */
 @Composable
 fun BufferingOverlay(visible: Boolean) {
