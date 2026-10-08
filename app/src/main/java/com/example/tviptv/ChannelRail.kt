@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -24,9 +24,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,11 +39,6 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 
-/**
- * Bottom horizontal rail of channel cards. Focus moves left/right through the cards. Moving
- * focus onto a card triggers a preview (the caller listens via onPreview) so the video can
- * swap before the user commits with OK.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun ChannelRail(
@@ -58,7 +54,6 @@ fun ChannelRail(
     onCommit: (Channel) -> Unit,
     onFavToggle: (Channel) -> Unit
 ) {
-    // When the caller asks focus to land on the current channel, scroll to it and request it.
     val currentItemFocus = remember { FocusRequester() }
 
     LaunchedEffect(focusCurrentTrigger, currentUrl, channels) {
@@ -73,8 +68,7 @@ fun ChannelRail(
     Box(
         Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
-            .padding(vertical = 24.dp)
+            .padding(vertical = 16.dp)
     ) {
         if (channels.isEmpty()) {
             Text(
@@ -90,8 +84,8 @@ fun ChannelRail(
                     .fillMaxWidth()
                     .focusRequester(railFocus)
                     .focusRestorer(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(horizontal = 60.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 48.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 itemsIndexed(channels, key = { _, ch -> ch.url }) { index, ch ->
@@ -125,10 +119,9 @@ private fun ChannelTile(
     onClick: () -> Unit,
     onLong: () -> Unit
 ) {
-    // Logo request: decoded at the draw size to avoid over-allocation during scroll.
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val logoPx = with(density) { 56.dp.roundToPx() }
+    val ctx = LocalContext.current
+    val density = LocalDensity.current
+    val logoPx = with(density) { 40.dp.roundToPx() }
     val logoRequest: ImageRequest? = if (channel.logo == null) null else {
         ImageRequest.Builder(ctx)
             .data(channel.logo)
@@ -145,7 +138,7 @@ private fun ChannelTile(
         focusedContainerColor = Color.White,
         focusedContentColor = Color.Black,
     )
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(10.dp)
 
     Surface(
         onClick = onClick,
@@ -155,28 +148,19 @@ private fun ChannelTile(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
         border = ClickableSurfaceDefaults.border(
             focusedBorder = Border(
-                border = androidx.compose.foundation.BorderStroke(
-                    width = 2.dp,
-                    color = Color.White
-                ),
+                border = androidx.compose.foundation.BorderStroke(2.dp, Color.White),
                 shape = shape
             )
         ),
         modifier = Modifier
-            .width(200.dp)
-            .height(140.dp)
+            .width(150.dp)
+            .height(100.dp)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged {
-                if (it.isFocused) onFocus()
-            }
+            .onFocusChanged { if (it.isFocused) onFocus() }
     ) {
-        Column(
-            Modifier.padding(12.dp)
-        ) {
+        Column(Modifier.padding(8.dp)) {
             Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
                 if (logoRequest != null) {
@@ -184,47 +168,44 @@ private fun ChannelTile(
                         model = logoRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(56.dp)
+                        modifier = Modifier.size(40.dp)
                     )
                 } else {
-                    // Placeholder: initials of the channel name.
                     Text(
                         channel.name.take(2).uppercase(),
-                        fontSize = 28.sp,
+                        fontSize = 22.sp,
                         color = Color(0x88FFFFFF)
                     )
                 }
-
                 if (isFav) {
                     Text(
                         "★",
-                        fontSize = 14.sp,
-                        color = Color(0xFFFFFFFF),
+                        fontSize = 12.sp,
+                        color = Color.White,
                         modifier = Modifier.align(Alignment.TopEnd)
                     )
                 }
-
                 if (isCurrent) {
                     Box(
                         Modifier
                             .align(Alignment.TopStart)
-                            .background(Color(0xFFE53935), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .background(Color(0xFFE53935), RoundedCornerShape(3.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
                     ) {
-                        Text("LIVE", fontSize = 9.sp, color = Color.White)
+                        Text("LIVE", fontSize = 8.sp, color = Color.White)
                     }
                 }
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 channel.name,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 "#$channelNumber",
-                fontSize = 10.sp,
+                fontSize = 9.sp,
                 color = Color(0x99FFFFFF),
                 maxLines = 1
             )
