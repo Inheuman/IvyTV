@@ -44,7 +44,6 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** How long after closing the overlay the user has to reopen it without losing their place. */
 private const val OVERLAY_REOPEN_GRACE_MS = 2000L
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -99,24 +98,15 @@ fun PlayerScreen(
         mutableStateOf(prefs.getStringSet("favs", emptySet())!!.toSet())
     }
 
-    // ── Overlay state ──
     var railOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
     var confirmFromList by remember { mutableStateOf(false) }
     var playerEpoch by remember { mutableIntStateOf(0) }
 
-    // Hoisted so the rail keeps its scroll position across overlay sessions.
     val channelRowState = rememberLazyListState()
-
-    // The URL of the card the user last had focus on, tracked across sessions.
     var lastFocusedUrl by remember { mutableStateOf<String?>(null) }
-
-    // Timestamp of the last close. Used to decide whether the user reopened
-    // within the grace window.
     var lastClosedAt by remember { mutableLongStateOf(0L) }
-
-    // The focus target for the current overlay session.
     var overlayFocusTarget by remember { mutableStateOf<String?>(null) }
 
     val activity = remember {
@@ -196,11 +186,8 @@ fun PlayerScreen(
 
     HomeRowsEffect(channels, recent)
 
-    // ── Grace timer ──
-    // Fires exactly 2 s after the overlay closes, if it's still closed. Cancelled
-    // automatically if the user reopens before the timer completes. This is THE
-    // reset point: the rail scrolls to the playing card while the overlay is
-    // hidden, so on the next open no motion occurs.
+    // Grace timer: 2 s after close, recentre the rail on the playing card.
+    // Cancelled automatically if the user reopens within the window.
     LaunchedEffect(railOpen) {
         if (!railOpen) {
             lastClosedAt = System.currentTimeMillis()
@@ -214,10 +201,8 @@ fun PlayerScreen(
         }
     }
 
-    // ── Open-time bookkeeping ──
-    // If the user reopened within the grace window, restore the last focused card.
-    // If the grace timer already fired, only correct the target if the playing
-    // channel changed while the overlay was closed.
+    // Open-time: within grace → restore last focused card; after grace → correct
+    // the target only if the playing channel changed while the overlay was closed.
     LaunchedEffect(railOpen) {
         if (railOpen) {
             val withinGrace = System.currentTimeMillis() - lastClosedAt < OVERLAY_REOPEN_GRACE_MS
@@ -229,8 +214,6 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-dismiss: 6 s idle then close. Overlay reports every key press via
-    // onUserActivity, so the timer only counts idle time.
     LaunchedEffect(railOpen) {
         if (railOpen) {
             activity.onStart { emit(Unit) }.collectLatest {
