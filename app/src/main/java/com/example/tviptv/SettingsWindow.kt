@@ -14,6 +14,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,16 +26,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,6 +49,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -343,30 +343,9 @@ private fun SettingsCloseButton(onClose: () -> Unit) {
     }
 }
 
-@Composable
-private fun Hint(text: String) {
-    Text(
-        text,
-        fontSize = 12.sp,
-        color = Color(0xFF888888),
-        modifier = Modifier.padding(horizontal = 0.dp, vertical = 8.dp)
-    )
-}
-
-@Composable
-private fun SectionTitle(title: String) {
-    Text(
-        title,
-        fontSize = 18.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = Color.White,
-        modifier = Modifier.padding(bottom = 16.dp)
-    )
-}
-
-// ────────────────────────────────────────────────────────────────[...]
+// ────────────────────────────────────────────────────────────────
 // Backup & restore section
-// ────────────────────────────────────────────────────────────────[...]
+// ────────────────────────────────────────────────────────────────
 
 private enum class BackupPage { MAIN, RESTORE_LIST, RESTORE_CONFIRM }
 
@@ -493,9 +472,9 @@ private fun BackupSection(
     }
 }
 
-// ────────────────────────────────────────────────────────────────[...]
+// ────────────────────────────────────────────────────────────────
 // Settings sections
-// ────────────────────────────────────────────────────────────────[...]
+// ────────────────────────────────────────────────────────────────
 
 @Composable
 private fun PlaylistSection(
@@ -586,117 +565,4 @@ private fun RemoveConfirm(name: String, onCancel: () -> Unit, onRemove: () -> Un
             Row2("Remove", false, null) { if (armed) onRemove() }
         }
     }
-}
-
-@Composable
-private fun AboutSection(autoFocusFirst: Boolean) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val currentVersion = remember { UpdateChecker.installedVersionName(ctx) }
-
-    var status by remember { mutableStateOf<String?>(null) }
-    var checking by remember { mutableStateOf(false) }
-    var update by remember { mutableStateOf<UpdateInfo?>(null) }
-
-    fun runCheck() {
-        scope.launch {
-            checking = true
-            status = "Checking for updates…"
-            val info = UpdateChecker.check(ctx)
-            update = info
-            checking = false
-            status = if (info == null) "You're on the latest version ($currentVersion)." 
-                     else "Update available: ${info.tagName}"
-        }
-    }
-
-    SectionTitle("About")
-    Text(
-        "Ivy TV $currentVersion",
-        fontSize = 16.sp,
-        modifier = Modifier.padding(vertical = 4.dp),
-        color = Color(0xFFCCCCCC)
-    )
-    Spacer(Modifier.height(16.dp))
-
-    Row2(
-        if (checking) "Checking…" else "Check for updates    ▶",
-        false, null,
-        autoFocus = autoFocusFirst && !checking
-    ) { if (!checking) runCheck() }
-
-    status?.let { 
-        Spacer(Modifier.height(8.dp))
-        Hint(it) 
-    }
-
-    AnimatedVisibility(
-        visible = update != null,
-        enter = fadeIn(),
-        exit = fadeOut()
-    ) {
-        update?.let { info ->
-            Spacer(Modifier.height(16.dp))
-            
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color(0x1A2A7F), RoundedCornerShape(8.dp))
-                    .padding(12.dp)
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Default.Check,
-                        contentDescription = null,
-                        tint = Color(0xFF4A9FFF),
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        "Update available: ${info.tagName}",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFF4A9FFF)
-                    )
-                }
-                
-                if (info.changelog.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "What's new",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
-                    )
-                    Text(
-                        info.changelog,
-                        fontSize = 12.sp,
-                        color = Color(0xFFBBBBBB),
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-                
-                Spacer(Modifier.height(12.dp))
-                Row2("Download update    ▶", false, null) {
-                    try {
-                        ctx.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    } catch (_: Exception) {
-                        status = "Couldn't open a browser on this device."
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun clickable(onClick: () -> Unit): Modifier {
-    return Modifier
-        .focusable()
 }
