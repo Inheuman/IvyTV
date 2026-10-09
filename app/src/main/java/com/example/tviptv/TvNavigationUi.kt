@@ -132,7 +132,6 @@ fun TvNavigationUi(
                 false
             }
     ) {
-        // Full-screen gradient: black tint, transparent at top, 80% at bottom.
         Box(
             Modifier
                 .fillMaxSize()
@@ -144,18 +143,14 @@ fun TvNavigationUi(
                 .fillMaxSize()
                 .padding(horizontal = 48.dp, vertical = 24.dp)
         ) {
-            // ── Top: clock + now playing + settings ──
             TopBar(
                 nowPlaying = channels.firstOrNull { it.url == currentUrl },
                 onOpenSettings = onOpenSettings
             )
 
-            // Absorb all free space; the bottom block sits at the bottom.
             Spacer(Modifier.weight(1f))
 
-            // ── Bottom stack: search, channel rail, categories, playlists ──
             Column(Modifier.fillMaxWidth()) {
-
                 if (query.isNotEmpty() || group == "Search") {
                     SearchField(
                         query = query,
@@ -166,6 +161,8 @@ fun TvNavigationUi(
                             .padding(bottom = 10.dp)
                     )
                 }
+
+                RailHeader("Channels")
 
                 FadingRail(state = channelRowState) {
                     itemsIndexed(channels, key = { _, ch -> ch.url }) { index, channel ->
@@ -237,10 +234,6 @@ fun TvNavigationUi(
 
     BackHandler(enabled = true) { onDismiss() }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Sub-composables
-// ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
 private fun RailHeader(text: String) {
