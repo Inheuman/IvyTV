@@ -294,4 +294,142 @@ private fun SearchField(
     Surface(
         onClick = { searchFocus.requestFocus() },
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
-        colors = Click
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color(0x33FFFFFF),
+            focusedContainerColor = Color(0x66FFFFFF)
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border.None,
+            focusedBorder = Border(BorderStroke(2.dp, Color.White), RoundedCornerShape(10.dp))
+        ),
+        modifier = modifier
+            .focusRequester(searchFocus)
+            .onFocusChanged { focused = it.isFocused }
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.Search, contentDescription = null, tint = Color.White)
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text("Search channels…", color = Color(0x99FFFFFF), fontSize = 14.sp)
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQuery,
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                    cursorBrush = SolidColor(Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun ChannelRow(
+    number: Int,
+    channel: Channel,
+    isCurrent: Boolean,
+    isFav: Boolean,
+    onFocus: () -> Unit,
+    onClick: () -> Unit,
+    onLong: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        onLongClick = onLong,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                             else MaterialTheme.colorScheme.surface,
+            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer
+        ),
+        border = ClickableSurfaceDefaults.border(
+            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), RoundedCornerShape(8.dp))
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { if (it.isFocused) onFocus() }
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Text(
+                    "#$number",
+                    fontSize = 13.sp,
+                    color = Color(0xFF9E9E9E),
+                    modifier = Modifier.width(48.dp)
+                )
+                Text(
+                    channel.name,
+                    fontSize = 15.sp,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+                if (isFav) {
+                    Spacer(Modifier.width(8.dp))
+                    Text("★", color = Color.White, fontSize = 12.sp)
+                }
+            }
+            if (isCurrent) {
+                Text("PLAYING", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun RecentCard(channel: Channel, onFocus: () -> Unit, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color(0x33FFFFFF),
+            focusedContainerColor = Color.White
+        ),
+        modifier = Modifier
+            .width(200.dp)
+            .height(110.dp)
+            .onFocusChanged { if (it.isFocused) onFocus() }
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(channel.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2)
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun CategoryCard(label: String, isSelected: Boolean, onFocus: () -> Unit, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (isSelected) Color.White else Color(0x33FFFFFF),
+            contentColor = if (isSelected) Color.Black else Color.White,
+            focusedContainerColor = Color.White,
+            focusedContentColor = Color.Black
+        ),
+        modifier = Modifier
+            .width(160.dp)
+            .height(80.dp)
+            .onFocusChanged { if (it.isFocused) onFocus() }
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(label, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 2)
+        }
+    }
+}
