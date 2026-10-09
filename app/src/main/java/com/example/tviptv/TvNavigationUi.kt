@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -71,7 +72,7 @@ import kotlinx.coroutines.delay
  * TV launcher-style overlay sitting on top of the fullscreen video.
  *
  * Layout (top → bottom, revealed by scrolling):
- *   1. Top bar: clock left, currently-playing channel + category right.
+ *   1. Top bar: clock left, currently-playing channel + category right, gear icon.
  *   2. "Channel List"   — horizontal rail of channel tiles.
  *   3. "Categories"     — horizontal rail of group tiles.
  *   4. "Playlists"      — horizontal rail of playlist tiles + an "Add" tile.
@@ -121,7 +122,7 @@ fun TvNavigationUi(
         Modifier
             .fillMaxSize()
             // Every key press inside the overlay resets the auto-dismiss timer.
-            // The event is not consumed (returning false) so children still handle it.
+            // Not consumed (returns false), so children still handle the event.
             .onPreviewKeyEvent { e ->
                 if (e.type == KeyEventType.KeyDown) onUserActivity()
                 false
@@ -148,9 +149,10 @@ fun TvNavigationUi(
                 .padding(horizontal = 56.dp, vertical = 32.dp)
         ) {
 
-            // ── Top bar: clock left, now-playing right ──
+            // ── Top bar ──
             TopBar(
-                nowPlaying = channels.firstOrNull { it.url == currentUrl }
+                nowPlaying = channels.firstOrNull { it.url == currentUrl },
+                onOpenSettings = onOpenSettings
             )
 
             Spacer(Modifier.height(24.dp))
@@ -279,8 +281,9 @@ fun TvNavigationUi(
 // Sub-composables
 // ─────────────────────────────────────────────────────────────────────────────
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun TopBar(nowPlaying: Channel?) {
+private fun TopBar(nowPlaying: Channel?, onOpenSettings: () -> Unit) {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -295,29 +298,60 @@ private fun TopBar(nowPlaying: Channel?) {
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
+        // Clock
         Text(
             text = fmt.format(Date(now)),
             fontSize = 48.sp,
             fontWeight = FontWeight.Light,
             color = Color.White
         )
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = nowPlaying?.name ?: "—",
-                fontSize = 28.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = nowPlaying?.group ?: "",
-                fontSize = 16.sp,
-                color = Color(0xFFBDBDBD),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+
+        // Channel + category + gear
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = nowPlaying?.name ?: "—",
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = nowPlaying?.group ?: "",
+                    fontSize = 16.sp,
+                    color = Color(0xFFBDBDBD),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(16.dp))
+            Surface(
+                onClick = onOpenSettings,
+                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = Color(0x33FFFFFF),
+                    focusedContainerColor = Color.White
+                ),
+                border = ClickableSurfaceDefaults.border(
+                    border = Border.None,
+                    focusedBorder = Border(
+                        border = BorderStroke(3.dp, Color.White),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                ),
+                modifier = Modifier.size(48.dp)
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Default.Settings,
+                        contentDescription = "Settings",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -380,7 +414,7 @@ private fun ChannelTile(
                     .background(Color(0x22000000)),
                 contentAlignment = Alignment.Center
             ) {
-                // Placeholder always rendered underneath; AsyncImage covers it once loaded.
+                // Placeholder always underneath; AsyncImage covers it once loaded.
                 Text(
                     channel.name.take(2).uppercase(),
                     fontSize = 28.sp,
