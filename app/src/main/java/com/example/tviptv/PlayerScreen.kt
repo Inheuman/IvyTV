@@ -17,9 +17,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -39,22 +39,37 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PlayerScreen(
-    channels: List<Channel>, prefs: SharedPreferences, plIndex: Int, playlists: List<Playlist>, deepLink: String?,
-    onSelectPlaylist: (Int) -> Unit, onAddPlaylist: () -> Unit, onRemovePlaylist: (Int) -> Unit,
-    onEditPlaylist: (Int) -> Unit, onRefresh: suspend () -> Boolean
+    channels: List<Channel>,
+    prefs: SharedPreferences,
+    plIndex: Int,
+    playlists: List<Playlist>,
+    deepLink: String?,
+    onSelectPlaylist: (Int) -> Unit,
+    onAddPlaylist: () -> Unit,
+    onRemovePlaylist: (Int) -> Unit,
+    onEditPlaylist: (Int) -> Unit,
+    onRefresh: suspend () -> Boolean,
 ) {
     if (channels.isEmpty()) return
 
     val pk = remember { (playlists.getOrNull(plIndex)?.url ?: "").hashCode() }
-    var recent by remember { mutableStateOf(prefs.getString("recent", "")!!.split("\n").filter { it.isNotBlank() }) }
+
+    var recent by remember {
+        mutableStateOf(
+            prefs.getString("recent", "")!!.split("\n").filter { it.isNotBlank() }
+        )
+    }
     var query by remember { mutableStateOf("") }
+
     val groupNames = remember(channels) {
         (listOf("Favorites", "Recent", "All") + channels.map { it.group }).distinct()
     }
+
     fun listFor(g: String) = filterChannels(g, channels, recent, query)
 
     val savedCtx = remember(groupNames) {
@@ -67,28 +82,43 @@ fun PlayerScreen(
 
     var playingUrl by remember {
         mutableStateOf(
-            prefs.getString("lasturl_$pk", null) ?: prefs.getString("lasturl_$plIndex", null)
-                ?: channels.getOrNull(prefs.getInt("last_$plIndex", 0))?.url ?: channels[0].url
+            prefs.getString("lasturl_$pk", null)
+                ?: prefs.getString("lasturl_$plIndex", null)
+                ?: channels.getOrNull(prefs.getInt("last_$plIndex", 0))?.url
+                ?: channels[0].url
         )
     }
 
-    var favs by remember { mutableStateOf(prefs.getStringSet("favs", emptySet())!!.toSet()) }
+    var favs by remember {
+        mutableStateOf(prefs.getStringSet("favs", emptySet())!!.toSet())
+    }
 
     var railOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
     var confirmFromList by remember { mutableStateOf(false) }
     var playerEpoch by remember { mutableIntStateOf(0) }
-    val activity = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
+
+    val activity = remember {
+        MutableSharedFlow<Unit>(
+            extraBufferCapacity = 1,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST
+        )
+    }
     val root = remember { FocusRequester() }
 
-    val visible by androidx.compose.runtime.produceState<List<Channel>>(emptyList(), group, recent, query, favs, channels) {
+    val visible by produceState<List<Channel>>(
+        emptyList(), group, recent, query, favs, channels
+    ) {
         val g = group
         val r = recent
         val q = query
         if (g == "Search") delay(150)
-        value = kotlinx.coroutines.withContext(Dispatchers.Default) { filterChannels(g, channels, r, q, favs) }
+        value = withContext(Dispatchers.Default) {
+            filterChannels(g, channels, r, q, favs)
+        }
     }
+
     val current = remember(playingUrl, channels) {
         channels.firstOrNull { it.url == playingUrl } ?: channels.first()
     }
@@ -121,6 +151,7 @@ fun PlayerScreen(
         }
     }
 
+    // Load the current channel into the player whenever it changes.
     val lastUrl = remember { arrayOfNulls<String>(1) }
     LaunchedEffect(current.url, player) {
         retries[0] = 0
@@ -131,8 +162,13 @@ fun PlayerScreen(
         player.prepare()
         player.play()
         recent = (listOf(current.url) + recent.filter { it != current.url }).take(30)
-        prefs.edit().putString("lasturl_$pk", current.url).putString("recent", recent.joinToString("\n")).apply()
+        prefs.edit()
+            .putString("lasturl_$pk", current.url)
+            .putString("recent", recent.joinToString("\n"))
+            .apply()
     }
+
+    // Keep the currently-displayed group in sync with the playing channel's group.
     LaunchedEffect(current.url, groupNames) {
         if (current.group in groupNames && playingGroup != current.group) {
             playingGroup = current.group
@@ -140,33 +176,52 @@ fun PlayerScreen(
             prefs.edit().putString("ctx_$pk", current.group).apply()
         }
     }
+
     HomeRowsEffect(channels, recent)
 
+    // Overlay auto-dismiss and focus bookkeeping.
     LaunchedEffect(query) { activity.tryEmit(Unit) }
     LaunchedEffect(settingsOpen) { activity.tryEmit(Unit) }
     LaunchedEffect(railOpen) {
-        if (railOpen) activity.onStart { emit(Unit) }.collectLatest {
-            delay(6000L)
-            if (!settingsOpen) railOpen = false
+        if (railOpen) {
+            activity.onStart { emit(Unit) }.collectLatest {
+                delay(6000L)
+                if (!settingsOpen) railOpen = false
+            }
         }
     }
     LaunchedEffect(railOpen) {
         if (!railOpen) root.requestWhenReady()
     }
-    LaunchedEffect(railOpen) { if (!railOpen) { settingsOpen = false; confirmRemove = null } }
+    LaunchedEffect(railOpen) {
+        if (!railOpen) {
+            settingsOpen = false
+            confirmRemove = null
+        }
+    }
+
+    // Deep link from the TV home screen.
     LaunchedEffect(deepLink) {
         deepLink?.let { u ->
             if (channels.any { it.url == u }) {
-                playingUrl = u; queue = channels; playingGroup = "All"; group = "All"; railOpen = false
+                playingUrl = u
+                queue = channels
+                playingGroup = "All"
+                group = "All"
+                railOpen = false
             }
         }
     }
 
+    // Back button: close the topmost overlay.
     BackHandler(enabled = railOpen) { railOpen = false }
     BackHandler(enabled = settingsOpen) { settingsOpen = false }
     BackHandler(enabled = confirmRemove != null) {
         confirmRemove = null
-        if (confirmFromList) { confirmFromList = false; settingsOpen = false }
+        if (confirmFromList) {
+            confirmFromList = false
+            settingsOpen = false
+        }
     }
 
     fun zap(d: Int) {
@@ -174,6 +229,7 @@ fun PlayerScreen(
         val i = q.indexOfFirst { it.url == current.url }
         playingUrl = q[(i + d + q.size) % q.size].url
     }
+
     fun toggleFav(url: String) {
         val n = if (url in favs) favs - url else favs + url
         prefs.edit().putStringSet("favs", n).apply()
@@ -181,9 +237,11 @@ fun PlayerScreen(
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        // Fullscreen video underneath, always mounted.
+
+        // Fullscreen video, always mounted, bottom layer.
         VideoSurface(player)
 
+        // Buffering indicator, hidden while the overlay is open.
         BufferingOverlay(visible = buffering && !railOpen)
 
         // Browse overlay on top of the video.
@@ -203,22 +261,30 @@ fun PlayerScreen(
                 recent = recent,
                 playlists = playlists,
                 active = plIndex,
-                onQueryChange = { q -> query = q; if (group != "Search" && q.isNotBlank()) group = "Search" },
+                onQueryChange = { q ->
+                    query = q
+                    if (group != "Search" && q.isNotBlank()) group = "Search"
+                },
                 onGroupSelect = { g -> group = g },
                 onChannelSelected = { ch ->
                     playingUrl = ch.url
                     queue = visible
                     playingGroup = group
-                    prefs.edit().putString("ctx_$pk", if (group == "Search") "All" else group).apply()
+                    prefs.edit()
+                        .putString("ctx_$pk", if (group == "Search") "All" else group)
+                        .apply()
                     railOpen = false
                 },
                 onFavToggle = { ch -> toggleFav(ch.url) },
+                onPlaylistSelected = { i -> onSelectPlaylist(i) },
+                onAddPlaylist = { onAddPlaylist() },
                 onOpenSettings = { settingsOpen = true },
                 onDismiss = { railOpen = false }
             )
         }
 
-        // Key handling when the overlay is closed.
+        // Key handling when the overlay is closed: OK/UP/DOWN/MENU opens it,
+        // channel up/down zaps.
         if (!railOpen) {
             Box(
                 Modifier
@@ -228,21 +294,27 @@ fun PlayerScreen(
                     .onKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                         when (e.nativeKeyEvent.keyCode) {
-                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
-                            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU,
+                            KeyEvent.KEYCODE_DPAD_CENTER,
+                            KeyEvent.KEYCODE_ENTER,
+                            KeyEvent.KEYCODE_DPAD_UP,
+                            KeyEvent.KEYCODE_MENU,
                             KeyEvent.KEYCODE_DPAD_DOWN -> {
                                 if (e.nativeKeyEvent.repeatCount == 0) railOpen = true
                                 true
                             }
-                            KeyEvent.KEYCODE_CHANNEL_UP -> { zap(-1); true }
-                            KeyEvent.KEYCODE_CHANNEL_DOWN -> { zap(1); true }
+                            KeyEvent.KEYCODE_CHANNEL_UP -> {
+                                zap(-1); true
+                            }
+                            KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                                zap(1); true
+                            }
                             else -> false
                         }
                     }
             )
         }
 
-        // Settings overlay on top of everything.
+        // Settings overlay: opens on top of everything.
         AnimatedVisibility(
             visible = settingsOpen,
             enter = fadeIn(tween(150)),
@@ -255,7 +327,10 @@ fun PlayerScreen(
                 onAskRemove = { confirmRemove = it },
                 onCancel = {
                     confirmRemove = null
-                    if (confirmFromList) { confirmFromList = false; settingsOpen = false }
+                    if (confirmFromList) {
+                        confirmFromList = false
+                        settingsOpen = false
+                    }
                 },
                 onConfirm = { i ->
                     confirmRemove = null
