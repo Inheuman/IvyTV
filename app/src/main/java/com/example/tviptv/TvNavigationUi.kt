@@ -1,11 +1,22 @@
 package com.example.tviptv
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -19,7 +30,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -31,9 +48,6 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -67,13 +81,12 @@ fun TvNavigationUi(
     val settingsFocus = remember { FocusRequester() }
     val channelListFocus = remember { FocusRequester() }
 
-    // Autofocus the search bar so the first D-pad press is useful.
     LaunchedEffect(Unit) { searchFocus.requestWhenReady() }
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xCC000000))   // translucent scrim; video shows through
+            .background(Color(0xCC000000))
             .focusProperties { canFocus = true }
     ) {
         Column(
@@ -112,8 +125,11 @@ fun TvNavigationUi(
                         .focusProperties { left = searchFocus }
                 ) {
                     IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings",
-                            tint = MaterialTheme.colorScheme.onSurface)
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }
@@ -123,7 +139,7 @@ fun TvNavigationUi(
                 verticalArrangement = Arrangement.spacedBy(32.dp),
                 contentPadding = PaddingValues(bottom = 48.dp)
             ) {
-                // SECTION 1: Channel list (left) + video peek area (right, transparent)
+                // SECTION 1: Channel list (left) + transparent video peek (right)
                 item {
                     val sectionAlpha by animateFloatAsState(
                         targetValue = if (focusedSection == 0) 1.0f else 0.5f,
@@ -137,7 +153,6 @@ fun TvNavigationUi(
                             .alpha(sectionAlpha),
                         horizontalArrangement = Arrangement.spacedBy(24.dp)
                     ) {
-                        // Left: channel list
                         Column(
                             modifier = Modifier
                                 .weight(0.55f)
@@ -183,15 +198,13 @@ fun TvNavigationUi(
                             }
                         }
 
-                        // Right: transparent — video shows through. Metadata floats at the bottom.
+                        // Right: transparent so the fullscreen video shows through.
                         Box(
                             modifier = Modifier
                                 .weight(0.45f)
                                 .fillMaxHeight(),
                             contentAlignment = Alignment.BottomStart
                         ) {
-                            // Intentionally empty so the fullscreen video is visible.
-                            // Metadata bar shows the currently-playing channel.
                             val nowPlaying = channels.firstOrNull { it.url == currentUrl }
                             if (nowPlaying != null) {
                                 Column(
@@ -231,12 +244,23 @@ fun TvNavigationUi(
                             animationSpec = tween(300),
                             label = "section1Alpha"
                         )
-                        Column(Modifier.fillMaxWidth().alpha(sectionAlpha), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Recently Watched", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface)
+                        Column(
+                            Modifier.fillMaxWidth().alpha(sectionAlpha),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                "Recently Watched",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                             val byUrl = channels.associateBy { it.url }
                             val recentChannels = recent.mapNotNull { byUrl[it] }.take(20)
                             if (recentChannels.isNotEmpty()) {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    contentPadding = PaddingValues(vertical = 8.dp)
+                                ) {
                                     items(recentChannels, key = { it.url }) { channel ->
                                         RecentCard(
                                             channel = channel,
@@ -257,9 +281,20 @@ fun TvNavigationUi(
                         animationSpec = tween(300),
                         label = "section2Alpha"
                     )
-                    Column(Modifier.fillMaxWidth().alpha(sectionAlpha), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Categories", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurface)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+                    Column(
+                        Modifier.fillMaxWidth().alpha(sectionAlpha),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            "Categories",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            contentPadding = PaddingValues(vertical = 8.dp)
+                        ) {
                             items(groupNames, key = { it }) { g ->
                                 val label = if (g == "Favorites") "★ Favorites (${favs.size})" else g
                                 CategoryCard(
@@ -276,8 +311,7 @@ fun TvNavigationUi(
         }
     }
 
-    // BACK dismisses the overlay
-    androidx.activity.compose.BackHandler(enabled = true) { onDismiss() }
+    BackHandler(enabled = true) { onDismiss() }
 }
 
 // ---- Small sub-composables ----
@@ -300,7 +334,10 @@ private fun SearchField(
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border.None,
-            focusedBorder = Border(BorderStroke(2.dp, Color.White), RoundedCornerShape(10.dp))
+            focusedBorder = Border(
+                border = BorderStroke(2.dp, Color.White),
+                shape = RoundedCornerShape(10.dp)
+            )
         ),
         modifier = modifier
             .focusRequester(searchFocus)
@@ -345,12 +382,18 @@ private fun ChannelRow(
         onLongClick = onLong,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                             else MaterialTheme.colorScheme.surface,
+            containerColor = if (isCurrent)
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+            else
+                MaterialTheme.colorScheme.surface,
             focusedContainerColor = MaterialTheme.colorScheme.primaryContainer
         ),
         border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), RoundedCornerShape(8.dp))
+            border = Border.None,
+            focusedBorder = Border(
+                border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+                shape = RoundedCornerShape(8.dp)
+            )
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -381,8 +424,12 @@ private fun ChannelRow(
                 }
             }
             if (isCurrent) {
-                Text("PLAYING", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.primary)
+                Text(
+                    "PLAYING",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
         }
     }
@@ -390,7 +437,11 @@ private fun ChannelRow(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun RecentCard(channel: Channel, onFocus: () -> Unit, onClick: () -> Unit) {
+private fun RecentCard(
+    channel: Channel,
+    onFocus: () -> Unit,
+    onClick: () -> Unit
+) {
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
@@ -412,7 +463,12 @@ private fun RecentCard(channel: Channel, onFocus: () -> Unit, onClick: () -> Uni
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun CategoryCard(label: String, isSelected: Boolean, onFocus: () -> Unit, onClick: () -> Unit) {
+private fun CategoryCard(
+    label: String,
+    isSelected: Boolean,
+    onFocus: () -> Unit,
+    onClick: () -> Unit
+) {
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
