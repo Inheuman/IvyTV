@@ -1,9 +1,12 @@
 package com.example.tviptv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -85,11 +88,6 @@ private val ScrimStops: Array<Pair<Float, Color>> = Array(100) { i ->
     t to Color(alpha shl 24)
 }
 
-/** Smooth scrolling animation spec similar to YouTube app */
-@OptIn(ExperimentalFoundationApi::class)
-private val SmoothScrollSpec: AnimationSpec<Float> = 
-    androidx.compose.animation.core.tween(durationMillis = 300, easing = androidx.compose.animation.core.EaseInOutCubic)
-
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun TvNavigationUi(
@@ -119,10 +117,22 @@ fun TvNavigationUi(
     val playlistRowState = rememberLazyListState()
     val bottomColumnState = rememberLazyListState()
     val searchFocus = remember { FocusRequester() }
+    val searchResultsState = rememberLazyListState()
 
     val channelFocusRequesters = remember(channels) {
         channels.map { FocusRequester() }
     }
+
+    // Filter channels based on search query
+    val filteredChannels = remember(channels, query) {
+        if (query.isEmpty()) emptyList()
+        else channels.filter { 
+            it.name.contains(query, ignoreCase = true) || 
+            it.group.contains(query, ignoreCase = true)
+        }
+    }
+
+    var searchOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         val targetIndex = initialFocusUrl
@@ -140,6 +150,11 @@ fun TvNavigationUi(
         }
     }
 
+    // Open search when query changes
+    LaunchedEffect(query) {
+        searchOpen = query.isNotEmpty()
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -155,9 +170,9 @@ fun TvNavigationUi(
         )
 
         Column(
-            Modifier
-                .fillMaxSize()
+            Modifier.fillMaxSize()
         ) {
+            // Top bar with clock and settings
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -171,91 +186,139 @@ fun TvNavigationUi(
                 Spacer(Modifier.weight(1f))
             }
 
-            Column(Modifier.fillMaxWidth()) {
-                if (query.isNotEmpty() || group == "Search") {
-                    Box(Modifier.padding(horizontal = 48.dp, vertical = 10.dp)) {
-                        SearchField(
-                            query = query,
-                            onQuery = onQueryChange,
-                            searchFocus = searchFocus,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
+            // Center search bar (YouTube-style minimal)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                YuTubeSearchBar(
+                    query = query,
+                    onQuery = {
+                        onQueryChange(it)
+                        searchOpen = it.isNotEmpty()
+                    },
+                    searchFocus = searchFocus,
+                    modifier = Modifier.width(520.dp)
+                )
+            }
 
-                Box(Modifier.padding(horizontal = 48.dp)) {
-                    RailHeader("Channels")
-                }
-
-                FadingRail(state = channelRowState) {
-                    itemsIndexed(channels, key = { _, ch -> ch.url }) { index, channel ->
-                        ChannelCard(
-                            channel = channel,
-                            number = index + 1,
-                            isCurrent = channel.url == currentUrl,
-                            isFav = channel.url in favs,
-                            focusRequester = channelFocusRequesters.getOrNull(index),
-                            onFocus = { onChannelFocused(channel.url) },
-                            onClick = { onChannelSelected(channel) },
-                            onLong = { onFavToggle(channel) }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                LazyColumn(
-                    state = bottomColumnState,
-                    modifier = Modifier
+            // Search results dropdown (list view)
+            AnimatedVisibility(
+                visible = searchOpen && filteredChannels.isNotEmpty(),
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Box(
+                    Modifier
                         .fillMaxWidth()
-                        .height(112.dp)
-                        .padding(horizontal = 48.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .height(300.dp)
+                        .padding(horizontal = 48.dp, vertical = 12.dp)
+                        .background(Color(0xFF1A1A1A), RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(12.dp))
                 ) {
-                    item {
-                        Column {
-                            RailHeader("Categories")
-                            FadingRail(state = categoryRowState) {
-                                items(groupNames, key = { it }) { g ->
-                                    val label =
-                                        if (g == "Favorites") "★ Favorites (${favs.size})" else g
-                                    PillTile(
-                                        label = label,
-                                        isSelected = g == group,
-                                        leadingIcon = null,
-                                        onClick = { onGroupSelect(g) }
-                                    )
+                    LazyColumn(
+                        state = searchResultsState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(filteredChannels, key = { it.url }) { channel ->
+                            SearchResultItem(
+                                channel = channel,
+                                isSelected = channel.url == currentUrl,
+                                onClick = {
+                                    onChannelSelected(channel)
+                                    onQueryChange("")
+                                    searchOpen = false
                                 }
-                            }
-                        }
-                    }
-
-                    item {
-                        Column {
-                            RailHeader("Playlists")
-                            FadingRail(state = playlistRowState) {
-                                itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
-                                    PillTile(
-                                        label = pl.name,
-                                        isSelected = index == active,
-                                        leadingIcon = null,
-                                        onClick = { onPlaylistSelected(index) }
-                                    )
-                                }
-                                item(key = "__add__") {
-                                    PillTile(
-                                        label = "Add playlist",
-                                        isSelected = false,
-                                        leadingIcon = Icons.Default.Add,
-                                        onClick = onAddPlaylist
-                                    )
-                                }
-                            }
+                            )
                         }
                     }
                 }
+            }
 
-                Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(16.dp))
+
+            // Channels rail
+            if (!searchOpen) {
+                Column(Modifier.fillMaxWidth()) {
+                    Box(Modifier.padding(horizontal = 48.dp)) {
+                        RailHeader("Channels")
+                    }
+
+                    FadingRail(state = channelRowState) {
+                        itemsIndexed(channels, key = { _, ch -> ch.url }) { index, channel ->
+                            ChannelCard(
+                                channel = channel,
+                                number = index + 1,
+                                isCurrent = channel.url == currentUrl,
+                                isFav = channel.url in favs,
+                                focusRequester = channelFocusRequesters.getOrNull(index),
+                                onFocus = { onChannelFocused(channel.url) },
+                                onClick = { onChannelSelected(channel) },
+                                onLong = { onFavToggle(channel) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    LazyColumn(
+                        state = bottomColumnState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(112.dp)
+                            .padding(horizontal = 48.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        item {
+                            Column {
+                                RailHeader("Categories")
+                                FadingRail(state = categoryRowState) {
+                                    items(groupNames, key = { it }) { g ->
+                                        val label =
+                                            if (g == "Favorites") "★ Favorites (${favs.size})" else g
+                                        PillTile(
+                                            label = label,
+                                            isSelected = g == group,
+                                            leadingIcon = null,
+                                            onClick = { onGroupSelect(g) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Column {
+                                RailHeader("Playlists")
+                                FadingRail(state = playlistRowState) {
+                                    itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
+                                        PillTile(
+                                            label = pl.name,
+                                            isSelected = index == active,
+                                            leadingIcon = null,
+                                            onClick = { onPlaylistSelected(index) }
+                                        )
+                                    }
+                                    item(key = "__add__") {
+                                        PillTile(
+                                            label = "Add playlist",
+                                            isSelected = false,
+                                            leadingIcon = Icons.Default.Add,
+                                            onClick = onAddPlaylist
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(24.dp))
+                }
             }
         }
     }
@@ -385,6 +448,166 @@ private fun SettingsButton(onClick: () -> Unit) {
                 tint = content,
                 modifier = Modifier.size(20.dp)
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun YuTubeSearchBar(
+    query: String,
+    onQuery: (String) -> Unit,
+    searchFocus: FocusRequester,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateFloatAsState(
+        targetValue = if (focused) 1f else 0.3f,
+        label = "searchBorderAlpha"
+    )
+
+    val shape = RoundedCornerShape(24.dp)
+    Surface(
+        onClick = { searchFocus.requestFocus() },
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color(0x33000000),
+            focusedContainerColor = Color(0x4D000000),
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(
+                BorderStroke(1.5.dp, Color.White.copy(alpha = 0.2f)),
+                shape
+            ),
+            focusedBorder = Border(
+                BorderStroke(2.dp, Color.White.copy(alpha = borderColor)),
+                shape
+            )
+        ),
+        modifier = modifier
+            .height(44.dp)
+            .focusRequester(searchFocus)
+            .onFocusChanged { focused = it.isFocused }
+    ) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.Search,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.6f),
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text(
+                        "Search channels…",
+                        color = Color.White.copy(alpha = 0.5f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Normal
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQuery,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Normal
+                    ),
+                    cursorBrush = SolidColor(Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun SearchResultItem(
+    channel: Channel,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.02f else 1f,
+        animationSpec = spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+        ),
+        label = "searchItemScale"
+    )
+
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (isSelected) Color(0xFF2A2A2A) else Color(0x4D2A2A2A),
+            contentColor = Color.White,
+            focusedContainerColor = Color(0xFF3A3A3A),
+            focusedContentColor = Color.White,
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border.None,
+            focusedBorder = Border(
+                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(8.dp)
+            )
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+    ) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                Icons.Default.Search,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.6f),
+                modifier = Modifier.size(16.dp)
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    channel.name,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    channel.group,
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.6f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (isSelected) {
+                Box(
+                    Modifier
+                        .size(6.dp)
+                        .background(Color.White, RoundedCornerShape(50))
+                )
+            }
         }
     }
 }
@@ -597,66 +820,6 @@ private fun PillTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun SearchField(
-    query: String,
-    onQuery: (String) -> Unit,
-    searchFocus: FocusRequester,
-    modifier: Modifier = Modifier,
-) {
-    val shape = RoundedCornerShape(20.dp)
-    Surface(
-        onClick = { searchFocus.requestFocus() },
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color(0x66000000),
-            focusedContainerColor = Color(0x88000000),
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, Color.White),
-                shape = shape
-            )
-        ),
-        modifier = modifier
-            .height(40.dp)
-            .width(560.dp)
-            .focusRequester(searchFocus)
-    ) {
-        Row(
-            Modifier.padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                Icons.Default.Search,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(10.dp))
-            Box(Modifier.weight(1f)) {
-                if (query.isEmpty()) {
-                    Text(
-                        "Search channels…",
-                        color = Color(0x99FFFFFF),
-                        fontSize = 13.sp
-                    )
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQuery,
-                    singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                    cursorBrush = SolidColor(Color.White),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
         }
     }
 }
