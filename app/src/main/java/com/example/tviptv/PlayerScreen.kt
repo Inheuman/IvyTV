@@ -11,11 +11,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -33,6 +35,7 @@ import androidx.media3.common.Player
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -40,6 +43,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** How long after closing the overlay the user has to reopen it without losing their place. */
+private const val OVERLAY_REOPEN_GRACE_MS = 2000L
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -93,11 +99,25 @@ fun PlayerScreen(
         mutableStateOf(prefs.getStringSet("favs", emptySet())!!.toSet())
     }
 
+    // ── Overlay state ──
     var railOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
     var confirmFromList by remember { mutableStateOf(false) }
     var playerEpoch by remember { mutableIntStateOf(0) }
+
+    // Hoisted so the rail keeps its scroll position across overlay sessions.
+    val channelRowState = rememberLazyListState()
+
+    // The URL of the card the user last had focus on, tracked across sessions.
+    var lastFocusedUrl by remember { mutableStateOf<String?>(null) }
+
+    // Timestamp of the last close. Used to decide whether the user reopened
+    // within the grace window.
+    var lastClosedAt by remember { mutableLongStateOf(0L) }
+
+    // The focus target for the current overlay session.
+    var overlayFocusTarget by remember { mutableStateOf<String?>(null) }
 
     val activity = remember {
         MutableSharedFlow<Unit>(
@@ -176,6 +196,41 @@ fun PlayerScreen(
 
     HomeRowsEffect(channels, recent)
 
+    // ── Grace timer ──
+    // Fires exactly 2 s after the overlay closes, if it's still closed. Cancelled
+    // automatically if the user reopens before the timer completes. This is THE
+    // reset point: the rail scrolls to the playing card while the overlay is
+    // hidden, so on the next open no motion occurs.
+    LaunchedEffect(railOpen) {
+        if (!railOpen) {
+            lastClosedAt = System.currentTimeMillis()
+            delay(OVERLAY_REOPEN_GRACE_MS)
+            val i = visible.indexOfFirst { it.url == current.url }
+            if (i >= 0) {
+                withContext(NonCancellable) { channelRowState.scrollToItem(i) }
+            }
+            overlayFocusTarget = current.url
+            lastFocusedUrl = null
+        }
+    }
+
+    // ── Open-time bookkeeping ──
+    // If the user reopened within the grace window, restore the last focused card.
+    // If the grace timer already fired, only correct the target if the playing
+    // channel changed while the overlay was closed.
+    LaunchedEffect(railOpen) {
+        if (railOpen) {
+            val withinGrace = System.currentTimeMillis() - lastClosedAt < OVERLAY_REOPEN_GRACE_MS
+            if (withinGrace) {
+                overlayFocusTarget = lastFocusedUrl ?: current.url
+            } else if (overlayFocusTarget != current.url) {
+                overlayFocusTarget = current.url
+            }
+        }
+    }
+
+    // Auto-dismiss: 6 s idle then close. Overlay reports every key press via
+    // onUserActivity, so the timer only counts idle time.
     LaunchedEffect(railOpen) {
         if (railOpen) {
             activity.onStart { emit(Unit) }.collectLatest {
@@ -250,6 +305,9 @@ fun PlayerScreen(
                 recent = recent,
                 playlists = playlists,
                 active = plIndex,
+                channelRowState = channelRowState,
+                initialFocusUrl = overlayFocusTarget,
+                onChannelFocused = { url -> lastFocusedUrl = url },
                 onUserActivity = { activity.tryEmit(Unit) },
                 onQueryChange = { q ->
                     query = q
