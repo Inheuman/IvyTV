@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,9 +42,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
@@ -168,15 +172,18 @@ fun App(deepLink: String? = null) {
 }
 
 /**
- * Add / edit playlist. Two-column layout: IVYTV logo on the left, form card
- * on the right. Solid black background.
+ * Add / edit playlist. Left column: IVYTV logo, scaled to 3/5 of the screen width.
+ * Right column: the form card, scaled to 2/5 of the screen width.
+ *
+ * On Android TV the system IME does not open automatically for a Compose text field
+ * that gains focus, so we drive it via LocalSoftwareKeyboardController.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun AddPlaylistScreen(
     canCancel: Boolean, onCancel: () -> Unit,
     title: String = "Add Link", initialName: String = "", initialUrl: String = "",
-    actionLabel: String = "Connect & Load Channels",
+    actionLabel: String = "Connect",
     onAdd: (String, String) -> Unit
 ) {
     var name by remember { mutableStateOf(initialName) }
@@ -185,6 +192,7 @@ fun AddPlaylistScreen(
     var urlFocused by remember { mutableStateOf(false) }
     val nameFocus = remember { FocusRequester() }
     val urlFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
 
     BackHandler(enabled = canCancel) { onCancel() }
     LaunchedEffect(Unit) { nameFocus.requestWhenReady() }
@@ -197,73 +205,99 @@ fun AddPlaylistScreen(
         Row(
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 96.dp, vertical = 64.dp),
+                .padding(horizontal = 64.dp, vertical = 48.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // ── Left: logo ──
             Box(
-                Modifier.weight(1f).fillMaxHeight(),
+                Modifier
+                    .weight(3f)
+                    .fillMaxHeight(),
                 contentAlignment = Alignment.Center
             ) {
                 LogoMark()
             }
 
-            // ── Right: form card ──
-            Surface(
-                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = Color(0xE61F1F1F),
-                    contentColor = Color.White,
-                    focusedContainerColor = Color(0xE61F1F1F),
-                    focusedContentColor = Color.White,
-                ),
-                onClick = { /* card itself is not a button */ },
-                modifier = Modifier.width(460.dp)
+            Box(
+                Modifier
+                    .weight(2f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.Center
             ) {
-                Column(Modifier.padding(28.dp)) {
-                    Text(
-                        text = title,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        modifier = Modifier.padding(bottom = 20.dp)
-                    )
+                Surface(
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = Color(0xE61F1F1F),
+                        contentColor = Color.White,
+                        focusedContainerColor = Color(0xE61F1F1F),
+                        focusedContentColor = Color.White,
+                    ),
+                    onClick = { /* card itself is not a button */ },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(28.dp)) {
+                        Text(
+                            text = title,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(bottom = 20.dp)
+                        )
 
-                    FieldLabel("Name")
-                    FormField(
-                        value = name,
-                        onValueChange = { name = it },
-                        placeholder = "E.g., Main Cable (Optional)",
-                        focused = nameFocused,
-                        onFocusChanged = { nameFocused = it },
-                        focusRequester = nameFocus,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        FieldLabel("Name")
+                        FormField(
+                            value = name,
+                            onValueChange = { name = it },
+                            placeholder = "E.g., Main Cable (Optional)",
+                            focused = nameFocused,
+                            onFocusChanged = { isFocused ->
+                                nameFocused = isFocused
+                                if (isFocused) keyboard?.show() else keyboard?.hide()
+                            },
+                            focusRequester = nameFocus,
+                            imeAction = ImeAction.Next,
+                            onImeAction = { urlFocus.requestFocus() },
+                            modifier = Modifier.fillMaxWidth()
+                        )
 
-                    Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(18.dp))
 
-                    FieldLabel("M3U URL")
-                    FormField(
-                        value = url,
-                        onValueChange = { url = it },
-                        placeholder = "https://provider.com/get.php?...",
-                        focused = urlFocused,
-                        onFocusChanged = { urlFocused = it },
-                        focusRequester = urlFocus,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        FieldLabel("M3U URL")
+                        FormField(
+                            value = url,
+                            onValueChange = { url = it },
+                            placeholder = "",
+                            focused = urlFocused,
+                            onFocusChanged = { isFocused ->
+                                urlFocused = isFocused
+                                if (isFocused) keyboard?.show() else keyboard?.hide()
+                            },
+                            focusRequester = urlFocus,
+                            imeAction = ImeAction.Done,
+                            onImeAction = {
+                                keyboard?.hide()
+                                if (url.isNotBlank()) onAdd(name.trim(), url.trim())
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
 
-                    Spacer(Modifier.height(24.dp))
+                        Spacer(Modifier.height(24.dp))
 
-                    PrimaryButton(
-                        label = actionLabel,
-                        enabled = url.isNotBlank(),
-                        onClick = { if (url.isNotBlank()) onAdd(name.trim(), url.trim()) }
-                    )
+                        PrimaryButton(
+                            label = actionLabel,
+                            enabled = url.isNotBlank(),
+                            onClick = {
+                                keyboard?.hide()
+                                if (url.isNotBlank()) onAdd(name.trim(), url.trim())
+                            }
+                        )
 
-                    if (canCancel) {
-                        Spacer(Modifier.height(10.dp))
-                        SecondaryButton(label = "Cancel", onClick = onCancel)
+                        if (canCancel) {
+                            Spacer(Modifier.height(10.dp))
+                            SecondaryButton(label = "Cancel", onClick = {
+                                keyboard?.hide()
+                                onCancel()
+                            })
+                        }
                     }
                 }
             }
@@ -275,17 +309,15 @@ fun AddPlaylistScreen(
 private fun LogoMark() {
     Box(
         Modifier
-            .width(360.dp)
-            .height(180.dp),
+            .fillMaxWidth()
+            .fillMaxHeight(),
         contentAlignment = Alignment.Center
     ) {
         Image(
             painter = painterResource(id = R.drawable.ivytv_logo),
             contentDescription = "IVY TV",
             contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxWidth(0.9f)
-                .fillMaxHeight(0.75f)
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }
@@ -308,6 +340,8 @@ private fun FormField(
     focused: Boolean,
     onFocusChanged: (Boolean) -> Unit,
     focusRequester: FocusRequester,
+    imeAction: ImeAction,
+    onImeAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(8.dp)
@@ -337,7 +371,7 @@ private fun FormField(
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             contentAlignment = Alignment.CenterStart
         ) {
-            if (value.isEmpty()) {
+            if (value.isEmpty() && placeholder.isNotEmpty()) {
                 Text(placeholder, color = Color(0x99FFFFFF), fontSize = 14.sp)
             }
             BasicTextField(
@@ -346,6 +380,8 @@ private fun FormField(
                 singleLine = true,
                 textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
                 cursorBrush = SolidColor(Color.White),
+                keyboardOptions = KeyboardOptions(imeAction = imeAction),
+                keyboardActions = KeyboardActions(onDone = { onImeAction() }),
                 modifier = Modifier.fillMaxWidth()
             )
         }
