@@ -1,17 +1,26 @@
 package com.example.tviptv
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,14 +32,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Surface
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import java.io.File
 
-/** Owns the playlists and which one is loaded; shows the player once channels are available. */
 @Composable
 fun App(deepLink: String? = null) {
     val ctx = LocalContext.current
@@ -146,40 +167,260 @@ fun App(deepLink: String? = null) {
     }
 }
 
-/** Add a playlist, or edit one (same form). */
+/**
+ * Add / edit playlist. Two-column layout: IVYTV logo on the left, form card
+ * on the right. Solid black background.
+ */
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun AddPlaylistScreen(
     canCancel: Boolean, onCancel: () -> Unit,
-    title: String = "Add playlist", initialName: String = "", initialUrl: String = "", actionLabel: String = "Add",
+    title: String = "Add Link", initialName: String = "", initialUrl: String = "",
+    actionLabel: String = "Connect & Load Channels",
     onAdd: (String, String) -> Unit
 ) {
     var name by remember { mutableStateOf(initialName) }
     var url by remember { mutableStateOf(initialUrl) }
-    androidx.activity.compose.BackHandler(enabled = canCancel) { onCancel() }
-    Column(
-        Modifier.fillMaxSize().background(Color.Black).padding(64.dp),
-        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
+    var nameFocused by remember { mutableStateOf(false) }
+    var urlFocused by remember { mutableStateOf(false) }
+    val nameFocus = remember { FocusRequester() }
+    val urlFocus = remember { FocusRequester() }
+
+    BackHandler(enabled = canCancel) { onCancel() }
+    LaunchedEffect(Unit) { nameFocus.requestWhenReady() }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
     ) {
-        Text(title, fontSize = 32.sp)
-        Spacer(Modifier.height(24.dp))
-        androidx.compose.material3.OutlinedTextField(
-            name, { name = it }, label = { Text("Name (optional)") }, singleLine = true,
-            modifier = Modifier.fillMaxSize(0.7f)
-        )
-        Spacer(Modifier.height(12.dp))
-        androidx.compose.material3.OutlinedTextField(
-            url, { url = it }, label = { Text("M3U playlist URL") }, singleLine = true,
-            modifier = Modifier.fillMaxSize(0.7f)
-        )
-        Spacer(Modifier.height(16.dp))
-        Column(Modifier.fillMaxSize(0.3f)) {
-            Row2(actionLabel, false, null) { if (url.isNotBlank()) onAdd(name.trim(), url.trim()) }
-            if (canCancel) Row2("Cancel", false, null) { onCancel() }
+        Row(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 96.dp, vertical = 64.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // ── Left: logo ──
+            Box(
+                Modifier.weight(1f).fillMaxHeight(),
+                contentAlignment = Alignment.Center
+            ) {
+                LogoMark()
+            }
+
+            // ── Right: form card ──
+            Surface(
+                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = Color(0xE61F1F1F),
+                    contentColor = Color.White,
+                    focusedContainerColor = Color(0xE61F1F1F),
+                    focusedContentColor = Color.White,
+                ),
+                onClick = { /* card itself is not a button */ },
+                modifier = Modifier.width(460.dp)
+            ) {
+                Column(Modifier.padding(28.dp)) {
+                    Text(
+                        text = title,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(bottom = 20.dp)
+                    )
+
+                    FieldLabel("Name")
+                    FormField(
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = "E.g., Main Cable (Optional)",
+                        focused = nameFocused,
+                        onFocusChanged = { nameFocused = it },
+                        focusRequester = nameFocus,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(18.dp))
+
+                    FieldLabel("M3U URL")
+                    FormField(
+                        value = url,
+                        onValueChange = { url = it },
+                        placeholder = "https://provider.com/get.php?...",
+                        focused = urlFocused,
+                        onFocusChanged = { urlFocused = it },
+                        focusRequester = urlFocus,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(24.dp))
+
+                    PrimaryButton(
+                        label = actionLabel,
+                        enabled = url.isNotBlank(),
+                        onClick = { if (url.isNotBlank()) onAdd(name.trim(), url.trim()) }
+                    )
+
+                    if (canCancel) {
+                        Spacer(Modifier.height(10.dp))
+                        SecondaryButton(label = "Cancel", onClick = onCancel)
+                    }
+                }
+            }
         }
     }
 }
 
-/** Shown while a playlist loads, or when it could not be loaded. */
+@Composable
+private fun LogoMark() {
+    Surface(
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = Color.Transparent,
+            focusedContentColor = Color.White,
+        ),
+        onClick = { /* decorative */ },
+        modifier = Modifier.width(360.dp).height(180.dp)
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            AsyncImage(
+                model = androidx.compose.ui.res.painterResource(id = R.drawable.ivytv_logo),
+                contentDescription = "IVY TV",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth(0.9f).fillMaxHeight(0.75f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FieldLabel(text: String) {
+    Text(
+        text = text,
+        fontSize = 13.sp,
+        color = Color(0xFFBBBBBB),
+        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun FormField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    focused: Boolean,
+    onFocusChanged: (Boolean) -> Unit,
+    focusRequester: FocusRequester,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Surface(
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color(0xFF2A2A2A),
+            contentColor = Color.White,
+            focusedContainerColor = Color(0xFF2A2A2A),
+            focusedContentColor = Color.White,
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border.None,
+            focusedBorder = Border(
+                border = BorderStroke(2.dp, Color.White),
+                shape = shape
+            )
+        ),
+        onClick = { focusRequester.requestFocus() },
+        modifier = modifier
+            .focusRequester(focusRequester)
+            .onFocusChanged { onFocusChanged(it.isFocused) }
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (value.isEmpty()) {
+                Text(placeholder, color = Color(0x99FFFFFF), fontSize = 14.sp)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                cursorBrush = SolidColor(Color.White),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun PrimaryButton(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Surface(
+        onClick = { if (enabled) onClick() },
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (enabled) Color(0xFF3A3A3A) else Color(0xFF2A2A2A),
+            contentColor = if (enabled) Color.White else Color(0xFF777777),
+            focusedContainerColor = Color.White,
+            focusedContentColor = Color.Black,
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border.None,
+            focusedBorder = Border(
+                border = BorderStroke(2.dp, Color.White),
+                shape = shape
+            )
+        ),
+        modifier = Modifier.fillMaxWidth().height(52.dp)
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                label,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun SecondaryButton(label: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = Color(0xFFBBBBBB),
+            focusedContainerColor = Color(0xFF2A2A2A),
+            focusedContentColor = Color.White,
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border.None,
+            focusedBorder = Border(
+                border = BorderStroke(1.dp, Color(0xFF555555)),
+                shape = shape
+            )
+        ),
+        modifier = Modifier.fillMaxWidth().height(44.dp)
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(label, fontSize = 13.sp)
+        }
+    }
+}
+
 @Composable
 fun StatusScreen(
     loading: Boolean, error: String?,
@@ -194,9 +435,9 @@ fun StatusScreen(
         }
         AnimatedVisibility(visible = !loading, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(error ?: "Nothing to show", fontSize = 20.sp)
+                Text(error ?: "Nothing to show", fontSize = 20.sp, color = Color.White)
                 Spacer(Modifier.height(24.dp))
-                Column(Modifier.fillMaxSize(0.3f)) {
+                Column(Modifier.width(320.dp)) {
                     Row2("Retry", false, null) { onRetry() }
                     Row2("Add playlist", false, null) { onAdd() }
                     Row2("Edit playlist link", false, null) { onEdit() }
