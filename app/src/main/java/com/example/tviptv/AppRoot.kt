@@ -9,7 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -55,6 +55,7 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -174,11 +175,10 @@ fun App(deepLink: String? = null) {
 }
 
 /**
- * Add / edit playlist. Left: IVYTV logo (3/5 of screen width). Right: form card (2/5).
- *
- * TV Material 3 focus pattern: the clickable Surface is the focusable node.
- * D-pad lands on it, focus state drives the IME, and OK re-shows the keyboard.
- * BasicTextField inside is display-only (focusable = false).
+ * Add / edit playlist. Logo on the left (3/5 of the width), form card on the
+ * right (2/5). The form card is a plain Column with a background — no
+ * clickable Surface wrapping it, so nothing competes with the text fields for
+ * D-pad events.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -214,7 +214,12 @@ fun AddPlaylistScreen(
                     .fillMaxHeight(),
                 contentAlignment = Alignment.Center
             ) {
-                LogoMark()
+                Image(
+                    painter = painterResource(id = R.drawable.ivytv_logo),
+                    contentDescription = "IVY TV",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Box(
@@ -223,94 +228,71 @@ fun AddPlaylistScreen(
                     .fillMaxHeight(),
                 contentAlignment = Alignment.Center
             ) {
-                Surface(
-                    onClick = { },
-                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = Color(0xE61F1F1F),
-                        contentColor = Color.White,
-                        focusedContainerColor = Color(0xE61F1F1F),
-                        focusedContentColor = Color.White,
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF1F1F1F))
+                        .padding(28.dp)
                 ) {
-                    Column(Modifier.padding(28.dp)) {
-                        Text(
-                            text = title,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            modifier = Modifier.padding(bottom = 20.dp)
-                        )
+                    Text(
+                        text = title,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(bottom = 20.dp)
+                    )
 
-                        FieldLabel("Name")
-                        TFormField(
-                            value = name,
-                            onValueChange = { name = it },
-                            placeholder = "E.g., Main Cable (Optional)",
-                            focusRequester = nameFocus,
-                            keyboard = keyboard,
-                            imeAction = ImeAction.Next,
-                            onImeAction = { urlFocus.requestFocus() },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    FieldLabel("Name")
+                    TvTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = "E.g., Main Cable (Optional)",
+                        focusRequester = nameFocus,
+                        keyboard = keyboard,
+                        imeAction = ImeAction.Next,
+                        onImeAction = { urlFocus.requestFocus() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-                        Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(18.dp))
 
-                        FieldLabel("M3U URL")
-                        TFormField(
-                            value = url,
-                            onValueChange = { url = it },
-                            placeholder = "https://...",
-                            focusRequester = urlFocus,
-                            keyboard = keyboard,
-                            imeAction = ImeAction.Done,
-                            onImeAction = {
-                                keyboard?.hide()
-                                if (url.isNotBlank()) onAdd(name.trim(), url.trim())
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    FieldLabel("M3U URL")
+                    TvTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        placeholder = "https://...",
+                        focusRequester = urlFocus,
+                        keyboard = keyboard,
+                        imeAction = ImeAction.Done,
+                        onImeAction = {
+                            keyboard?.hide()
+                            if (url.isNotBlank()) onAdd(name.trim(), url.trim())
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-                        Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(24.dp))
 
-                        PrimaryButton(
-                            label = actionLabel,
-                            enabled = url.isNotBlank(),
-                            onClick = {
-                                keyboard?.hide()
-                                if (url.isNotBlank()) onAdd(name.trim(), url.trim())
-                            }
-                        )
-
-                        if (canCancel) {
-                            Spacer(Modifier.height(10.dp))
-                            SecondaryButton(label = "Cancel", onClick = {
-                                keyboard?.hide()
-                                onCancel()
-                            })
+                    TvPrimaryButton(
+                        label = actionLabel,
+                        enabled = url.isNotBlank(),
+                        onClick = {
+                            keyboard?.hide()
+                            if (url.isNotBlank()) onAdd(name.trim(), url.trim())
                         }
+                    )
+
+                    if (canCancel) {
+                        Spacer(Modifier.height(10.dp))
+                        TvSecondaryButton(label = "Cancel", onClick = {
+                            keyboard?.hide()
+                            onCancel()
+                        })
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun LogoMark() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .fillMaxHeight(),
-        contentAlignment = Alignment.Center
-    ) {
-        Image(
-            painter = painterResource(id = R.drawable.ivytv_logo),
-            contentDescription = "IVY TV",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }
 
@@ -324,9 +306,13 @@ private fun FieldLabel(text: String) {
     )
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+/**
+ * Text input. The BasicTextField is the focus node — the Box around it is
+ * purely decorative. When the field gains focus the IME opens, so typing goes
+ * into the field and the cursor blinks.
+ */
 @Composable
-private fun TFormField(
+private fun TvTextField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
@@ -336,57 +322,45 @@ private fun TFormField(
     onImeAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(8.dp)
-    Surface(
-        onClick = { keyboard?.show() },
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color(0xFF2A2A2A),
-            contentColor = Color.White,
-            focusedContainerColor = Color(0xFF2A2A2A),
-            focusedContentColor = Color.White,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, Color.White),
-                shape = shape
-            )
-        ),
+    val borderColor = if (focused) Color.White else Color(0x33FFFFFF)
+
+    Box(
         modifier = modifier
-            .focusRequester(focusRequester)
-            .onFocusChanged { state ->
-                if (state.isFocused) keyboard?.show() else keyboard?.hide()
-            }
+            .clip(shape)
+            .background(Color(0xFF2A2A2A))
+            .border(BorderStroke(2.dp, borderColor), shape)
+            .padding(horizontal = 14.dp, vertical = 14.dp)
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            if (value.isEmpty() && placeholder.isNotEmpty()) {
-                Text(placeholder, color = Color(0x99FFFFFF), fontSize = 14.sp)
-            }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                cursorBrush = SolidColor(Color.White),
-                keyboardOptions = KeyboardOptions(imeAction = imeAction),
-                keyboardActions = KeyboardActions(onDone = { onImeAction() }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusable(false)
-            )
+        if (value.isEmpty() && placeholder.isNotEmpty()) {
+            Text(placeholder, color = Color(0x99FFFFFF), fontSize = 14.sp)
         }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+            cursorBrush = SolidColor(Color.White),
+            keyboardOptions = KeyboardOptions(imeAction = imeAction),
+            keyboardActions = KeyboardActions(
+                onNext = { onImeAction() },
+                onDone = { onImeAction() }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (it.isFocused) keyboard?.show() else keyboard?.hide()
+                }
+        )
     }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun PrimaryButton(
+private fun TvPrimaryButton(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -411,18 +385,14 @@ private fun PrimaryButton(
         modifier = Modifier.fillMaxWidth().height(52.dp)
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                label,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun SecondaryButton(label: String, onClick: () -> Unit) {
+private fun TvSecondaryButton(label: String, onClick: () -> Unit) {
     val shape = RoundedCornerShape(8.dp)
     Surface(
         onClick = onClick,
