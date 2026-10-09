@@ -165,6 +165,8 @@ fun TvNavigationUi(
         )
 
         Column(Modifier.fillMaxSize()) {
+            // Top bar — fixed natural height. Do NOT add a weighted Spacer here;
+            // it would claim the whole screen and collapse every sibling below it.
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -174,9 +176,9 @@ fun TvNavigationUi(
                     nowPlaying = channels.firstOrNull { it.url == currentUrl },
                     onOpenSettings = onOpenSettings
                 )
-                Spacer(Modifier.weight(1f))
             }
 
+            // Search bar (centered)
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -194,6 +196,7 @@ fun TvNavigationUi(
                 )
             }
 
+            // Search results dropdown
             AnimatedVisibility(
                 visible = searchOpen && filteredChannels.isNotEmpty(),
                 enter = fadeIn(),
@@ -656,7 +659,7 @@ private fun ChannelCard(
                 border = Border.None,
                 focusedBorder = Border(
                     border = BorderStroke(2.dp, Color.White),
-                    shape = shape
+                    shape = 10.dp
                 )
             ),
             modifier = Modifier
