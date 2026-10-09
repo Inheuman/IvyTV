@@ -8,7 +8,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,6 +30,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -41,6 +51,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -132,17 +143,14 @@ fun SettingsWindow(
 
     // ── Main two-column layout ──
     Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
-        Text("Settings", fontSize = 40.sp, modifier = Modifier.padding(bottom = 24.dp))
+        Text("Settings", fontSize = 40.sp, modifier = Modifier.padding(bottom = 24.dp), fontWeight = FontWeight.SemiBold)
 
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            // Section column (left).
-            //  - Up/Down never leave this column (FocusRequester.Cancel).
-            //  - The currently-selected row carries `sectionFocus` so the content column
-            //    can send focus back to it in a single Left press.
+        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+            // Section column (left) - YouTube-style minimal
             val sectionFocus = remember { FocusRequester() }
             LazyColumn(
                 Modifier
-                    .width(260.dp)
+                    .width(200.dp)
                     .fillMaxHeight()
                     .focusRestorer()
                     .focusProperties {
@@ -151,19 +159,18 @@ fun SettingsWindow(
                     }
             ) {
                 items(SECTIONS, key = { it }) { s ->
-                    Row2(
-                        s, s == section, null,
+                    SettingsSectionTab(
+                        label = s,
+                        isSelected = s == section,
                         autoFocus = !returned && s == section,
                         focusRequester = if (s == section) sectionFocus else null,
-                        onFocus = { if (s != section) { section = s; returned = false } }
-                    ) { section = s; returned = false }
+                        onFocus = { if (s != section) { section = s; returned = false } },
+                        onClick = { section = s; returned = false }
+                    )
                 }
             }
 
-            Spacer(Modifier.width(32.dp))
-
-            // Content column (right). Wrapped in a Box so we can attach focusProperties
-            // that redirect Left back to the section column in a single key press.
+            // Content column (right)
             Box(
                 Modifier
                     .weight(1f)
@@ -231,13 +238,135 @@ fun SettingsWindow(
         }
 
         Spacer(Modifier.height(16.dp))
-        Row2("Close", false, null) { onClose() }
+        SettingsCloseButton(onClose)
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+@Composable
+private fun SettingsSectionTab(
+    label: String,
+    isSelected: Boolean,
+    autoFocus: Boolean,
+    focusRequester: FocusRequester?,
+    onFocus: () -> Unit,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+        ),
+        label = "sectionTabScale"
+    )
+
+    LaunchedEffect(autoFocus) {
+        if (autoFocus && focusRequester != null) focusRequester.requestFocus()
+    }
+
+    LaunchedEffect(focused) {
+        if (focused) onFocus()
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .padding(vertical = 4.dp)
+            .background(
+                if (isSelected) Color(0xFF2A2A2A) else Color.Transparent,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .focusable()
+            .clickable { onClick() },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                label,
+                fontSize = 14.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isSelected) Color.White else Color(0xFFAAAAAA)
+            )
+            if (isSelected) {
+                Box(
+                    Modifier
+                        .size(4.dp)
+                        .background(Color.White, RoundedCornerShape(50))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCloseButton(onClose: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.05f else 1f,
+        animationSpec = spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+        ),
+        label = "closeButtonScale"
+    )
+
+    Box(
+        Modifier
+            .width(120.dp)
+            .height(44.dp)
+            .background(Color(0xFF2A2A2A), RoundedCornerShape(8.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .focusRequester(remember { FocusRequester() })
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .focusable()
+            .clickable { onClose() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text("Close", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(
+        text,
+        fontSize = 12.sp,
+        color = Color(0xFF888888),
+        modifier = Modifier.padding(horizontal = 0.dp, vertical = 8.dp)
+    )
+}
+
+@Composable
+private fun SectionTitle(title: String) {
+    Text(
+        title,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = Color.White,
+        modifier = Modifier.padding(bottom = 16.dp)
+    )
+}
+
+// ────────────────────────────────────────────────────────────────[...]
 // Backup & restore section
-// ─────────────────────────────────────────────────────────────────────────────
+// ────────────────────────────────────────────────────────────────[...]
 
 private enum class BackupPage { MAIN, RESTORE_LIST, RESTORE_CONFIRM }
 
@@ -364,9 +493,9 @@ private fun BackupSection(
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Existing sections
-// ─────────────────────────────────────────────────────────────────────────────
+// ────────────────────────────────────────────────────────────────[...]
+// Settings sections
+// ────────────────────────────────────────────────────────────────[...]
 
 @Composable
 private fun PlaylistSection(
@@ -376,7 +505,7 @@ private fun PlaylistSection(
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<String?>(null) }
     SectionTitle("Playlist")
-    Text(name, fontSize = 22.sp, modifier = Modifier.padding(horizontal = Design.PadH, vertical = 4.dp))
+    Text(name, fontSize = 16.sp, modifier = Modifier.padding(vertical = 4.dp), color = Color(0xFFCCCCCC))
     status?.let { Hint(it) }
     Spacer(Modifier.height(12.dp))
     Row2("Refresh playlist now    ▶", false, null, autoFocus = focusFirst) {
@@ -457,4 +586,117 @@ private fun RemoveConfirm(name: String, onCancel: () -> Unit, onRemove: () -> Un
             Row2("Remove", false, null) { if (armed) onRemove() }
         }
     }
+}
+
+@Composable
+private fun AboutSection(autoFocusFirst: Boolean) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val currentVersion = remember { UpdateChecker.installedVersionName(ctx) }
+
+    var status by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    var update by remember { mutableStateOf<UpdateInfo?>(null) }
+
+    fun runCheck() {
+        scope.launch {
+            checking = true
+            status = "Checking for updates…"
+            val info = UpdateChecker.check(ctx)
+            update = info
+            checking = false
+            status = if (info == null) "You're on the latest version ($currentVersion)." 
+                     else "Update available: ${info.tagName}"
+        }
+    }
+
+    SectionTitle("About")
+    Text(
+        "Ivy TV $currentVersion",
+        fontSize = 16.sp,
+        modifier = Modifier.padding(vertical = 4.dp),
+        color = Color(0xFFCCCCCC)
+    )
+    Spacer(Modifier.height(16.dp))
+
+    Row2(
+        if (checking) "Checking…" else "Check for updates    ▶",
+        false, null,
+        autoFocus = autoFocusFirst && !checking
+    ) { if (!checking) runCheck() }
+
+    status?.let { 
+        Spacer(Modifier.height(8.dp))
+        Hint(it) 
+    }
+
+    AnimatedVisibility(
+        visible = update != null,
+        enter = fadeIn(),
+        exit = fadeOut()
+    ) {
+        update?.let { info ->
+            Spacer(Modifier.height(16.dp))
+            
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color(0x1A2A7F), RoundedCornerShape(8.dp))
+                    .padding(12.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = null,
+                        tint = Color(0xFF4A9FFF),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        "Update available: ${info.tagName}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF4A9FFF)
+                    )
+                }
+                
+                if (info.changelog.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "What's new",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                    Text(
+                        info.changelog,
+                        fontSize = 12.sp,
+                        color = Color(0xFFBBBBBB),
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+                
+                Spacer(Modifier.height(12.dp))
+                Row2("Download update    ▶", false, null) {
+                    try {
+                        ctx.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    } catch (_: Exception) {
+                        status = "Couldn't open a browser on this device."
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun clickable(onClick: () -> Unit): Modifier {
+    return Modifier
+        .focusable()
 }
