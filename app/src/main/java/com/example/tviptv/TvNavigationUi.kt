@@ -126,8 +126,8 @@ fun TvNavigationUi(
     // Filter channels based on search query
     val filteredChannels = remember(channels, query) {
         if (query.isEmpty()) emptyList()
-        else channels.filter { 
-            it.name.contains(query, ignoreCase = true) || 
+        else channels.filter {
+            it.name.contains(query, ignoreCase = true) ||
             it.group.contains(query, ignoreCase = true)
         }
     }
@@ -678,7 +678,7 @@ private fun ChannelCard(
                 border = Border.None,
                 focusedBorder = Border(
                     border = BorderStroke(2.dp, Color.White),
-                    shape = shape
+                    shape = 10.dp
                 )
             ),
             modifier = Modifier
