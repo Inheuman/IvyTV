@@ -123,7 +123,6 @@ fun TvNavigationUi(
         channels.map { FocusRequester() }
     }
 
-    // Filter channels based on search query
     val filteredChannels = remember(channels, query) {
         if (query.isEmpty()) emptyList()
         else channels.filter {
@@ -142,7 +141,6 @@ fun TvNavigationUi(
         channelFocusRequesters.getOrNull(targetIndex)?.requestWhenReady()
     }
 
-    // Smooth scroll to focused item when navigating
     LaunchedEffect(currentUrl) {
         val index = channels.indexOfFirst { it.url == currentUrl }
         if (index >= 0) {
@@ -150,7 +148,6 @@ fun TvNavigationUi(
         }
     }
 
-    // Open search when query changes
     LaunchedEffect(query) {
         searchOpen = query.isNotEmpty()
     }
@@ -169,10 +166,7 @@ fun TvNavigationUi(
                 .background(Brush.verticalGradient(colorStops = ScrimStops))
         )
 
-        Column(
-            Modifier.fillMaxSize()
-        ) {
-            // Top bar with clock and settings
+        Column(Modifier.fillMaxSize()) {
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -182,11 +176,9 @@ fun TvNavigationUi(
                     nowPlaying = channels.firstOrNull { it.url == currentUrl },
                     onOpenSettings = onOpenSettings
                 )
-
                 Spacer(Modifier.weight(1f))
             }
 
-            // Center search bar (YouTube-style minimal)
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -204,7 +196,6 @@ fun TvNavigationUi(
                 )
             }
 
-            // Search results dropdown (list view)
             AnimatedVisibility(
                 visible = searchOpen && filteredChannels.isNotEmpty(),
                 enter = fadeIn(),
@@ -242,7 +233,6 @@ fun TvNavigationUi(
 
             Spacer(Modifier.height(16.dp))
 
-            // Channels rail
             if (!searchOpen) {
                 Column(Modifier.fillMaxWidth()) {
                     Box(Modifier.padding(horizontal = 48.dp)) {
@@ -474,16 +464,6 @@ private fun YuTubeSearchBar(
             containerColor = Color(0x33000000),
             focusedContainerColor = Color(0x4D000000),
         ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                BorderStroke(1.5.dp, Color.White.copy(alpha = 0.2f)),
-                shape
-            ),
-            focusedBorder = Border(
-                BorderStroke(2.dp, Color.White.copy(alpha = borderColor)),
-                shape
-            )
-        ),
         modifier = modifier
             .height(44.dp)
             .focusRequester(searchFocus)
@@ -559,7 +539,7 @@ private fun SearchResultItem(
             border = Border.None,
             focusedBorder = Border(
                 border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.6f)),
-                shape = RoundedCornerShape(8.dp)
+                shape = 8.dp
             )
         ),
         modifier = Modifier
