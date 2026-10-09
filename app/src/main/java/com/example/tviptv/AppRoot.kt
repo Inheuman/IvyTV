@@ -1,7 +1,6 @@
 package com.example.tviptv
 
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -11,11 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -62,7 +58,6 @@ fun App(deepLink: String? = null) {
         commit(l, if (active > i) active - 1 else if (active == i) 0 else active)
     }
 
-    // Save an edited playlist. If the link changed, resume info moves with it and the old downloaded copy is dropped.
     fun editPlaylist(i: Int, newName: String, newUrl: String) {
         val old = playlists.getOrNull(i) ?: return
         if (newUrl != old.url && playlists.count { it.url == old.url } == 1) {
@@ -78,8 +73,6 @@ fun App(deepLink: String? = null) {
         commit(playlists.toMutableList().also { it[i] = Playlist(newName.ifBlank { old.name }, newUrl) }, active)
     }
 
-    // Manual refresh from Settings: swaps the list in without interrupting playback.
-    // True only if a fresh copy was downloaded.
     suspend fun refreshActive(): Boolean {
         val url = activePl?.url ?: return false
         val key = "fetched_${url.hashCode()}"
@@ -108,7 +101,6 @@ fun App(deepLink: String? = null) {
         loading = false
     }
 
-    // While the app stays open: re-download the active playlist once it is 6 hours old.
     LaunchedEffect(activePl?.url) {
         val url = activePl?.url ?: return@LaunchedEffect
         while (true) {
@@ -163,24 +155,24 @@ fun AddPlaylistScreen(
 ) {
     var name by remember { mutableStateOf(initialName) }
     var url by remember { mutableStateOf(initialUrl) }
-    BackHandler(enabled = canCancel) { onCancel() }
+    androidx.activity.compose.BackHandler(enabled = canCancel) { onCancel() }
     Column(
         Modifier.fillMaxSize().background(Color.Black).padding(64.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(title, fontSize = 32.sp)
         Spacer(Modifier.height(24.dp))
-        OutlinedTextField(
+        androidx.compose.material3.OutlinedTextField(
             name, { name = it }, label = { Text("Name (optional)") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(0.7f)
+            modifier = Modifier.fillMaxSize(0.7f)
         )
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
+        androidx.compose.material3.OutlinedTextField(
             url, { url = it }, label = { Text("M3U playlist URL") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(0.7f)
+            modifier = Modifier.fillMaxSize(0.7f)
         )
         Spacer(Modifier.height(16.dp))
-        Column(Modifier.width(320.dp)) {
+        Column(Modifier.fillMaxSize(0.3f)) {
             Row2(actionLabel, false, null) { if (url.isNotBlank()) onAdd(name.trim(), url.trim()) }
             if (canCancel) Row2("Cancel", false, null) { onCancel() }
         }
@@ -197,25 +189,14 @@ fun StatusScreen(
         Modifier.fillMaxSize().background(Color.Black).padding(64.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Loading state: the sliding-square animation, fading in and out.
-        AnimatedVisibility(
-            visible = loading,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(200))
-        ) {
+        AnimatedVisibility(visible = loading, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
             BufferingBar()
         }
-
-        // Error state: message and action buttons, fading in and out.
-        AnimatedVisibility(
-            visible = !loading,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(200))
-        ) {
+        AnimatedVisibility(visible = !loading, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(error ?: "Nothing to show", fontSize = 20.sp)
                 Spacer(Modifier.height(24.dp))
-                Column(Modifier.width(320.dp)) {
+                Column(Modifier.fillMaxSize(0.3f)) {
                     Row2("Retry", false, null) { onRetry() }
                     Row2("Add playlist", false, null) { onAdd() }
                     Row2("Edit playlist link", false, null) { onEdit() }
