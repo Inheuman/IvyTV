@@ -186,8 +186,7 @@ fun PlayerScreen(
 
     HomeRowsEffect(channels, recent)
 
-    // Grace timer: 2 s after close, recentre the rail on the playing card.
-    // Cancelled automatically if the user reopens within the window.
+    // Grace timer: 2 s after the rail closes, recentre it on the playing card.
     LaunchedEffect(railOpen) {
         if (!railOpen) {
             lastClosedAt = System.currentTimeMillis()
@@ -201,8 +200,7 @@ fun PlayerScreen(
         }
     }
 
-    // Open-time: within grace → restore last focused card; after grace → correct
-    // the target only if the playing channel changed while the overlay was closed.
+    // Open-time: within grace → restore last focused card; after grace → target current.
     LaunchedEffect(railOpen) {
         if (railOpen) {
             val withinGrace = System.currentTimeMillis() - lastClosedAt < OVERLAY_REOPEN_GRACE_MS
