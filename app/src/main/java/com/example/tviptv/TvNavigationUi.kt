@@ -1,8 +1,11 @@
 package com.example.tviptv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,6 +85,11 @@ private val ScrimStops: Array<Pair<Float, Color>> = Array(100) { i ->
     t to Color(alpha shl 24)
 }
 
+/** Smooth scrolling animation spec similar to YouTube app */
+@OptIn(ExperimentalFoundationApi::class)
+private val SmoothScrollSpec: AnimationSpec<Float> = 
+    androidx.compose.animation.core.tween(durationMillis = 300, easing = androidx.compose.animation.core.EaseInOutCubic)
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun TvNavigationUi(
@@ -122,6 +130,14 @@ fun TvNavigationUi(
             ?.takeIf { it >= 0 }
             ?: channels.indexOfFirst { it.url == currentUrl }.coerceAtLeast(0)
         channelFocusRequesters.getOrNull(targetIndex)?.requestWhenReady()
+    }
+
+    // Smooth scroll to focused item when navigating
+    LaunchedEffect(currentUrl) {
+        val index = channels.indexOfFirst { it.url == currentUrl }
+        if (index >= 0) {
+            channelRowState.animateScrollToItem(index)
+        }
     }
 
     Box(
@@ -402,6 +418,10 @@ private fun ChannelCard(
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
+        animationSpec = spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+        ),
         label = "channelCardScale"
     )
 
