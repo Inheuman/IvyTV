@@ -172,11 +172,14 @@ fun App(deepLink: String? = null) {
 }
 
 /**
- * Add / edit playlist. Left column: IVYTV logo, scaled to 3/5 of the screen width.
- * Right column: the form card, scaled to 2/5 of the screen width.
+ * Add / edit playlist.
  *
- * On Android TV the system IME does not open automatically for a Compose text field
- * that gains focus, so we drive it via LocalSoftwareKeyboardController.
+ * Left: IVYTV logo, 3/5 of the screen width. Right: form card, 2/5.
+ *
+ * Focus is on the BasicTextField, not on the wrapping Surface. On Android TV,
+ * a text field inside a clickable Surface never receives key events — the
+ * Surface consumes them and the IME never opens. The Surface here is purely
+ * decorative; the text field is the only focusable element.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -265,7 +268,7 @@ fun AddPlaylistScreen(
                         FormField(
                             value = url,
                             onValueChange = { url = it },
-                            placeholder = "",
+                            placeholder = "https://...",
                             focused = urlFocused,
                             onFocusChanged = { isFocused ->
                                 urlFocused = isFocused
@@ -332,6 +335,11 @@ private fun FieldLabel(text: String) {
     )
 }
 
+/**
+ * Text input field. The Surface draws the container and the focus ring, but
+ * has no onClick — the BasicTextField inside is the only focusable node, so it
+ * receives D-pad events directly and can open the system IME on focus.
+ */
 @Composable
 private fun FormField(
     value: String,
@@ -360,10 +368,7 @@ private fun FormField(
                 shape = shape
             )
         ),
-        onClick = { focusRequester.requestFocus() },
         modifier = modifier
-            .focusRequester(focusRequester)
-            .onFocusChanged { onFocusChanged(it.isFocused) }
     ) {
         Box(
             Modifier
@@ -382,7 +387,10 @@ private fun FormField(
                 cursorBrush = SolidColor(Color.White),
                 keyboardOptions = KeyboardOptions(imeAction = imeAction),
                 keyboardActions = KeyboardActions(onDone = { onImeAction() }),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { onFocusChanged(it.isFocused) }
             )
         }
     }
