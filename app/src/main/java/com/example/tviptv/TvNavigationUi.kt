@@ -2,13 +2,11 @@ package com.example.tviptv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -539,7 +537,7 @@ private fun SearchResultItem(
             border = Border.None,
             focusedBorder = Border(
                 border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.6f)),
-                shape = 8.dp
+                shape = RoundedCornerShape(8.dp)
             )
         ),
         modifier = Modifier
