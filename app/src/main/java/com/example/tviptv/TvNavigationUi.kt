@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -51,7 +50,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,16 +67,11 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 /**
- * TV launcher-style overlay sitting on top of the fullscreen video.
+ * TV launcher overlay drawn over the fullscreen video.
  *
- * Layout (top → bottom, revealed by scrolling):
- *   1. Top bar: clock left, currently-playing channel + category right, gear icon.
- *   2. "Channel List"   — horizontal rail of channel tiles.
- *   3. "Categories"     — horizontal rail of group tiles.
- *   4. "Playlists"      — horizontal rail of playlist tiles + an "Add" tile.
- *
- * The overlay tells its owner when the user is still navigating via [onUserActivity],
- * so the auto-dismiss timer only counts idle time.
+ * Three horizontal rails, YouTube-TV style: Channel List (large 16:9 cards),
+ * Categories, and Playlists. Every key press is forwarded to [onUserActivity]
+ * so the caller can keep the overlay open while the user is navigating.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -105,14 +98,20 @@ fun TvNavigationUi(
     val channelRowState = rememberLazyListState()
     val categoryRowState = rememberLazyListState()
     val playlistRowState = rememberLazyListState()
-    val columnState = rememberLazyListState()
     val channelRailFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
 
-    // Autofocus the first channel tile so the first D-pad press is useful.
+    val scrimBrush = remember {
+        Brush.verticalGradient(
+            0.00f to Color(0x00000000),
+            0.35f to Color(0x66000000),
+            0.70f to Color(0xCC000000),
+            1.00f to Color(0xE6000000),
+        )
+    }
+
     LaunchedEffect(Unit) { channelRailFocus.requestWhenReady() }
 
-    // Scroll the channel rail to the currently-playing item when the overlay opens.
     LaunchedEffect(channels, currentUrl) {
         val i = channels.indexOfFirst { it.url == currentUrl }
         if (i >= 0) channelRowState.scrollToItem(i.coerceAtLeast(0))
@@ -121,35 +120,18 @@ fun TvNavigationUi(
     Box(
         Modifier
             .fillMaxSize()
-            // Every key press inside the overlay resets the auto-dismiss timer.
-            // Not consumed (returns false), so children still handle the event.
             .onPreviewKeyEvent { e ->
                 if (e.type == KeyEventType.KeyDown) onUserActivity()
                 false
             }
     ) {
-
-        // ── Scrim: transparent at the top, opaque at the bottom ──
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.00f to Color(0x00000000),
-                        0.35f to Color(0x66000000),
-                        0.70f to Color(0xCC000000),
-                        1.00f to Color(0xE6000000),
-                    )
-                )
-        )
+        Box(Modifier.fillMaxSize().background(scrimBrush))
 
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(horizontal = 56.dp, vertical = 32.dp)
         ) {
-
-            // ── Top bar ──
             TopBar(
                 nowPlaying = channels.firstOrNull { it.url == currentUrl },
                 onOpenSettings = onOpenSettings
@@ -157,118 +139,80 @@ fun TvNavigationUi(
 
             Spacer(Modifier.height(24.dp))
 
-            // ── Scrolling stack of rails. Rails below the fold peek at the
-            //    bottom edge so the user knows there's more to scroll to. ──
-            LazyColumn(
-                state = columnState,
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(28.dp)
+            RailHeader("Channel List")
+
+            if (query.isNotEmpty() || group == "Search") {
+                SearchField(
+                    query = query,
+                    onQuery = onQueryChange,
+                    searchFocus = searchFocus,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                )
+            }
+
+            LazyRow(
+                state = channelRowState,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().focusRestorer()
             ) {
-
-                // ── Row 1: Channel List ──
-                item {
-                    Column {
-                        Text(
-                            text = "Channel List",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            modifier = Modifier.padding(bottom = 12.dp)
-                        )
-
-                        if (query.isNotEmpty() || group == "Search") {
-                            SearchField(
-                                query = query,
-                                onQuery = onQueryChange,
-                                searchFocus = searchFocus,
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-                            )
-                        }
-
-                        LazyRow(
-                            state = channelRowState,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            contentPadding = PaddingValues(vertical = 8.dp),
-                            modifier = Modifier.fillMaxWidth().focusRestorer()
-                        ) {
-                            itemsIndexed(channels, key = { _, ch -> ch.url }) { index, channel ->
-                                ChannelTile(
-                                    channel = channel,
-                                    number = index + 1,
-                                    isCurrent = channel.url == currentUrl,
-                                    isFav = channel.url in favs,
-                                    focusRequester = if (index == 0) channelRailFocus else null,
-                                    onClick = { onChannelSelected(channel) },
-                                    onLong = { onFavToggle(channel) }
-                                )
-                            }
-                        }
-                    }
+                itemsIndexed(channels, key = { _, ch -> ch.url }) { index, channel ->
+                    ChannelCard(
+                        channel = channel,
+                        number = index + 1,
+                        isCurrent = channel.url == currentUrl,
+                        isFav = channel.url in favs,
+                        focusRequester = if (index == 0) channelRailFocus else null,
+                        onClick = { onChannelSelected(channel) },
+                        onLong = { onFavToggle(channel) }
+                    )
                 }
+            }
 
-                // ── Row 2: Categories ──
-                item {
-                    Column {
-                        Text(
-                            text = "Categories",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            modifier = Modifier.padding(bottom = 12.dp)
-                        )
-                        LazyRow(
-                            state = categoryRowState,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            contentPadding = PaddingValues(vertical = 8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            items(groupNames, key = { it }) { g ->
-                                val label =
-                                    if (g == "Favorites") "★ Favorites (${favs.size})" else g
-                                CategoryTile(
-                                    label = label,
-                                    isSelected = g == group,
-                                    onClick = { onGroupSelect(g) }
-                                )
-                            }
-                        }
-                    }
+            Spacer(Modifier.height(28.dp))
+
+            RailHeader("Categories")
+            LazyRow(
+                state = categoryRowState,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(groupNames, key = { it }) { g ->
+                    val label = if (g == "Favorites") "★ Favorites (${favs.size})" else g
+                    PillTile(
+                        label = label,
+                        isSelected = g == group,
+                        leadingIcon = null,
+                        onClick = { onGroupSelect(g) }
+                    )
                 }
+            }
 
-                // ── Row 3: Playlists (with an Add tile, same size as the rest) ──
-                item {
-                    Column {
-                        Text(
-                            text = "Playlists",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            modifier = Modifier.padding(bottom = 12.dp)
-                        )
-                        LazyRow(
-                            state = playlistRowState,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            contentPadding = PaddingValues(vertical = 8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
-                                PlaylistTile(
-                                    label = pl.name,
-                                    isSelected = index == active,
-                                    isAddTile = false,
-                                    onClick = { onPlaylistSelected(index) }
-                                )
-                            }
-                            item(key = "__add__") {
-                                PlaylistTile(
-                                    label = "Add playlist",
-                                    isSelected = false,
-                                    isAddTile = true,
-                                    onClick = onAddPlaylist
-                                )
-                            }
-                        }
-                    }
+            Spacer(Modifier.height(24.dp))
+
+            RailHeader("Playlists")
+            LazyRow(
+                state = playlistRowState,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
+                    PillTile(
+                        label = pl.name,
+                        isSelected = index == active,
+                        leadingIcon = null,
+                        onClick = { onPlaylistSelected(index) }
+                    )
+                }
+                item(key = "__add__") {
+                    PillTile(
+                        label = "Add playlist",
+                        isSelected = false,
+                        leadingIcon = Icons.Default.Add,
+                        onClick = onAddPlaylist
+                    )
                 }
             }
         }
@@ -281,9 +225,23 @@ fun TvNavigationUi(
 // Sub-composables
 // ─────────────────────────────────────────────────────────────────────────────
 
+@Composable
+private fun RailHeader(text: String) {
+    Text(
+        text = text,
+        fontSize = 20.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = Color.White,
+        modifier = Modifier.padding(bottom = 10.dp, start = 4.dp)
+    )
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun TopBar(nowPlaying: Channel?, onOpenSettings: () -> Unit) {
+private fun TopBar(
+    nowPlaying: Channel?,
+    onOpenSettings: () -> Unit,
+) {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -298,7 +256,6 @@ private fun TopBar(nowPlaying: Channel?, onOpenSettings: () -> Unit) {
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Clock
         Text(
             text = fmt.format(Date(now)),
             fontSize = 48.sp,
@@ -306,21 +263,20 @@ private fun TopBar(nowPlaying: Channel?, onOpenSettings: () -> Unit) {
             color = Color.White
         )
 
-        // Channel + category + gear
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = nowPlaying?.name ?: "—",
-                    fontSize = 28.sp,
+                    fontSize = 26.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = nowPlaying?.group ?: "",
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     color = Color(0xFFBDBDBD),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -341,14 +297,14 @@ private fun TopBar(nowPlaying: Channel?, onOpenSettings: () -> Unit) {
                         shape = RoundedCornerShape(10.dp)
                     )
                 ),
-                modifier = Modifier.size(48.dp)
+                modifier = Modifier.size(46.dp)
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(
                         Icons.Default.Settings,
                         contentDescription = "Settings",
                         tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -356,9 +312,14 @@ private fun TopBar(nowPlaying: Channel?, onOpenSettings: () -> Unit) {
     }
 }
 
+/**
+ * YouTube-style channel card: 16:9 thumbnail on top, two-line metadata below.
+ * The focused state scales slightly and draws a thin white ring; the container
+ * colour shifts gently rather than inverting.
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun ChannelTile(
+private fun ChannelCard(
     channel: Channel,
     number: Int,
     isCurrent: Boolean,
@@ -369,6 +330,8 @@ private fun ChannelTile(
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
+    val thumbWidth = 240.dp
+    val thumbHeight = 135.dp
     val logoPx = with(density) { 72.dp.roundToPx() }
     val logoRequest: ImageRequest? = channel.logo?.let {
         ImageRequest.Builder(ctx)
@@ -380,46 +343,46 @@ private fun ChannelTile(
     }
 
     val shape = RoundedCornerShape(12.dp)
-    Surface(
-        onClick = onClick,
-        onLongClick = onLong,
-        shape = ClickableSurfaceDefaults.shape(shape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.10f),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isCurrent) Color(0xFF2A2A2A) else Color(0x33000000),
-            contentColor = Color.White,
-            focusedContainerColor = Color.White,
-            focusedContentColor = Color.Black,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(3.dp, Color.White),
-                shape = shape
-            )
-        ),
-        modifier = Modifier
+
+    Column(
+        Modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .width(180.dp)
-            .height(160.dp)
+            .width(thumbWidth)
     ) {
-        Column(
-            Modifier.padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Surface(
+            onClick = onClick,
+            onLongClick = onLong,
+            shape = ClickableSurfaceDefaults.shape(shape),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = Color(0xFF1F1F1F),
+                contentColor = Color.White,
+                focusedContainerColor = Color(0xFF2A2A2A),
+                focusedContentColor = Color.White,
+            ),
+            border = ClickableSurfaceDefaults.border(
+                border = Border.None,
+                focusedBorder = Border(
+                    border = BorderStroke(2.dp, Color.White),
+                    shape = shape
+                )
+            ),
+            modifier = Modifier
+                .width(thumbWidth)
+                .height(thumbHeight)
         ) {
             Box(
                 Modifier
-                    .size(72.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x22000000)),
+                    .fillMaxSize()
+                    .clip(shape)
+                    .background(Color(0xFF161616)),
                 contentAlignment = Alignment.Center
             ) {
-                // Placeholder always underneath; AsyncImage covers it once loaded.
                 Text(
                     channel.name.take(2).uppercase(),
-                    fontSize = 28.sp,
+                    fontSize = 40.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xCCFFFFFF)
+                    color = Color(0x44FFFFFF)
                 )
                 if (logoRequest != null) {
                     AsyncImage(
@@ -429,134 +392,135 @@ private fun ChannelTile(
                         modifier = Modifier.size(72.dp)
                     )
                 }
-                if (isFav) {
+
+                // Channel number badge, bottom-right (YouTube duration style).
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .background(Color(0xCC000000), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
                     Text(
-                        "★",
-                        fontSize = 14.sp,
-                        color = Color(0xFFFFD54F),
-                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                        "#$number",
+                        fontSize = 10.sp,
+                        color = Color.White,
+                        fontWeight = FontWeight.Medium
                     )
                 }
+
                 if (isCurrent) {
                     Box(
                         Modifier
                             .align(Alignment.BottomStart)
-                            .background(Color(0xFFE53935), RoundedCornerShape(3.dp))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .padding(6.dp)
+                            .background(Color(0xFFE53935), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
-                        Text("LIVE", fontSize = 8.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(
+                            "LIVE",
+                            fontSize = 9.sp,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (isFav) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .background(Color(0x99000000), RoundedCornerShape(50))
+                            .padding(4.dp)
+                    ) {
+                        Text("★", fontSize = 10.sp, color = Color(0xFFFFD54F))
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                channel.name,
-                fontSize = 13.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                "#$number",
-                fontSize = 11.sp,
-                color = Color(0x99FFFFFF),
-                maxLines = 1
-            )
         }
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            channel.name,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 18.sp,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            channel.group,
+            fontSize = 12.sp,
+            color = Color(0xFFAAAAAA),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
     }
 }
 
+/**
+ * Compact pill used for categories and playlists. Focused state adds a thin
+ * white ring and brightens; the selected state adds a leading dot and bold
+ * text, so it reads clearly even when not focused.
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun CategoryTile(
+private fun PillTile(
     label: String,
     isSelected: Boolean,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector?,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(50)
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isSelected) Color.White else Color(0x33FFFFFF),
-            contentColor = if (isSelected) Color.Black else Color.White,
-            focusedContainerColor = Color.White,
-            focusedContentColor = Color.Black,
+            containerColor = if (isSelected) Color(0xFF2A2A2A) else Color(0xFF1A1A1A),
+            contentColor = Color.White,
+            focusedContainerColor = Color(0xFF2A2A2A),
+            focusedContentColor = Color.White,
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border.None,
             focusedBorder = Border(
-                border = BorderStroke(3.dp, Color.White),
+                border = BorderStroke(2.dp, Color.White),
                 shape = shape
             )
         ),
-        modifier = Modifier
-            .width(200.dp)
-            .height(72.dp)
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                label,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun PlaylistTile(
-    label: String,
-    isSelected: Boolean,
-    isAddTile: Boolean,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(10.dp)
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(shape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isSelected) Color.White else Color(0x33FFFFFF),
-            contentColor = if (isSelected) Color.Black else Color.White,
-            focusedContainerColor = Color.White,
-            focusedContentColor = Color.Black,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(3.dp, Color.White),
-                shape = shape
-            )
-        ),
-        modifier = Modifier
-            .width(200.dp)
-            .height(72.dp)
+        modifier = Modifier.height(48.dp)
     ) {
         Row(
-            Modifier.fillMaxSize().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            Modifier.fillMaxSize().padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (isAddTile) {
+            if (leadingIcon != null) {
                 Icon(
-                    Icons.Default.Add,
+                    leadingIcon,
                     contentDescription = null,
-                    modifier = Modifier.size(20.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.width(8.dp))
+            } else if (isSelected) {
+                Box(
+                    Modifier
+                        .size(6.dp)
+                        .background(Color.White, RoundedCornerShape(50))
+                )
+                Spacer(Modifier.width(10.dp))
             }
             Text(
                 label,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 15.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isSelected) Color.White else Color(0xFFDDDDDD),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
