@@ -656,7 +656,7 @@ private fun ChannelCard(
                 border = Border.None,
                 focusedBorder = Border(
                     border = BorderStroke(2.dp, Color.White),
-                    shape = 10.dp
+                    shape = shape
                 )
             ),
             modifier = Modifier
