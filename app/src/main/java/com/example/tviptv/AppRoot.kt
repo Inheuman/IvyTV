@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -48,7 +49,6 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
-import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -273,25 +273,20 @@ fun AddPlaylistScreen(
 
 @Composable
 private fun LogoMark() {
-    Surface(
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = Color.White,
-            focusedContainerColor = Color.Transparent,
-            focusedContentColor = Color.White,
-        ),
-        onClick = { /* decorative */ },
-        modifier = Modifier.width(360.dp).height(180.dp)
+    Box(
+        Modifier
+            .width(360.dp)
+            .height(180.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            AsyncImage(
-                model = androidx.compose.ui.res.painterResource(id = R.drawable.ivytv_logo),
-                contentDescription = "IVY TV",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth(0.9f).fillMaxHeight(0.75f)
-            )
-        }
+        Image(
+            painter = painterResource(id = R.drawable.ivytv_logo),
+            contentDescription = "IVY TV",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .fillMaxHeight(0.75f)
+        )
     }
 }
 
