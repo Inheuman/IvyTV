@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -172,14 +174,11 @@ fun App(deepLink: String? = null) {
 }
 
 /**
- * Add / edit playlist.
+ * Add / edit playlist. Left: IVYTV logo (3/5 of screen width). Right: form card (2/5).
  *
- * Left: IVYTV logo, 3/5 of the screen width. Right: form card, 2/5.
- *
- * Focus is on the BasicTextField, not on the wrapping Surface. On Android TV,
- * a text field inside a clickable Surface never receives key events — the
- * Surface consumes them and the IME never opens. The Surface here is purely
- * decorative; the text field is the only focusable element.
+ * TV Material 3 focus pattern: the clickable Surface is the focusable node.
+ * D-pad lands on it, focus state drives the IME, and OK re-shows the keyboard.
+ * BasicTextField inside is display-only (focusable = false).
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -191,8 +190,6 @@ fun AddPlaylistScreen(
 ) {
     var name by remember { mutableStateOf(initialName) }
     var url by remember { mutableStateOf(initialUrl) }
-    var nameFocused by remember { mutableStateOf(false) }
-    var urlFocused by remember { mutableStateOf(false) }
     val nameFocus = remember { FocusRequester() }
     val urlFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -227,6 +224,7 @@ fun AddPlaylistScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
+                    onClick = { },
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
                     colors = ClickableSurfaceDefaults.colors(
                         containerColor = Color(0xE61F1F1F),
@@ -234,7 +232,6 @@ fun AddPlaylistScreen(
                         focusedContainerColor = Color(0xE61F1F1F),
                         focusedContentColor = Color.White,
                     ),
-                    onClick = { /* card itself is not a button */ },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(28.dp)) {
@@ -247,16 +244,12 @@ fun AddPlaylistScreen(
                         )
 
                         FieldLabel("Name")
-                        FormField(
+                        TFormField(
                             value = name,
                             onValueChange = { name = it },
                             placeholder = "E.g., Main Cable (Optional)",
-                            focused = nameFocused,
-                            onFocusChanged = { isFocused ->
-                                nameFocused = isFocused
-                                if (isFocused) keyboard?.show() else keyboard?.hide()
-                            },
                             focusRequester = nameFocus,
+                            keyboard = keyboard,
                             imeAction = ImeAction.Next,
                             onImeAction = { urlFocus.requestFocus() },
                             modifier = Modifier.fillMaxWidth()
@@ -265,16 +258,12 @@ fun AddPlaylistScreen(
                         Spacer(Modifier.height(18.dp))
 
                         FieldLabel("M3U URL")
-                        FormField(
+                        TFormField(
                             value = url,
                             onValueChange = { url = it },
                             placeholder = "https://...",
-                            focused = urlFocused,
-                            onFocusChanged = { isFocused ->
-                                urlFocused = isFocused
-                                if (isFocused) keyboard?.show() else keyboard?.hide()
-                            },
                             focusRequester = urlFocus,
+                            keyboard = keyboard,
                             imeAction = ImeAction.Done,
                             onImeAction = {
                                 keyboard?.hide()
@@ -335,25 +324,21 @@ private fun FieldLabel(text: String) {
     )
 }
 
-/**
- * Text input field. The Surface draws the container and the focus ring, but
- * has no onClick — the BasicTextField inside is the only focusable node, so it
- * receives D-pad events directly and can open the system IME on focus.
- */
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun FormField(
+private fun TFormField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    focused: Boolean,
-    onFocusChanged: (Boolean) -> Unit,
     focusRequester: FocusRequester,
+    keyboard: SoftwareKeyboardController?,
     imeAction: ImeAction,
     onImeAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(8.dp)
     Surface(
+        onClick = { keyboard?.show() },
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color(0xFF2A2A2A),
@@ -369,6 +354,10 @@ private fun FormField(
             )
         ),
         modifier = modifier
+            .focusRequester(focusRequester)
+            .onFocusChanged { state ->
+                if (state.isFocused) keyboard?.show() else keyboard?.hide()
+            }
     ) {
         Box(
             Modifier
@@ -389,8 +378,7 @@ private fun FormField(
                 keyboardActions = KeyboardActions(onDone = { onImeAction() }),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(focusRequester)
-                    .onFocusChanged { onFocusChanged(it.isFocused) }
+                    .focusable(false)
             )
         }
     }
