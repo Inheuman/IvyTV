@@ -1,6 +1,7 @@
 package com.example.tviptv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -36,12 +38,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -66,13 +72,6 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
 
-/**
- * TV launcher overlay drawn over the fullscreen video.
- *
- * Three horizontal rails, YouTube-TV style: Channel List (large 16:9 cards),
- * Categories, and Playlists. Every key press is forwarded to [onUserActivity]
- * so the caller can keep the overlay open while the user is navigating.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun TvNavigationUi(
@@ -85,6 +84,9 @@ fun TvNavigationUi(
     recent: List<String>,
     playlists: List<Playlist>,
     active: Int,
+    channelRowState: LazyListState,
+    initialFocusUrl: String?,
+    onChannelFocused: (String) -> Unit,
     onUserActivity: () -> Unit,
     onQueryChange: (String) -> Unit,
     onGroupSelect: (String) -> Unit,
@@ -95,10 +97,8 @@ fun TvNavigationUi(
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val channelRowState = rememberLazyListState()
     val categoryRowState = rememberLazyListState()
     val playlistRowState = rememberLazyListState()
-    val channelRailFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
 
     val scrimBrush = remember {
@@ -110,11 +110,16 @@ fun TvNavigationUi(
         )
     }
 
-    LaunchedEffect(Unit) { channelRailFocus.requestWhenReady() }
+    val channelFocusRequesters = remember(channels) {
+        channels.map { FocusRequester() }
+    }
 
-    LaunchedEffect(channels, currentUrl) {
-        val i = channels.indexOfFirst { it.url == currentUrl }
-        if (i >= 0) channelRowState.scrollToItem(i.coerceAtLeast(0))
+    LaunchedEffect(Unit) {
+        val targetIndex = initialFocusUrl
+            ?.let { url -> channels.indexOfFirst { it.url == url } }
+            ?.takeIf { it >= 0 }
+            ?: channels.indexOfFirst { it.url == currentUrl }.coerceAtLeast(0)
+        channelFocusRequesters.getOrNull(targetIndex)?.requestWhenReady()
     }
 
     Box(
@@ -150,19 +155,15 @@ fun TvNavigationUi(
                 )
             }
 
-            LazyRow(
-                state = channelRowState,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                modifier = Modifier.fillMaxWidth().focusRestorer()
-            ) {
+            FadingRail(state = channelRowState) {
                 itemsIndexed(channels, key = { _, ch -> ch.url }) { index, channel ->
                     ChannelCard(
                         channel = channel,
                         number = index + 1,
                         isCurrent = channel.url == currentUrl,
                         isFav = channel.url in favs,
-                        focusRequester = if (index == 0) channelRailFocus else null,
+                        focusRequester = channelFocusRequesters.getOrNull(index),
+                        onFocus = { onChannelFocused(channel.url) },
                         onClick = { onChannelSelected(channel) },
                         onLong = { onFavToggle(channel) }
                     )
@@ -172,12 +173,7 @@ fun TvNavigationUi(
             Spacer(Modifier.height(28.dp))
 
             RailHeader("Categories")
-            LazyRow(
-                state = categoryRowState,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            FadingRail(state = categoryRowState) {
                 items(groupNames, key = { it }) { g ->
                     val label = if (g == "Favorites") "★ Favorites (${favs.size})" else g
                     PillTile(
@@ -192,12 +188,7 @@ fun TvNavigationUi(
             Spacer(Modifier.height(24.dp))
 
             RailHeader("Playlists")
-            LazyRow(
-                state = playlistRowState,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            FadingRail(state = playlistRowState) {
                 itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
                     PillTile(
                         label = pl.name,
@@ -236,6 +227,34 @@ private fun RailHeader(text: String) {
     )
 }
 
+@Composable
+private fun FadingRail(
+    state: LazyListState,
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxWidth()) {
+        LazyRow(
+            state = state,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().focusRestorer(),
+            content = content
+        )
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .width(80.dp)
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0.00f to Color.Transparent,
+                        1.00f to Color(0xE6000000)
+                    )
+                )
+        )
+    }
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun TopBar(
@@ -249,7 +268,7 @@ private fun TopBar(
             delay(60_000L - now % 60_000L)
         }
     }
-    val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val fmt = remember { SimpleDateFormat("h:mm", Locale.getDefault()) }
 
     Row(
         Modifier.fillMaxWidth(),
@@ -312,11 +331,6 @@ private fun TopBar(
     }
 }
 
-/**
- * YouTube-style channel card: 16:9 thumbnail on top, two-line metadata below.
- * The focused state scales slightly and draws a thin white ring; the container
- * colour shifts gently rather than inverting.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ChannelCard(
@@ -325,6 +339,7 @@ private fun ChannelCard(
     isCurrent: Boolean,
     isFav: Boolean,
     focusRequester: FocusRequester?,
+    onFocus: () -> Unit,
     onClick: () -> Unit,
     onLong: () -> Unit,
 ) {
@@ -342,18 +357,32 @@ private fun ChannelCard(
             .build()
     }
 
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.05f else 1f,
+        label = "channelCardScale"
+    )
+
     val shape = RoundedCornerShape(12.dp)
 
     Column(
         Modifier
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocus()
+            }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .width(thumbWidth)
     ) {
         Surface(
             onClick = onClick,
             onLongClick = onLong,
             shape = ClickableSurfaceDefaults.shape(shape),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = Color(0xFF1F1F1F),
                 contentColor = Color.White,
@@ -393,27 +422,11 @@ private fun ChannelCard(
                     )
                 }
 
-                // Channel number badge, bottom-right (YouTube duration style).
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .background(Color(0xCC000000), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        "#$number",
-                        fontSize = 10.sp,
-                        color = Color.White,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
                 if (isCurrent) {
                     Box(
                         Modifier
                             .align(Alignment.BottomStart)
-                            .padding(6.dp)
+                            .padding(4.dp)
                             .background(Color(0xFFE53935), RoundedCornerShape(4.dp))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
@@ -430,7 +443,7 @@ private fun ChannelCard(
                     Box(
                         Modifier
                             .align(Alignment.TopStart)
-                            .padding(6.dp)
+                            .padding(4.dp)
                             .background(Color(0x99000000), RoundedCornerShape(50))
                             .padding(4.dp)
                     ) {
@@ -441,6 +454,7 @@ private fun ChannelCard(
         }
 
         Spacer(Modifier.height(8.dp))
+
         Text(
             channel.name,
             fontSize = 14.sp,
@@ -449,31 +463,32 @@ private fun ChannelCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             lineHeight = 18.sp,
-            modifier = Modifier.padding(horizontal = 2.dp)
+            modifier = Modifier
+                .padding(horizontal = 2.dp)
+                .shadow(elevation = 4.dp, shape = RoundedCornerShape(2.dp))
         )
+
         Spacer(Modifier.height(2.dp))
+
         Text(
-            channel.group,
+            "#$number",
             fontSize = 12.sp,
             color = Color(0xFFAAAAAA),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp)
+            modifier = Modifier
+                .padding(horizontal = 2.dp)
+                .shadow(elevation = 4.dp, shape = RoundedCornerShape(2.dp))
         )
     }
 }
 
-/**
- * Compact pill used for categories and playlists. Focused state adds a thin
- * white ring and brightens; the selected state adds a leading dot and bold
- * text, so it reads clearly even when not focused.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun PillTile(
     label: String,
     isSelected: Boolean,
-    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector?,
+    leadingIcon: ImageVector?,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(50)
