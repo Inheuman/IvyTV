@@ -141,28 +141,35 @@ fun TvNavigationUi(
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 48.dp, vertical = 24.dp)
         ) {
-            TopBar(
-                nowPlaying = channels.firstOrNull { it.url == currentUrl },
-                onOpenSettings = onOpenSettings
-            )
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 48.dp, vertical = 24.dp)
+            ) {
+                TopBar(
+                    nowPlaying = channels.firstOrNull { it.url == currentUrl },
+                    onOpenSettings = onOpenSettings
+                )
 
-            Spacer(Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))
+            }
 
             Column(Modifier.fillMaxWidth()) {
                 if (query.isNotEmpty() || group == "Search") {
-                    SearchField(
-                        query = query,
-                        onQuery = onQueryChange,
-                        searchFocus = searchFocus,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp)
-                    )
+                    Box(Modifier.padding(horizontal = 48.dp, vertical = 10.dp)) {
+                        SearchField(
+                            query = query,
+                            onQuery = onQueryChange,
+                            searchFocus = searchFocus,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
 
-                RailHeader("Channels")
+                Box(Modifier.padding(horizontal = 48.dp)) {
+                    RailHeader("Channels")
+                }
 
                 FadingRail(state = channelRowState) {
                     itemsIndexed(channels, key = { _, ch -> ch.url }) { index, channel ->
@@ -183,7 +190,10 @@ fun TvNavigationUi(
 
                 LazyColumn(
                     state = bottomColumnState,
-                    modifier = Modifier.fillMaxWidth().height(112.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(112.dp)
+                        .padding(horizontal = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     item {
@@ -228,6 +238,8 @@ fun TvNavigationUi(
                         }
                     }
                 }
+
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
@@ -255,7 +267,7 @@ private fun FadingRail(
         LazyRow(
             state = state,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = 52.dp, vertical = 6.dp),
             modifier = Modifier.fillMaxWidth().focusRestorer(),
             content = content
         )
