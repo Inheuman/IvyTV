@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +42,9 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -74,8 +76,8 @@ import kotlinx.coroutines.delay
  *   3. "Categories"     — horizontal rail of group tiles.
  *   4. "Playlists"      — horizontal rail of playlist tiles + an "Add" tile.
  *
- * The second and third rails peek at the bottom edge so the user knows there's
- * more below. D-pad DOWN scrolls the next rail into view.
+ * The overlay tells its owner when the user is still navigating via [onUserActivity],
+ * so the auto-dismiss timer only counts idle time.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -89,6 +91,7 @@ fun TvNavigationUi(
     recent: List<String>,
     playlists: List<Playlist>,
     active: Int,
+    onUserActivity: () -> Unit,
     onQueryChange: (String) -> Unit,
     onGroupSelect: (String) -> Unit,
     onChannelSelected: (Channel) -> Unit,
@@ -108,13 +111,22 @@ fun TvNavigationUi(
     // Autofocus the first channel tile so the first D-pad press is useful.
     LaunchedEffect(Unit) { channelRailFocus.requestWhenReady() }
 
-    // When the overlay opens, scroll the channel rail to the playing item.
+    // Scroll the channel rail to the currently-playing item when the overlay opens.
     LaunchedEffect(channels, currentUrl) {
         val i = channels.indexOfFirst { it.url == currentUrl }
         if (i >= 0) channelRowState.scrollToItem(i.coerceAtLeast(0))
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            // Every key press inside the overlay resets the auto-dismiss timer.
+            // The event is not consumed (returning false) so children still handle it.
+            .onPreviewKeyEvent { e ->
+                if (e.type == KeyEventType.KeyDown) onUserActivity()
+                false
+            }
+    ) {
 
         // ── Scrim: transparent at the top, opaque at the bottom ──
         Box(
@@ -138,14 +150,13 @@ fun TvNavigationUi(
 
             // ── Top bar: clock left, now-playing right ──
             TopBar(
-                nowPlaying = channels.firstOrNull { it.url == currentUrl },
-                onOpenSettings = onOpenSettings,
+                nowPlaying = channels.firstOrNull { it.url == currentUrl }
             )
 
             Spacer(Modifier.height(24.dp))
 
-            // ── Scrolling stack of rails. A peeking row below the fold hints
-            //    to the user that more exists further down. ──
+            // ── Scrolling stack of rails. Rails below the fold peek at the
+            //    bottom edge so the user knows there's more to scroll to. ──
             LazyColumn(
                 state = columnState,
                 modifier = Modifier.fillMaxWidth(),
@@ -163,7 +174,6 @@ fun TvNavigationUi(
                             modifier = Modifier.padding(bottom = 12.dp)
                         )
 
-                        // Optional search field, shown only while searching.
                         if (query.isNotEmpty() || group == "Search") {
                             SearchField(
                                 query = query,
@@ -211,7 +221,8 @@ fun TvNavigationUi(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             items(groupNames, key = { it }) { g ->
-                                val label = if (g == "Favorites") "★ Favorites (${favs.size})" else g
+                                val label =
+                                    if (g == "Favorites") "★ Favorites (${favs.size})" else g
                                 CategoryTile(
                                     label = label,
                                     isSelected = g == group,
@@ -268,12 +279,8 @@ fun TvNavigationUi(
 // Sub-composables
 // ─────────────────────────────────────────────────────────────────────────────
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun TopBar(
-    nowPlaying: Channel?,
-    onOpenSettings: () -> Unit,
-) {
+private fun TopBar(nowPlaying: Channel?) {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -288,15 +295,12 @@ private fun TopBar(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Clock on the left.
         Text(
             text = fmt.format(Date(now)),
             fontSize = 48.sp,
             fontWeight = FontWeight.Light,
             color = Color.White
         )
-
-        // Currently-playing channel + category on the right.
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = nowPlaying?.name ?: "—",
@@ -376,8 +380,7 @@ private fun ChannelTile(
                     .background(Color(0x22000000)),
                 contentAlignment = Alignment.Center
             ) {
-                // Always show the placeholder underneath — the AsyncImage stacks
-                // on top and covers it once the logo has loaded.
+                // Placeholder always rendered underneath; AsyncImage covers it once loaded.
                 Text(
                     channel.name.take(2).uppercase(),
                     fontSize = 28.sp,
@@ -473,10 +476,6 @@ private fun CategoryTile(
     }
 }
 
-/**
- * A playlist card. When [isAddTile] is true the same card is rendered with a
- * plus icon and the "Add playlist" label — no size or feature differences.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun PlaylistTile(
