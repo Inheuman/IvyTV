@@ -123,7 +123,6 @@ fun PlayerScreen(
         channels.firstOrNull { it.url == playingUrl } ?: channels.first()
     }
 
-    // ---- playback ----
     val (player, retries) = rememberAppPlayer(playerEpoch)
 
     var buffering by remember { mutableStateOf(false) }
@@ -151,7 +150,6 @@ fun PlayerScreen(
         }
     }
 
-    // Load the current channel into the player whenever it changes.
     val lastUrl = remember { arrayOfNulls<String>(1) }
     LaunchedEffect(current.url, player) {
         retries[0] = 0
@@ -168,7 +166,6 @@ fun PlayerScreen(
             .apply()
     }
 
-    // Keep the displayed group in sync with the playing channel's group.
     LaunchedEffect(current.url, groupNames) {
         if (current.group in groupNames && playingGroup != current.group) {
             playingGroup = current.group
@@ -179,9 +176,6 @@ fun PlayerScreen(
 
     HomeRowsEffect(channels, recent)
 
-    // Auto-dismiss the overlay 6 seconds after the last user interaction.
-    // TvNavigationUi emits into `activity` on every D-pad / key press, so the
-    // timer only counts idle time, not the time the user is browsing.
     LaunchedEffect(railOpen) {
         if (railOpen) {
             activity.onStart { emit(Unit) }.collectLatest {
@@ -200,7 +194,6 @@ fun PlayerScreen(
         }
     }
 
-    // Deep link from the TV home screen.
     LaunchedEffect(deepLink) {
         deepLink?.let { u ->
             if (channels.any { it.url == u }) {
@@ -213,7 +206,6 @@ fun PlayerScreen(
         }
     }
 
-    // Back button: close the topmost overlay.
     BackHandler(enabled = railOpen) { railOpen = false }
     BackHandler(enabled = settingsOpen) { settingsOpen = false }
     BackHandler(enabled = confirmRemove != null) {
@@ -238,13 +230,10 @@ fun PlayerScreen(
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
 
-        // Fullscreen video, always mounted, bottom layer.
         VideoSurface(player)
 
-        // Buffering indicator, hidden while the overlay is open.
         BufferingOverlay(visible = buffering && !railOpen)
 
-        // Browse overlay on top of the video.
         AnimatedVisibility(
             visible = railOpen,
             enter = fadeIn(tween(180)),
@@ -284,8 +273,6 @@ fun PlayerScreen(
             )
         }
 
-        // Key handling when the overlay is closed: OK/UP/DOWN/MENU opens it,
-        // channel up/down zaps.
         if (!railOpen) {
             Box(
                 Modifier
@@ -315,7 +302,6 @@ fun PlayerScreen(
             )
         }
 
-        // Settings overlay: opens on top of everything.
         AnimatedVisibility(
             visible = settingsOpen,
             enter = fadeIn(tween(150)),
