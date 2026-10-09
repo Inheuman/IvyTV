@@ -1,35 +1,102 @@
 package com.example.tviptv
 
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
- * Handles player side-effects, screen keeps, and channel synchronization.
- * Renders channel overlay UI without invalid member function calls.
+ * The player and everything that keeps it healthy: released when replaced, paused
+ * while the app is in the background (jumps to live on return), and a dropped
+ * stream — or no network yet right after start-up — is retried every 3 s for a
+ * minute. [epoch] changes when a setting needs a fresh player (decoder choice,
+ * stream cache). Returns the player and the retry counter (reset it when the
+ * channel changes).
  */
 @Composable
-fun PlayerEffects(
-    channels: List<Channel> = emptyList(),
-    recentlyWatched: List<Channel> = emptyList(),
-    categories: List<String> = emptyList(),
-    onCategorySelected: (String) -> Unit = {},
-    onChannelSelected: (Channel) -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    // Keep playback state synced when the active channel list changes
-    LaunchedEffect(channels) {
-        if (channels.isNotEmpty()) {
-            // Channel state sync trigger
+fun rememberAppPlayer(epoch: Int): Pair<ExoPlayer, IntArray> {
+    val ctx = LocalContext.current
+    val player = remember(epoch) { buildPlayer(ctx) }
+    val retries = remember { intArrayOf(0) }
+
+    DisposableEffect(player) { onDispose { player.release() } }
+
+    DisposableEffect(player) {
+        val handler = Handler(Looper.getMainLooper())
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (retries[0] < 20) {
+                    retries[0]++
+                    handler.postDelayed({ player.prepare(); player.play() }, 3000)
+                }
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) retries[0] = 0
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            handler.removeCallbacksAndMessages(null)
+            player.removeListener(listener)
         }
     }
 
-    // Direct composable invocation (replaces invalid HomeChannels.sync call)
-    HomeChannels(
-        channels = channels,
-        recentlyWatched = recentlyWatched,
-        categories = categories,
-        onCategorySelected = onCategorySelected,
-        onChannelSelected = onChannelSelected,
-        modifier = modifier
-    )
+    DisposableEffect(ctx, player) {
+        val lifecycle = (ctx as? ComponentActivity)?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                player.pause()
+            } else if (event == Lifecycle.Event.ON_START) {
+                player.seekToDefaultPosition()
+                player.play()
+            }
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
+    return player to retries
+}
+
+/**
+ * Keeps the "Recently Watched" row on the TV home screen current (written once
+ * you settle on a channel).
+ *
+ * The first effect removes the old "Favorites" row that earlier versions created
+ * on the TV home screen — that row no longer exists in the app, so it shouldn't
+ * linger in the user's TV launcher.
+ */
+@Composable
+fun HomeRowsEffect(channels: List<Channel>, recent: List<String>) {
+    val ctx = LocalContext.current
+    val last = remember { arrayOfNulls<List<String>>(1) }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { HomeChannels.remove(ctx, "fav") }
+    }
+
+    LaunchedEffect(recent) {
+        delay(6000)
+        withContext(Dispatchers.IO) {
+            val byUrl = channels.associateBy { it.url }
+            val list = recent.mapNotNull { byUrl[it] }.take(20)
+            val keys = list.map { it.url }
+            if (keys != last[0]) {
+                HomeChannels.sync(ctx, "recent", "Recently Watched", list)
+                last[0] = keys
+            }
+        }
+    }
 }
