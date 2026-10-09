@@ -168,7 +168,7 @@ fun PlayerScreen(
             .apply()
     }
 
-    // Keep the currently-displayed group in sync with the playing channel's group.
+    // Keep the displayed group in sync with the playing channel's group.
     LaunchedEffect(current.url, groupNames) {
         if (current.group in groupNames && playingGroup != current.group) {
             playingGroup = current.group
@@ -179,9 +179,9 @@ fun PlayerScreen(
 
     HomeRowsEffect(channels, recent)
 
-    // Overlay auto-dismiss and focus bookkeeping.
-    LaunchedEffect(query) { activity.tryEmit(Unit) }
-    LaunchedEffect(settingsOpen) { activity.tryEmit(Unit) }
+    // Auto-dismiss the overlay 6 seconds after the last user interaction.
+    // TvNavigationUi emits into `activity` on every D-pad / key press, so the
+    // timer only counts idle time, not the time the user is browsing.
     LaunchedEffect(railOpen) {
         if (railOpen) {
             activity.onStart { emit(Unit) }.collectLatest {
@@ -261,6 +261,7 @@ fun PlayerScreen(
                 recent = recent,
                 playlists = playlists,
                 active = plIndex,
+                onUserActivity = { activity.tryEmit(Unit) },
                 onQueryChange = { q ->
                     query = q
                     if (group != "Search" && q.isNotBlank()) group = "Search"
