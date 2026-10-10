@@ -9,7 +9,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,14 +76,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val CardColor = Color(0xFF0D0D0D)
 
-/**
- * Horizontal-only throttle for D-pad Left/Right repeats.
- * Vertical (Up/Down) is intentionally unthrottled.
- */
-private const val RAIL_REPEAT_THROTTLE_MS = 100L
+// ── Scroll pacing constants ──
+private const val HORIZONTAL_REPEAT_THROTTLE_MS = 200L
+private const val VERTICAL_REPEAT_THROTTLE_MS = 400L
+
+// Pixel size for the decoded channel logo.
+private val LOGO_SIZE_DP = 68.dp
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -115,6 +117,7 @@ fun TvNavigationUi(
     val bottomColumnState = rememberLazyListState()
     val searchFocus = remember { FocusRequester() }
     val searchResultsState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     val channelFocusRequesters = remember(channels) {
         channels.map { FocusRequester() }
@@ -129,7 +132,8 @@ fun TvNavigationUi(
     }
 
     var searchOpen by remember { mutableStateOf(false) }
-    var lastRailRepeatAt by remember { mutableLongStateOf(0L) }
+    var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
+    var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(Unit) {
         val targetIndex = initialFocusUrl
@@ -158,16 +162,23 @@ fun TvNavigationUi(
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 onUserActivity()
 
-                // Throttle horizontal repeats only. Vertical passes through freely.
-                when (e.nativeKeyEvent.keyCode) {
-                    android.view.KeyEvent.KEYCODE_DPAD_LEFT,
-                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (e.nativeKeyEvent.repeatCount > 0) {
-                            val now = System.currentTimeMillis()
-                            if (now - lastRailRepeatAt < RAIL_REPEAT_THROTTLE_MS) {
+                // Throttle only repeats. First press always passes through.
+                if (e.nativeKeyEvent.repeatCount > 0) {
+                    val now = System.currentTimeMillis()
+                    when (e.nativeKeyEvent.keyCode) {
+                        android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (now - lastHorizontalRepeatAt < HORIZONTAL_REPEAT_THROTTLE_MS) {
                                 return@onPreviewKeyEvent true
                             }
-                            lastRailRepeatAt = now
+                            lastHorizontalRepeatAt = now
+                        }
+                        android.view.KeyEvent.KEYCODE_DPAD_UP,
+                        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (now - lastVerticalRepeatAt < VERTICAL_REPEAT_THROTTLE_MS) {
+                                return@onPreviewKeyEvent true
+                            }
+                            lastVerticalRepeatAt = now
                         }
                     }
                 }
@@ -292,10 +303,8 @@ fun TvNavigationUi(
                 ) {
                     // 1. CHANNEL RAIL
                     item {
-                        val channelFling = rememberSnapFlingBehavior(lazyListState = channelRowState)
                         LazyRow(
                             state = channelRowState,
-                            flingBehavior = channelFling,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(horizontal = 52.dp, vertical = 6.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -308,7 +317,14 @@ fun TvNavigationUi(
                                     isCurrent = channel.url == currentUrl,
                                     isFav = channel.url in favs,
                                     focusRequester = channelFocusRequesters.getOrNull(index),
-                                    onFocus = { onChannelFocused(channel.url) },
+                                    onFocus = { url ->
+                                        onChannelFocused(url)
+                                        // Smooth horizontal focus scroll
+                                        scope.launch {
+                                            val i = channels.indexOfFirst { it.url == url }
+                                            if (i >= 0) channelRowState.animateScrollToItem(i)
+                                        }
+                                    },
                                     onClick = { onChannelSelected(channel) },
                                     onLong = { onFavToggle(channel) },
                                     modifier = if (isLastChannel) {
@@ -321,10 +337,8 @@ fun TvNavigationUi(
 
                     // 2. CATEGORY RAIL
                     item {
-                        val categoryFling = rememberSnapFlingBehavior(lazyListState = categoryRowState)
                         LazyRow(
                             state = categoryRowState,
-                            flingBehavior = categoryFling,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(
                                 start = 68.dp,
@@ -353,10 +367,8 @@ fun TvNavigationUi(
 
                     // 3. PLAYLIST RAIL
                     item {
-                        val playlistFling = rememberSnapFlingBehavior(lazyListState = playlistRowState)
                         LazyRow(
                             state = playlistRowState,
-                            flingBehavior = playlistFling,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(
                                 start = 68.dp,
@@ -623,7 +635,7 @@ private fun ChannelCard(
     isCurrent: Boolean,
     isFav: Boolean,
     focusRequester: FocusRequester?,
-    onFocus: () -> Unit,
+    onFocus: (String) -> Unit,
     onClick: () -> Unit,
     onLong: () -> Unit,
     modifier: Modifier = Modifier,
@@ -633,14 +645,14 @@ private fun ChannelCard(
     val thumbWidth = 150.dp
     val thumbHeight = 90.dp
 
-    val logoSize = 68.dp
+    val logoSize = LOGO_SIZE_DP
     val logoPx = with(density) { logoSize.roundToPx() }
 
-    val logoRequest: ImageRequest? = remember(channel.logo) {
+    val logoRequest: ImageRequest? = remember(channel.logo, logoPx) {
         channel.logo?.let {
             ImageRequest.Builder(ctx)
                 .data(it)
-                .size(logoPx, logoPx)
+                .size(logoPx, logoPx)   // exact pixel density — no over-decode
                 .crossfade(false)
                 .allowHardware(true)
                 .build()
@@ -652,7 +664,7 @@ private fun ChannelCard(
     Column(
         Modifier
             .onFocusChanged {
-                if (it.isFocused) onFocus()
+                if (it.isFocused) onFocus(channel.url)
             }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .width(thumbWidth)
