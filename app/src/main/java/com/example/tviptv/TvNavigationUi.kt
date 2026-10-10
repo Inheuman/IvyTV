@@ -2,7 +2,6 @@ package com.example.tviptv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,12 +28,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -55,7 +49,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -63,10 +56,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -116,39 +106,20 @@ fun TvNavigationUi(
     onAddPlaylist: () -> Unit,
     onOpenSettings: () -> Unit,
     onRecentSearchPicked: (String) -> Unit,
+    onOpenSearchMode: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val categoryRowState = rememberLazyListState()
     val playlistRowState = rememberLazyListState()
     val bottomColumnState = rememberLazyListState()
-    val searchFocus = remember { FocusRequester() }
-    val searchResultsState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     val channelFocusRequesters = remember(channels) {
         channels.map { FocusRequester() }
     }
 
-    val filteredChannels = remember(channels, query) {
-        if (query.isEmpty()) emptyList()
-        else channels.filter {
-            it.name.contains(query, ignoreCase = true) ||
-            it.group.contains(query, ignoreCase = true)
-        }
-    }
-
-    var searchOpen by remember { mutableStateOf(false) }
-    var searchFocused by remember { mutableStateOf(false) }
     var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
     var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
-
-    val searchLift by animateDpAsState(
-        targetValue = if (searchFocused) 120.dp else 0.dp,
-        animationSpec = tween(durationMillis = 220),
-        label = "searchLift"
-    )
-
-    val railsVisible = !searchOpen && !searchFocused
 
     LaunchedEffect(Unit) {
         val targetIndex = initialFocusUrl
@@ -162,19 +133,6 @@ fun TvNavigationUi(
         val index = channels.indexOfFirst { it.url == currentUrl }
         if (index >= 0) {
             channelRowState.animateScrollToItem(index)
-        }
-    }
-
-    LaunchedEffect(query) {
-        searchOpen = query.isNotEmpty()
-    }
-
-    LaunchedEffect(currentUrl, searchOpen) {
-        if (!searchOpen && !searchFocused) {
-            val i = channels.indexOfFirst { it.url == currentUrl }
-            if (i >= 0 && channelRowState.firstVisibleItemIndex != i) {
-                channelRowState.scrollToItem(i)
-            }
         }
     }
 
@@ -209,7 +167,7 @@ fun TvNavigationUi(
             }
     ) {
         Column(Modifier.fillMaxSize()) {
-            // TOP BAR
+            // TOP BAR — clock + search pill + now-playing
             AnimatedVisibility(
                 visible = true,
                 enter = fadeIn(animationSpec = tween(220, delayMillis = 40)) +
@@ -223,136 +181,21 @@ fun TvNavigationUi(
                             targetOffsetY = { -it / 4 }
                         )
             ) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 48.dp, vertical = 24.dp)
-                ) {
-                    TopBar(
-                        nowPlaying = channels.firstOrNull { it.url == currentUrl }
-                    )
-                }
-            }
-
-            // SEARCH BAR + DROPDOWN
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(if (searchFocused || searchOpen) 344.dp else 60.dp),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                // Lifted search bar
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .offset(y = -searchLift)
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    YuTubeSearchBar(
-                        query = query,
-                        onQuery = {
-                            onQueryChange(it)
-                            searchOpen = it.isNotEmpty()
-                        },
-                        searchFocus = searchFocus,
-                        onSearchFocusChange = { searchFocused = it },
-                        modifier = Modifier.width(520.dp)
-                    )
-                }
-
-                // 👇 Search results dropdown — fully qualified to avoid the
-                //    ColumnScope.AnimatedVisibility overload.
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = searchFocused &&
-                            (query.isNotBlank() || recentSearches.isNotEmpty()),
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .offset(y = 60.dp - searchLift)
-                        .width(520.dp)
-                        .height(300.dp)
-                ) {
-                    val isShowingRecents = query.isBlank() && recentSearches.isNotEmpty()
-                    val itemsList: List<Channel> = if (isShowingRecents) {
-                        recentSearches.mapNotNull { url ->
-                            channels.firstOrNull { it.url == url }
-                        }
-                    } else {
-                        filteredChannels
+                TopBarWithSearch(
+                    nowPlaying = channels.firstOrNull { it.url == currentUrl },
+                    onOpenSearchMode = onOpenSearchMode,
+                    onSearchPillDown = {
+                        val first = channelRowState.firstVisibleItemIndex
+                        channelFocusRequesters.getOrNull(first)?.requestFocus()
                     }
-
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(CardColor)
-                    ) {
-                        if (itemsList.isNotEmpty()) {
-                            LazyColumn(
-                                state = searchResultsState,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(
-                                        top = 12.dp,
-                                        bottom = 8.dp,
-                                        start = 8.dp,
-                                        end = 8.dp
-                                    ),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (isShowingRecents) {
-                                    item(key = "__recents_header__") {
-                                        Text(
-                                            text = "Recent",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color(0xFF888888),
-                                            modifier = Modifier.padding(
-                                                start = 12.dp,
-                                                top = 4.dp,
-                                                bottom = 4.dp
-                                            )
-                                        )
-                                    }
-                                }
-
-                                items(itemsList, key = { it.url }) { channel ->
-                                    SearchResultItem(
-                                        channel = channel,
-                                        isSelected = channel.url == currentUrl,
-                                        onClick = {
-                                            if (isShowingRecents) {
-                                                onRecentSearchPicked(channel.url)
-                                            } else {
-                                                onChannelSelected(channel)
-                                            }
-                                            onQueryChange("")
-                                            searchOpen = false
-                                            searchFocused = false
-
-                                            scope.launch {
-                                                delay(150)
-                                                val i = channels.indexOfFirst {
-                                                    it.url == channel.url
-                                                }
-                                                if (i >= 0) channelRowState.scrollToItem(i)
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                )
             }
 
             Spacer(Modifier.weight(1f))
 
             // RAILS
             AnimatedVisibility(
-                visible = railsVisible,
+                visible = true,
                 enter = fadeIn(animationSpec = tween(220, delayMillis = 60)) +
                         slideInVertically(
                             animationSpec = tween(220, delayMillis = 60),
@@ -525,8 +368,10 @@ fun TvNavigationUi(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun TopBar(
+private fun TopBarWithSearch(
     nowPlaying: Channel?,
+    onOpenSearchMode: () -> Unit,
+    onSearchPillDown: () -> Unit,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -538,18 +383,41 @@ private fun TopBar(
     val fmt = remember { SimpleDateFormat("h:mm", Locale.getDefault()) }
 
     Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 48.dp, vertical = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
+        // Clock (left)
         Text(
             text = fmt.format(Date(now)),
             fontSize = 40.sp,
             fontWeight = FontWeight.Light,
-            color = Color.White
+            color = Color.White,
+            modifier = Modifier.width(200.dp)
         )
 
-        Column(horizontalAlignment = Alignment.End) {
+        // Search pill (centre) — intercept Down to jump to the first channel card.
+        Box(
+            Modifier.onPreviewKeyEvent { e ->
+                if (e.type == KeyEventType.KeyDown &&
+                    e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
+                    e.nativeKeyEvent.repeatCount == 0
+                ) {
+                    onSearchPillDown()
+                    true
+                } else false
+            }
+        ) {
+            SearchPill(onOpenSearch = onOpenSearchMode)
+        }
+
+        // Now-playing (right)
+        Column(
+            horizontalAlignment = Alignment.End,
+            modifier = Modifier.width(360.dp)
+        ) {
             Text(
                 text = nowPlaying?.name ?: "—",
                 fontSize = 20.sp,
@@ -566,155 +434,6 @@ private fun TopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun YuTubeSearchBar(
-    query: String,
-    onQuery: (String) -> Unit,
-    searchFocus: FocusRequester,
-    onSearchFocusChange: (Boolean) -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val keyboard = LocalSoftwareKeyboardController.current
-    val textFieldFocus = remember { FocusRequester() }
-
-    val shape = RoundedCornerShape(24.dp)
-    Surface(
-        onClick = {
-            textFieldFocus.requestFocus()
-            keyboard?.show()
-        },
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color(0xCC0D0D0D),
-            focusedContainerColor = Color(0xE60D0D0D),
-        ),
-        modifier = modifier
-            .height(44.dp)
-            .focusRequester(searchFocus)
-            .onFocusChanged {
-                focused = it.isFocused
-                onSearchFocusChange(it.isFocused)
-            }
-    ) {
-        Row(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                Icons.Default.Search,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.6f),
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(12.dp))
-            Box(Modifier.weight(1f)) {
-                if (query.isEmpty()) {
-                    Text(
-                        "Search channels…",
-                        color = Color.White.copy(alpha = 0.5f),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal
-                    )
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQuery,
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal
-                    ),
-                    cursorBrush = SolidColor(Color.White),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = { keyboard?.hide() }
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(textFieldFocus)
-                        .onFocusChanged { state ->
-                            if (state.isFocused) keyboard?.show() else keyboard?.hide()
-                        }
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun SearchResultItem(
-    channel: Channel,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isSelected) CardColor else Color(0x4D0D0D0D),
-            contentColor = Color.White,
-            focusedContainerColor = Color(0xFF1A1A1A),
-            focusedContentColor = Color.White,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, Color.White),
-                shape = RoundedCornerShape(8.dp)
-            )
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-    ) {
-        Row(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                Icons.Default.Search,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.6f),
-                modifier = Modifier.size(16.dp)
-            )
-            Column(Modifier.weight(1f)) {
-                Text(
-                    channel.name,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    channel.group,
-                    fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.6f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (isSelected) {
-                Box(
-                    Modifier
-                        .size(6.dp)
-                        .background(Color.White, RoundedCornerShape(50))
-                )
-            }
         }
     }
 }
