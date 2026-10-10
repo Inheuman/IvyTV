@@ -2,13 +2,14 @@ package com.example.tviptv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,17 +46,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -81,23 +77,13 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
 
-/**
- * Simplified 3-stop scrim — transparent in the middle, darkens at the edges.
- * Replaces the 6-stop version (same visual, less GPU work per frame).
- */
-private val YouTubeTvScrimStops: Array<Pair<Float, Color>> = arrayOf(
-    0.00f to Color.Black.copy(alpha = 0.70f),
-    0.30f to Color.Transparent,
-    0.70f to Color.Transparent,
-    1.00f to Color.Black.copy(alpha = 0.80f)
-)
-
-private val FocusSpring = spring<Float>(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = Spring.StiffnessHigh
-)
-
 private val CardColor = Color(0xFF0D0D0D)
+
+/**
+ * Horizontal-only throttle for D-pad Left/Right repeats.
+ * Vertical (Up/Down) is intentionally unthrottled.
+ */
+private const val RAIL_REPEAT_THROTTLE_MS = 100L
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -143,6 +129,7 @@ fun TvNavigationUi(
     }
 
     var searchOpen by remember { mutableStateOf(false) }
+    var lastRailRepeatAt by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(Unit) {
         val targetIndex = initialFocusUrl
@@ -166,47 +153,87 @@ fun TvNavigationUi(
     Box(
         Modifier
             .fillMaxSize()
+            .background(Color(0xFF000000))
             .onPreviewKeyEvent { e ->
-                if (e.type == KeyEventType.KeyDown) onUserActivity()
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                onUserActivity()
+
+                // Throttle horizontal repeats only. Vertical passes through freely.
+                when (e.nativeKeyEvent.keyCode) {
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (e.nativeKeyEvent.repeatCount > 0) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastRailRepeatAt < RAIL_REPEAT_THROTTLE_MS) {
+                                return@onPreviewKeyEvent true
+                            }
+                            lastRailRepeatAt = now
+                        }
+                    }
+                }
                 false
             }
     ) {
-        // Simplified 3-stop scrim
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(colorStops = YouTubeTvScrimStops))
-        )
-
         Column(Modifier.fillMaxSize()) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 48.dp, vertical = 24.dp)
+            // TOP CONTENT
+            AnimatedVisibility(
+                visible = true,
+                enter = fadeIn(animationSpec = tween(220, delayMillis = 40)) +
+                        slideInVertically(
+                            animationSpec = tween(220, delayMillis = 40),
+                            initialOffsetY = { -it / 4 }
+                        ),
+                exit = fadeOut(animationSpec = tween(180)) +
+                        slideOutVertically(
+                            animationSpec = tween(180),
+                            targetOffsetY = { -it / 4 }
+                        )
             ) {
-                TopBar(
-                    nowPlaying = channels.firstOrNull { it.url == currentUrl },
-                    onOpenSettings = onOpenSettings
-                )
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 48.dp, vertical = 24.dp)
+                ) {
+                    TopBar(
+                        nowPlaying = channels.firstOrNull { it.url == currentUrl },
+                        onOpenSettings = onOpenSettings
+                    )
+                }
             }
 
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 16.dp),
-                contentAlignment = Alignment.Center
+            // SEARCH BOX
+            AnimatedVisibility(
+                visible = true,
+                enter = fadeIn(animationSpec = tween(220, delayMillis = 80)) +
+                        slideInVertically(
+                            animationSpec = tween(220, delayMillis = 80),
+                            initialOffsetY = { it / 3 }
+                        ),
+                exit = fadeOut(animationSpec = tween(180)) +
+                        slideOutVertically(
+                            animationSpec = tween(180),
+                            targetOffsetY = { it / 3 }
+                        )
             ) {
-                YuTubeSearchBar(
-                    query = query,
-                    onQuery = {
-                        onQueryChange(it)
-                        searchOpen = it.isNotEmpty()
-                    },
-                    searchFocus = searchFocus,
-                    modifier = Modifier.width(520.dp)
-                )
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    YuTubeSearchBar(
+                        query = query,
+                        onQuery = {
+                            onQueryChange(it)
+                            searchOpen = it.isNotEmpty()
+                        },
+                        searchFocus = searchFocus,
+                        modifier = Modifier.width(520.dp)
+                    )
+                }
             }
 
+            // Search results dropdown
             AnimatedVisibility(
                 visible = searchOpen && filteredChannels.isNotEmpty(),
                 enter = fadeIn(),
@@ -244,55 +271,31 @@ fun TvNavigationUi(
 
             Spacer(Modifier.weight(1f))
 
-            if (!searchOpen) {
+            // RAILS
+            AnimatedVisibility(
+                visible = !searchOpen,
+                enter = fadeIn(animationSpec = tween(220, delayMillis = 60)) +
+                        slideInVertically(
+                            animationSpec = tween(220, delayMillis = 60),
+                            initialOffsetY = { it / 3 }
+                        ),
+                exit = fadeOut(animationSpec = tween(180)) +
+                        slideOutVertically(
+                            animationSpec = tween(180),
+                            targetOffsetY = { it / 3 }
+                        )
+            ) {
                 LazyColumn(
                     state = bottomColumnState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .drawWithContent {
-                            drawContent()
-
-                            val sideFadePx = 100.dp.toPx()
-                            val bottomFadePx = 48.dp.toPx()
-
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0.00f to Color.Transparent,
-                                    1.00f to Color(0x99000000),
-                                    startX = size.width - sideFadePx,
-                                    endX = size.width
-                                ),
-                                topLeft = Offset(size.width - sideFadePx, 0f),
-                                size = Size(sideFadePx, size.height)
-                            )
-
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0.00f to Color(0x99000000),
-                                    1.00f to Color.Transparent,
-                                    startX = 0f,
-                                    endX = sideFadePx
-                                ),
-                                topLeft = Offset.Zero,
-                                size = Size(sideFadePx, size.height)
-                            )
-
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.00f to Color.Transparent,
-                                    1.00f to Color(0x99000000),
-                                    startY = size.height - bottomFadePx,
-                                    endY = size.height
-                                ),
-                                topLeft = Offset(0f, size.height - bottomFadePx),
-                                size = Size(size.width, bottomFadePx)
-                            )
-                        },
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    // 1. CHANNEL RAIL
                     item {
+                        val channelFling = rememberSnapFlingBehavior(lazyListState = channelRowState)
                         LazyRow(
                             state = channelRowState,
+                            flingBehavior = channelFling,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(horizontal = 52.dp, vertical = 6.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -316,9 +319,12 @@ fun TvNavigationUi(
                         }
                     }
 
+                    // 2. CATEGORY RAIL
                     item {
+                        val categoryFling = rememberSnapFlingBehavior(lazyListState = categoryRowState)
                         LazyRow(
                             state = categoryRowState,
+                            flingBehavior = categoryFling,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(
                                 start = 68.dp,
@@ -345,9 +351,12 @@ fun TvNavigationUi(
                         }
                     }
 
+                    // 3. PLAYLIST RAIL
                     item {
+                        val playlistFling = rememberSnapFlingBehavior(lazyListState = playlistRowState)
                         LazyRow(
                             state = playlistRowState,
+                            flingBehavior = playlistFling,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(
                                 start = 68.dp,
@@ -385,27 +394,6 @@ fun TvNavigationUi(
                 }
             }
         }
-
-        // Simplified top fade overlay — 2 stops, less GPU work.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(160.dp)
-                .align(Alignment.TopCenter)
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.00f to Color(0x77000000),
-                            1.00f to Color.Transparent,
-                            startY = 0f,
-                            endY = size.height
-                        ),
-                        topLeft = Offset.Zero,
-                        size = size
-                    )
-                }
-        )
     }
 
     BackHandler(enabled = true) { onDismiss() }
@@ -436,7 +424,6 @@ private fun TopBar(
             fontSize = 40.sp,
             fontWeight = FontWeight.Light,
             color = Color.White
-            // Shadow removed
         )
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -448,7 +435,6 @@ private fun TopBar(
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                    // Shadow removed
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -457,7 +443,6 @@ private fun TopBar(
                     color = Color(0xFFBDBDBD),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                    // Shadow removed
                 )
             }
             Spacer(Modifier.width(14.dp))
@@ -477,7 +462,7 @@ private fun SettingsButton(onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = container,
             contentColor = content,
@@ -581,7 +566,7 @@ private fun SearchResultItem(
         border = ClickableSurfaceDefaults.border(
             border = Border.None,
             focusedBorder = Border(
-                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.6f)),
+                border = BorderStroke(2.dp, Color.White),
                 shape = RoundedCornerShape(8.dp)
             )
         ),
@@ -610,7 +595,6 @@ private fun SearchResultItem(
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                    // Shadow removed
                 )
                 Text(
                     channel.group,
@@ -618,7 +602,6 @@ private fun SearchResultItem(
                     color = Color.White.copy(alpha = 0.6f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                    // Shadow removed
                 )
             }
             if (isSelected) {
@@ -664,19 +647,11 @@ private fun ChannelCard(
         }
     }
 
-    var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.04f else 1f,
-        animationSpec = FocusSpring,
-        label = "channelCardScale"
-    )
-
     val shape = RoundedCornerShape(10.dp)
 
     Column(
         Modifier
             .onFocusChanged {
-                focused = it.isFocused
                 if (it.isFocused) onFocus()
             }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
@@ -704,10 +679,6 @@ private fun ChannelCard(
             modifier = Modifier
                 .width(thumbWidth)
                 .height(thumbHeight)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
         ) {
             Box(
                 Modifier
@@ -719,7 +690,7 @@ private fun ChannelCard(
                 if (logoRequest != null) {
                     AsyncImage(
                         model = logoRequest,
-                        imageLoader = AppImageLoader.instance, // 👈 shared loader
+                        imageLoader = AppImageLoader.instance,
                         contentDescription = channel.name,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.size(logoSize)
@@ -768,7 +739,6 @@ private fun ChannelCard(
             overflow = TextOverflow.Ellipsis,
             lineHeight = 15.sp,
             modifier = Modifier.padding(horizontal = 2.dp)
-            // Shadow removed
         )
 
         Spacer(Modifier.height(1.dp))
@@ -780,7 +750,6 @@ private fun ChannelCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 2.dp)
-            // Shadow removed
         )
     }
 }
@@ -798,7 +767,7 @@ private fun PillTile(
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = CardColor,
             contentColor = Color.White,
@@ -843,7 +812,6 @@ private fun PillTile(
                 color = if (isSelected) Color.White else Color(0xFFDDDDDD),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
-                // Shadow removed
             )
         }
     }
