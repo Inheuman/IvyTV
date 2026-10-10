@@ -13,19 +13,29 @@ import java.util.concurrent.TimeUnit
 /**
  * Application class.
  *
- * Performance: implements [Configuration.Provider] so WorkManager is initialized lazily
- * — only when [WorkManager.getInstance] is first called — instead of during the default
- * startup phase. This keeps disk I/O and database setup off the critical app-launch path.
- *
- * The matching manifest change removes `androidx.work.WorkManagerInitializer` from the
- * `androidx.startup.InitializationProvider` meta-data list so the on-demand path is used.
+ * Performance:
+ *  - Initializes a single shared Coil [AppImageLoader] for the whole app, so every
+ *    channel logo goes through the same memory/disk cache instead of each AsyncImage
+ *    spinning up its own loader (which caused I/O stalls during D-pad navigation).
+ *  - Implements [Configuration.Provider] so WorkManager is initialized lazily —
+ *    only when [WorkManager.getInstance] is first called — instead of during the
+ *    default startup phase. This keeps disk I/O and database setup off the critical
+ *    app-launch path.
  */
 class IvyTVApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
 
-        // Install the crash logger first so anything that fails below is captured.
+        // Shared image loader — must be initialized before any AsyncImage runs.
+        // No disk I/O on the main thread beyond a one-time cache-directory check.
+        try {
+            AppImageLoader.init(this)
+        } catch (t: Throwable) {
+            Log.e("IvyTVApp", "Failed to init image loader", t)
+        }
+
+        // Install the crash logger next so anything that fails below is captured.
         // This only registers a Thread handler — no disk I/O on the main thread.
         try {
             CrashLogger.install(this)
