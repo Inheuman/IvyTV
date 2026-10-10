@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -45,6 +46,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val OVERLAY_REOPEN_GRACE_MS = 2000L
+
+/**
+ * Shared easing for all UI-layer transitions (nav UI + search overlay).
+ * Fast-out-slow-in is what gives the fade its "YouTube TV" feel: it starts
+ * moving quickly, then settles gently into place.
+ */
+private val UiFadeSpec = tween<Float>(
+    durationMillis = 320,
+    easing = FastOutSlowInEasing
+)
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -278,11 +289,13 @@ fun PlayerScreen(
 
         BufferingOverlay(visible = buffering && !railOpen && !searchModeOpen)
 
-        // NAV UI
+        // ── NAV UI ──
+        // Fades in/out at 320ms with FastOutSlowInEasing, matching the search
+        // overlay's timing so switching between them reads as one surface.
         AnimatedVisibility(
             visible = railOpen && !searchModeOpen,
-            enter = fadeIn(animationSpec = tween(durationMillis = 200)),
-            exit = fadeOut(animationSpec = tween(durationMillis = 250)),
+            enter = fadeIn(animationSpec = UiFadeSpec),
+            exit = fadeOut(animationSpec = UiFadeSpec),
             modifier = Modifier.fillMaxSize()
         ) {
             TvNavigationUi(
@@ -337,11 +350,12 @@ fun PlayerScreen(
             )
         }
 
-        // SEARCH OVERLAY
+        // ── SEARCH OVERLAY ──
+        // Same 320ms / FastOutSlowInEasing fade as the nav UI.
         AnimatedVisibility(
             visible = searchModeOpen,
-            enter = fadeIn(animationSpec = tween(220)),
-            exit = fadeOut(animationSpec = tween(250)),
+            enter = fadeIn(animationSpec = UiFadeSpec),
+            exit = fadeOut(animationSpec = UiFadeSpec),
             modifier = Modifier.fillMaxSize()
         ) {
             SearchModeOverlay(
