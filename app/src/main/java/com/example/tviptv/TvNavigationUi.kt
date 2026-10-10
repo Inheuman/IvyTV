@@ -167,7 +167,8 @@ fun TvNavigationUi(
         )
 
         Column(Modifier.fillMaxSize()) {
-            // Top bar — natural height, no weighted spacer.
+            // Top bar — natural height. Do NOT add a weighted spacer here; it would
+            // claim the entire screen and collapse every sibling below it.
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -333,10 +334,8 @@ private fun RailHeader(text: String) {
  * Horizontal rail with a right-edge fade when there is more content to scroll to.
  *
  * The fade is drawn as a pure draw-pass overlay via [drawWithContent] — it is NOT a
- * sibling composable. This means toggling it on/off (when canScrollForward flips)
- * only invalidates the draw phase, never the layout phase. Previously, the fade
- * was a conditionally-composed Box, and its appearance/disappearance changed the
- * measured height of the enclosing Box, which reflowed every rail below it.
+ * sibling composable. Toggling it only invalidates the draw phase, never the layout
+ * phase, so it cannot reflow the rails below it.
  */
 @Composable
 private fun FadingRail(
