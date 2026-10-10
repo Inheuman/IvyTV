@@ -129,6 +129,19 @@ fun App(deepLink: String? = null) {
         loading = false
     }
 
+    // 👇 NEW: Prefetch channel logos into the shared Coil cache as soon as
+    //    channels are available, so the first rail open is instant.
+    LaunchedEffect(channels) {
+        if (channels.isNotEmpty()) {
+            ChannelLogoPrefetcher.prefetch(
+                context = ctx,
+                channels = channels,
+                limit = 60,
+                decodePx = 200
+            )
+        }
+    }
+
     LaunchedEffect(activePl?.url) {
         val url = activePl?.url ?: return@LaunchedEffect
         while (true) {
