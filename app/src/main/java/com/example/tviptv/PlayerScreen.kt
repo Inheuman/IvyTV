@@ -107,6 +107,7 @@ fun PlayerScreen(
     }
 
     var railOpen by remember { mutableStateOf(false) }
+    var searchModeOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
     var confirmFromList by remember { mutableStateOf(false) }
@@ -244,11 +245,12 @@ fun PlayerScreen(
                 playingGroup = "All"
                 group = "All"
                 railOpen = false
+                searchModeOpen = false
             }
         }
     }
 
-    BackHandler(enabled = railOpen) { railOpen = false }
+    BackHandler(enabled = railOpen && !searchModeOpen) { railOpen = false }
     BackHandler(enabled = settingsOpen) { settingsOpen = false }
     BackHandler(enabled = confirmRemove != null) {
         confirmRemove = null
@@ -274,10 +276,11 @@ fun PlayerScreen(
 
         VideoSurface(player)
 
-        BufferingOverlay(visible = buffering && !railOpen)
+        BufferingOverlay(visible = buffering && !railOpen && !searchModeOpen)
 
+        // NAV UI
         AnimatedVisibility(
-            visible = railOpen,
+            visible = railOpen && !searchModeOpen,
             enter = fadeIn(animationSpec = tween(durationMillis = 200)),
             exit = fadeOut(animationSpec = tween(durationMillis = 250)),
             modifier = Modifier.fillMaxSize()
@@ -326,11 +329,43 @@ fun PlayerScreen(
                         railOpen = false
                     }
                 },
+                onOpenSearchMode = {
+                    railOpen = false
+                    searchModeOpen = true
+                },
                 onDismiss = { railOpen = false }
             )
         }
 
-        if (!railOpen) {
+        // SEARCH OVERLAY
+        AnimatedVisibility(
+            visible = searchModeOpen,
+            enter = fadeIn(animationSpec = tween(220)),
+            exit = fadeOut(animationSpec = tween(250)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            SearchModeOverlay(
+                channels = channels,
+                currentUrl = current.url,
+                recentSearches = recentSearches,
+                onChannelPicked = { ch ->
+                    playingUrl = ch.url
+                    addRecentSearch(ch.url)
+                    searchModeOpen = false
+                },
+                onRecentPicked = { url ->
+                    val ch = channels.firstOrNull { it.url == url }
+                    if (ch != null) {
+                        playingUrl = ch.url
+                        addRecentSearch(ch.url)
+                    }
+                    searchModeOpen = false
+                },
+                onClose = { searchModeOpen = false }
+            )
+        }
+
+        if (!railOpen && !searchModeOpen) {
             Box(
                 Modifier
                     .fillMaxSize()
