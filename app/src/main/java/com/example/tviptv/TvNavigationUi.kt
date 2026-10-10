@@ -142,14 +142,12 @@ fun TvNavigationUi(
     var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
     var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
 
-    // The search bar lifts up when focused, making room for the results/recents list below.
     val searchLift by animateDpAsState(
         targetValue = if (searchFocused) 120.dp else 0.dp,
         animationSpec = tween(durationMillis = 220),
         label = "searchLift"
     )
 
-    // Rails hide while the user is searching (typed or focused).
     val railsVisible = !searchOpen && !searchFocused
 
     LaunchedEffect(Unit) {
@@ -171,8 +169,6 @@ fun TvNavigationUi(
         searchOpen = query.isNotEmpty()
     }
 
-    // Keep the channel rail aligned with the currently-playing channel
-    // when search is closed.
     LaunchedEffect(currentUrl, searchOpen) {
         if (!searchOpen && !searchFocused) {
             val i = channels.indexOfFirst { it.url == currentUrl }
@@ -213,7 +209,7 @@ fun TvNavigationUi(
             }
     ) {
         Column(Modifier.fillMaxSize()) {
-            // TOP BAR — stays put; only the search bar lifts.
+            // TOP BAR
             AnimatedVisibility(
                 visible = true,
                 enter = fadeIn(animationSpec = tween(220, delayMillis = 40)) +
@@ -265,8 +261,9 @@ fun TvNavigationUi(
                     )
                 }
 
-                // Results / recent searches dropdown
-                AnimatedVisibility(
+                // 👇 Search results dropdown — fully qualified to avoid the
+                //    ColumnScope.AnimatedVisibility overload.
+                androidx.compose.animation.AnimatedVisibility(
                     visible = searchFocused &&
                             (query.isNotBlank() || recentSearches.isNotEmpty()),
                     enter = fadeIn(),
@@ -297,7 +294,12 @@ fun TvNavigationUi(
                                 state = searchResultsState,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(top = 12.dp, bottom = 8.dp, start = 8.dp, end = 8.dp),
+                                    .padding(
+                                        top = 12.dp,
+                                        bottom = 8.dp,
+                                        start = 8.dp,
+                                        end = 8.dp
+                                    ),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (isShowingRecents) {
@@ -308,7 +310,9 @@ fun TvNavigationUi(
                                             fontWeight = FontWeight.Medium,
                                             color = Color(0xFF888888),
                                             modifier = Modifier.padding(
-                                                start = 12.dp, top = 4.dp, bottom = 4.dp
+                                                start = 12.dp,
+                                                top = 4.dp,
+                                                bottom = 4.dp
                                             )
                                         )
                                     }
@@ -328,8 +332,6 @@ fun TvNavigationUi(
                                             searchOpen = false
                                             searchFocused = false
 
-                                            // Silent scroll: bring the picked channel to the
-                                            // front of the channel rail while the nav UI is closing.
                                             scope.launch {
                                                 delay(150)
                                                 val i = channels.indexOfFirst {
@@ -348,7 +350,7 @@ fun TvNavigationUi(
 
             Spacer(Modifier.weight(1f))
 
-            // RAILS — hidden while search is focused or has text.
+            // RAILS
             AnimatedVisibility(
                 visible = railsVisible,
                 enter = fadeIn(animationSpec = tween(220, delayMillis = 60)) +
@@ -430,7 +432,7 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // 3. PLAYLIST RAIL — last pill no longer traps right
+                    // 3. PLAYLIST RAIL
                     item {
                         LazyRow(
                             state = playlistRowState,
@@ -463,7 +465,7 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // 4. SETTINGS RAIL — separate row, right-trap, down → first visible card
+                    // 4. SETTINGS RAIL
                     item {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
