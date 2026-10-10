@@ -54,7 +54,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,27 +82,21 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 /**
- * YouTube TV style widely-spread gradient.
- * Keeps the center fully transparent so a bright video stays bright,
- * while darkening the top and bottom edges for text readability.
+ * Simplified 3-stop scrim — transparent in the middle, darkens at the edges.
+ * Replaces the 6-stop version (same visual, less GPU work per frame).
  */
 private val YouTubeTvScrimStops: Array<Pair<Float, Color>> = arrayOf(
-    0.00f to Color.Black.copy(alpha = 0.80f),
-    0.15f to Color.Black.copy(alpha = 0.40f),
+    0.00f to Color.Black.copy(alpha = 0.70f),
     0.30f to Color.Transparent,
-    0.50f to Color.Transparent,
     0.70f to Color.Transparent,
-    0.85f to Color.Black.copy(alpha = 0.50f),
-    1.00f to Color.Black.copy(alpha = 0.90f)
+    1.00f to Color.Black.copy(alpha = 0.80f)
 )
 
-/** Shared focus spring — snappy, no bounce, settles fast for smooth D-pad navigation. */
 private val FocusSpring = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = Spring.StiffnessHigh
 )
 
-/** Card/pill base color — very dark near-black charcoal. */
 private val CardColor = Color(0xFF0D0D0D)
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -178,7 +171,7 @@ fun TvNavigationUi(
                 false
             }
     ) {
-        // Base scrim — YouTube TV wide spread gradient.
+        // Simplified 3-stop scrim
         Box(
             Modifier
                 .fillMaxSize()
@@ -186,7 +179,6 @@ fun TvNavigationUi(
         )
 
         Column(Modifier.fillMaxSize()) {
-            // Top bar
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -198,7 +190,6 @@ fun TvNavigationUi(
                 )
             }
 
-            // Search bar (centered)
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -216,7 +207,6 @@ fun TvNavigationUi(
                 )
             }
 
-            // Search results dropdown
             AnimatedVisibility(
                 visible = searchOpen && filteredChannels.isNotEmpty(),
                 enter = fadeIn(),
@@ -252,11 +242,9 @@ fun TvNavigationUi(
                 }
             }
 
-            // Pushes the rail block to the bottom of the screen
             Spacer(Modifier.weight(1f))
 
             if (!searchOpen) {
-                // Unified vertical scroller for all three rails.
                 LazyColumn(
                     state = bottomColumnState,
                     modifier = Modifier
@@ -264,14 +252,13 @@ fun TvNavigationUi(
                         .drawWithContent {
                             drawContent()
 
-                            val sideFadePx = 120.dp.toPx()
-                            val bottomFadePx = 64.dp.toPx()
+                            val sideFadePx = 100.dp.toPx()
+                            val bottomFadePx = 48.dp.toPx()
 
-                            // Right fade
                             drawRect(
                                 brush = Brush.horizontalGradient(
                                     0.00f to Color.Transparent,
-                                    1.00f to Color(0xAA000000),
+                                    1.00f to Color(0x99000000),
                                     startX = size.width - sideFadePx,
                                     endX = size.width
                                 ),
@@ -279,10 +266,9 @@ fun TvNavigationUi(
                                 size = Size(sideFadePx, size.height)
                             )
 
-                            // Left fade
                             drawRect(
                                 brush = Brush.horizontalGradient(
-                                    0.00f to Color(0xAA000000),
+                                    0.00f to Color(0x99000000),
                                     1.00f to Color.Transparent,
                                     startX = 0f,
                                     endX = sideFadePx
@@ -291,11 +277,10 @@ fun TvNavigationUi(
                                 size = Size(sideFadePx, size.height)
                             )
 
-                            // Bottom fade
                             drawRect(
                                 brush = Brush.verticalGradient(
                                     0.00f to Color.Transparent,
-                                    1.00f to Color(0xAA000000),
+                                    1.00f to Color(0x99000000),
                                     startY = size.height - bottomFadePx,
                                     endY = size.height
                                 ),
@@ -305,7 +290,6 @@ fun TvNavigationUi(
                         },
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // 1. CHANNEL RAIL
                     item {
                         LazyRow(
                             state = channelRowState,
@@ -332,7 +316,6 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // 2. CATEGORY RAIL — aligned to channel rail start via contentPadding
                     item {
                         LazyRow(
                             state = categoryRowState,
@@ -362,7 +345,6 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // 3. PLAYLIST RAIL — aligned to channel rail start via contentPadding
                     item {
                         LazyRow(
                             state = playlistRowState,
@@ -399,23 +381,22 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // Safe-zone spacer at the bottom
                     item { Spacer(Modifier.height(32.dp)) }
                 }
             }
         }
 
-        // Top fade overlay — drawn last so it sits above the top bar and search bar.
+        // Simplified top fade overlay — 2 stops, less GPU work.
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(180.dp)
+                .height(160.dp)
                 .align(Alignment.TopCenter)
                 .drawWithContent {
                     drawContent()
                     drawRect(
                         brush = Brush.verticalGradient(
-                            0.00f to Color(0x88000000),
+                            0.00f to Color(0x77000000),
                             1.00f to Color.Transparent,
                             startY = 0f,
                             endY = size.height
@@ -454,14 +435,8 @@ private fun TopBar(
             text = fmt.format(Date(now)),
             fontSize = 40.sp,
             fontWeight = FontWeight.Light,
-            color = Color.White,
-            style = TextStyle(
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.8f),
-                    offset = Offset(1.5f, 1.5f),
-                    blurRadius = 4f
-                )
-            )
+            color = Color.White
+            // Shadow removed
         )
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -472,14 +447,8 @@ private fun TopBar(
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.8f),
-                            offset = Offset(1.5f, 1.5f),
-                            blurRadius = 4f
-                        )
-                    )
+                    overflow = TextOverflow.Ellipsis
+                    // Shadow removed
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -487,14 +456,8 @@ private fun TopBar(
                     fontSize = 12.sp,
                     color = Color(0xFFBDBDBD),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.7f),
-                            offset = Offset(1f, 1f),
-                            blurRadius = 3f
-                        )
-                    )
+                    overflow = TextOverflow.Ellipsis
+                    // Shadow removed
                 )
             }
             Spacer(Modifier.width(14.dp))
@@ -508,7 +471,6 @@ private fun TopBar(
 private fun SettingsButton(onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
 
-    // Same tone + transparency as the search bar: #0D0D0D at 80% / 90% alpha.
     val container = if (focused) Color(0xE60D0D0D) else Color(0xCC0D0D0D)
     val content = Color.White
 
@@ -552,7 +514,6 @@ private fun YuTubeSearchBar(
         onClick = { searchFocus.requestFocus() },
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            // #0D0D0D at 80% / 90% alpha — matches the settings icon.
             containerColor = Color(0xCC0D0D0D),
             focusedContainerColor = Color(0xE60D0D0D),
         ),
@@ -648,28 +609,16 @@ private fun SearchResultItem(
                     fontWeight = FontWeight.Medium,
                     color = Color.White,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.8f),
-                            offset = Offset(1f, 1f),
-                            blurRadius = 2f
-                        )
-                    )
+                    overflow = TextOverflow.Ellipsis
+                    // Shadow removed
                 )
                 Text(
                     channel.group,
                     fontSize = 11.sp,
                     color = Color.White.copy(alpha = 0.6f),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.7f),
-                            offset = Offset(1f, 1f),
-                            blurRadius = 2f
-                        )
-                    )
+                    overflow = TextOverflow.Ellipsis
+                    // Shadow removed
                 )
             }
             if (isSelected) {
@@ -701,7 +650,6 @@ private fun ChannelCard(
     val thumbWidth = 150.dp
     val thumbHeight = 90.dp
 
-    // Uniform logo size — all logos render inside a 68dp box, aspect ratio preserved.
     val logoSize = 68.dp
     val logoPx = with(density) { logoSize.roundToPx() }
 
@@ -741,7 +689,6 @@ private fun ChannelCard(
             shape = ClickableSurfaceDefaults.shape(shape),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
             colors = ClickableSurfaceDefaults.colors(
-                // #0D0D0D — same tone as pills and search bar.
                 containerColor = CardColor,
                 contentColor = Color.White,
                 focusedContainerColor = CardColor,
@@ -769,10 +716,10 @@ private fun ChannelCard(
                     .background(CardColor),
                 contentAlignment = Alignment.Center
             ) {
-                // No fallback initials — clean empty card if no logo available.
                 if (logoRequest != null) {
                     AsyncImage(
                         model = logoRequest,
+                        imageLoader = AppImageLoader.instance, // 👈 shared loader
                         contentDescription = channel.name,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.size(logoSize)
@@ -820,14 +767,8 @@ private fun ChannelCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             lineHeight = 15.sp,
-            modifier = Modifier.padding(horizontal = 2.dp),
-            style = TextStyle(
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.8f),
-                    offset = Offset(1f, 1f),
-                    blurRadius = 2f
-                )
-            )
+            modifier = Modifier.padding(horizontal = 2.dp)
+            // Shadow removed
         )
 
         Spacer(Modifier.height(1.dp))
@@ -838,14 +779,8 @@ private fun ChannelCard(
             color = Color(0xFFAAAAAA),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp),
-            style = TextStyle(
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.8f),
-                    offset = Offset(1f, 1f),
-                    blurRadius = 2f
-                )
-            )
+            modifier = Modifier.padding(horizontal = 2.dp)
+            // Shadow removed
         )
     }
 }
@@ -865,7 +800,6 @@ private fun PillTile(
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
         colors = ClickableSurfaceDefaults.colors(
-            // #0D0D0D — matching the channel cards and search bar.
             containerColor = CardColor,
             contentColor = Color.White,
             focusedContainerColor = CardColor,
@@ -908,14 +842,8 @@ private fun PillTile(
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (isSelected) Color.White else Color(0xFFDDDDDD),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(
-                    shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.8f),
-                        offset = Offset(1f, 1f),
-                        blurRadius = 2f
-                    )
-                )
+                overflow = TextOverflow.Ellipsis
+                // Shadow removed
             )
         }
     }
