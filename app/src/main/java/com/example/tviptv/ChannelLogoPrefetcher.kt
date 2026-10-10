@@ -28,8 +28,6 @@ object ChannelLogoPrefetcher {
                     .size(decodePx, decodePx)
                     .memoryCacheKey(url)
                     .diskCacheKey(url)
-                    .allowHardware(true)
-                    .crossfade(false)
                     .build()
                 loader.enqueue(request)
             }
