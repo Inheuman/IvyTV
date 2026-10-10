@@ -234,7 +234,8 @@ fun TvNavigationUi(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            // 👇 THE FIX: This spacer pushes everything below it to the bottom of the screen
+            Spacer(Modifier.weight(1f))
 
             if (!searchOpen) {
                 // Rails section — one overlay draws left, right, and bottom fades
