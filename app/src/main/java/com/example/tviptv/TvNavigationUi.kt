@@ -325,12 +325,18 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // 2. CATEGORY RAIL - Aligned via contentPadding (No Box wrapper)
+                    // 2. CATEGORY RAIL - Aligned via contentPadding
                     item {
                         LazyRow(
                             state = categoryRowState,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(start = 68.dp, end = 52.dp, vertical = 6.dp),
+                            // 👇 FIX: Use 4-param overload with top/bottom instead of vertical
+                            contentPadding = PaddingValues(
+                                start = 68.dp,
+                                end = 52.dp,
+                                top = 6.dp,
+                                bottom = 6.dp
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRestorer()
@@ -352,12 +358,18 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // 3. PLAYLIST RAIL - Aligned via contentPadding (No Box wrapper)
+                    // 3. PLAYLIST RAIL - Aligned via contentPadding
                     item {
                         LazyRow(
                             state = playlistRowState,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(start = 68.dp, end = 52.dp, vertical = 6.dp),
+                            // 👇 FIX: Use 4-param overload with top/bottom instead of vertical
+                            contentPadding = PaddingValues(
+                                start = 68.dp,
+                                end = 52.dp,
+                                top = 6.dp,
+                                bottom = 6.dp
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRestorer()
