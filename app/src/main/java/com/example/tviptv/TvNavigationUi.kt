@@ -160,6 +160,7 @@ fun TvNavigationUi(
                 false
             }
     ) {
+        // Base scrim — darkens the whole screen toward the bottom.
         Box(
             Modifier
                 .fillMaxSize()
@@ -167,8 +168,7 @@ fun TvNavigationUi(
         )
 
         Column(Modifier.fillMaxSize()) {
-            // Top bar — natural height. Do NOT add a weighted spacer here; it would
-            // claim the entire screen and collapse every sibling below it.
+            // Top bar — natural height. No weighted spacer here.
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -234,42 +234,86 @@ fun TvNavigationUi(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
 
             if (!searchOpen) {
-                Column(Modifier.fillMaxWidth()) {
-                    Box(Modifier.padding(horizontal = 48.dp)) {
-                        RailHeader("Channels")
-                    }
+                // Rails section — one overlay draws left, right, and bottom fades
+                // across all three rails, so the fades look continuous.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .drawWithContent {
+                            drawContent()
 
-                    FadingRail(state = channelRowState) {
-                        itemsIndexed(channels, key = { _, ch -> ch.url }) { index, channel ->
-                            ChannelCard(
-                                channel = channel,
-                                number = index + 1,
-                                isCurrent = channel.url == currentUrl,
-                                isFav = channel.url in favs,
-                                focusRequester = channelFocusRequesters.getOrNull(index),
-                                onFocus = { onChannelFocused(channel.url) },
-                                onClick = { onChannelSelected(channel) },
-                                onLong = { onFavToggle(channel) }
+                            val sideFadePx = 120.dp.toPx()
+                            val bottomFadePx = 64.dp.toPx()
+
+                            // Right fade.
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0.00f to Color.Transparent,
+                                    1.00f to Color(0xAA000000),
+                                    startX = size.width - sideFadePx,
+                                    endX = size.width
+                                ),
+                                topLeft = Offset(size.width - sideFadePx, 0f),
+                                size = Size(sideFadePx, size.height)
+                            )
+
+                            // Left fade.
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0.00f to Color(0xAA000000),
+                                    1.00f to Color.Transparent,
+                                    startX = 0f,
+                                    endX = sideFadePx
+                                ),
+                                topLeft = Offset.Zero,
+                                size = Size(sideFadePx, size.height)
+                            )
+
+                            // Bottom fade.
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.00f to Color.Transparent,
+                                    1.00f to Color(0xAA000000),
+                                    startY = size.height - bottomFadePx,
+                                    endY = size.height
+                                ),
+                                topLeft = Offset(0f, size.height - bottomFadePx),
+                                size = Size(size.width, bottomFadePx)
                             )
                         }
-                    }
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        // Channel rail — no header.
+                        FadingRail(state = channelRowState) {
+                            itemsIndexed(channels, key = { _, ch -> ch.url }) { index, channel ->
+                                ChannelCard(
+                                    channel = channel,
+                                    number = index + 1,
+                                    isCurrent = channel.url == currentUrl,
+                                    isFav = channel.url in favs,
+                                    focusRequester = channelFocusRequesters.getOrNull(index),
+                                    onFocus = { onChannelFocused(channel.url) },
+                                    onClick = { onChannelSelected(channel) },
+                                    onLong = { onFavToggle(channel) }
+                                )
+                            }
+                        }
 
-                    Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(6.dp))
 
-                    LazyColumn(
-                        state = bottomColumnState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(112.dp)
-                            .padding(horizontal = 48.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        item {
-                            Column {
-                                RailHeader("Categories")
+                        // Categories and playlists — no headers.
+                        LazyColumn(
+                            state = bottomColumnState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(96.dp)
+                                .padding(horizontal = 48.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            item {
                                 FadingRail(state = categoryRowState) {
                                     items(groupNames, key = { it }) { g ->
                                         val label =
@@ -283,11 +327,8 @@ fun TvNavigationUi(
                                     }
                                 }
                             }
-                        }
 
-                        item {
-                            Column {
-                                RailHeader("Playlists")
+                            item {
                                 FadingRail(state = playlistRowState) {
                                     itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
                                         PillTile(
@@ -308,35 +349,38 @@ fun TvNavigationUi(
                                 }
                             }
                         }
-                    }
 
-                    Spacer(Modifier.height(24.dp))
+                        Spacer(Modifier.height(16.dp))
+                    }
                 }
             }
         }
+
+        // Top fade overlay — drawn last so it sits above the top bar and search bar.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(220.dp)
+                .align(Alignment.TopCenter)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.00f to Color(0xAA000000),
+                            1.00f to Color.Transparent,
+                            startY = 0f,
+                            endY = size.height
+                        ),
+                        topLeft = Offset.Zero,
+                        size = size
+                    )
+                }
+        )
     }
 
     BackHandler(enabled = true) { onDismiss() }
 }
 
-@Composable
-private fun RailHeader(text: String) {
-    Text(
-        text = text,
-        fontSize = 16.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = Color.White,
-        modifier = Modifier.padding(bottom = 6.dp, start = 4.dp)
-    )
-}
-
-/**
- * Horizontal rail with a right-edge fade when there is more content to scroll to.
- *
- * The fade is drawn as a pure draw-pass overlay via [drawWithContent] — it is NOT a
- * sibling composable. Toggling it only invalidates the draw phase, never the layout
- * phase, so it cannot reflow the rails below it.
- */
 @Composable
 private fun FadingRail(
     state: LazyListState,
@@ -349,23 +393,7 @@ private fun FadingRail(
         contentPadding = PaddingValues(horizontal = 52.dp, vertical = 6.dp),
         modifier = modifier
             .fillMaxWidth()
-            .focusRestorer()
-            .drawWithContent {
-                drawContent()
-                if (state.canScrollForward) {
-                    val fadeWidthPx = 80.dp.toPx()
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            0.00f to Color.Transparent,
-                            1.00f to Color(0xCC000000),
-                            startX = size.width - fadeWidthPx,
-                            endX = size.width
-                        ),
-                        topLeft = Offset(size.width - fadeWidthPx, 0f),
-                        size = Size(fadeWidthPx, size.height)
-                    )
-                }
-            },
+            .focusRestorer(),
         content = content
     )
 }
@@ -670,7 +698,7 @@ private fun ChannelCard(
                 border = Border.None,
                 focusedBorder = Border(
                     border = BorderStroke(2.dp, Color.White),
-                    shape = shape
+                    shape = 10.dp
                 )
             ),
             modifier = Modifier
