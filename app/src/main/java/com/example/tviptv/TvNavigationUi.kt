@@ -2,6 +2,7 @@ package com.example.tviptv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +31,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
@@ -59,8 +63,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,11 +86,9 @@ import kotlinx.coroutines.launch
 
 private val CardColor = Color(0xFF0D0D0D)
 
-// ── Scroll pacing constants ──
 private const val HORIZONTAL_REPEAT_THROTTLE_MS = 200L
 private const val VERTICAL_REPEAT_THROTTLE_MS = 400L
 
-// Pixel size for the decoded channel logo.
 private val LOGO_SIZE_DP = 68.dp
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -97,6 +101,7 @@ fun TvNavigationUi(
     groupNames: List<String>,
     group: String,
     recent: List<String>,
+    recentSearches: List<String>,
     playlists: List<Playlist>,
     active: Int,
     channelRowState: LazyListState,
@@ -110,6 +115,7 @@ fun TvNavigationUi(
     onPlaylistSelected: (Int) -> Unit,
     onAddPlaylist: () -> Unit,
     onOpenSettings: () -> Unit,
+    onRecentSearchPicked: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val categoryRowState = rememberLazyListState()
@@ -132,8 +138,19 @@ fun TvNavigationUi(
     }
 
     var searchOpen by remember { mutableStateOf(false) }
+    var searchFocused by remember { mutableStateOf(false) }
     var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
     var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
+
+    // The search bar lifts up when focused, making room for the results/recents list below.
+    val searchLift by animateDpAsState(
+        targetValue = if (searchFocused) 120.dp else 0.dp,
+        animationSpec = tween(durationMillis = 220),
+        label = "searchLift"
+    )
+
+    // Rails hide while the user is searching (typed or focused).
+    val railsVisible = !searchOpen && !searchFocused
 
     LaunchedEffect(Unit) {
         val targetIndex = initialFocusUrl
@@ -154,6 +171,17 @@ fun TvNavigationUi(
         searchOpen = query.isNotEmpty()
     }
 
+    // Keep the channel rail aligned with the currently-playing channel
+    // when search is closed.
+    LaunchedEffect(currentUrl, searchOpen) {
+        if (!searchOpen && !searchFocused) {
+            val i = channels.indexOfFirst { it.url == currentUrl }
+            if (i >= 0 && channelRowState.firstVisibleItemIndex != i) {
+                channelRowState.scrollToItem(i)
+            }
+        }
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -162,7 +190,6 @@ fun TvNavigationUi(
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 onUserActivity()
 
-                // Throttle only repeats. First press always passes through.
                 if (e.nativeKeyEvent.repeatCount > 0) {
                     val now = System.currentTimeMillis()
                     when (e.nativeKeyEvent.keyCode) {
@@ -186,7 +213,7 @@ fun TvNavigationUi(
             }
     ) {
         Column(Modifier.fillMaxSize()) {
-            // TOP CONTENT
+            // TOP BAR — stays put; only the search bar lifts.
             AnimatedVisibility(
                 visible = true,
                 enter = fadeIn(animationSpec = tween(220, delayMillis = 40)) +
@@ -206,30 +233,24 @@ fun TvNavigationUi(
                         .padding(horizontal = 48.dp, vertical = 24.dp)
                 ) {
                     TopBar(
-                        nowPlaying = channels.firstOrNull { it.url == currentUrl },
-                        onOpenSettings = onOpenSettings
+                        nowPlaying = channels.firstOrNull { it.url == currentUrl }
                     )
                 }
             }
 
-            // SEARCH BOX
-            AnimatedVisibility(
-                visible = true,
-                enter = fadeIn(animationSpec = tween(220, delayMillis = 80)) +
-                        slideInVertically(
-                            animationSpec = tween(220, delayMillis = 80),
-                            initialOffsetY = { it / 3 }
-                        ),
-                exit = fadeOut(animationSpec = tween(180)) +
-                        slideOutVertically(
-                            animationSpec = tween(180),
-                            targetOffsetY = { it / 3 }
-                        )
+            // SEARCH BAR + DROPDOWN
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(if (searchFocused || searchOpen) 344.dp else 60.dp),
+                contentAlignment = Alignment.TopCenter
             ) {
+                // Lifted search bar
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 16.dp),
+                        .offset(y = -searchLift)
+                        .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     YuTubeSearchBar(
@@ -239,42 +260,87 @@ fun TvNavigationUi(
                             searchOpen = it.isNotEmpty()
                         },
                         searchFocus = searchFocus,
+                        onSearchFocusChange = { searchFocused = it },
                         modifier = Modifier.width(520.dp)
                     )
                 }
-            }
 
-            // Search results dropdown
-            AnimatedVisibility(
-                visible = searchOpen && filteredChannels.isNotEmpty(),
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
+                // Results / recent searches dropdown
+                AnimatedVisibility(
+                    visible = searchFocused &&
+                            (query.isNotBlank() || recentSearches.isNotEmpty()),
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = 60.dp - searchLift)
+                        .width(520.dp)
                         .height(300.dp)
-                        .padding(horizontal = 48.dp, vertical = 12.dp)
-                        .background(CardColor, RoundedCornerShape(12.dp))
-                        .clip(RoundedCornerShape(12.dp))
                 ) {
-                    LazyColumn(
-                        state = searchResultsState,
-                        modifier = Modifier
+                    val isShowingRecents = query.isBlank() && recentSearches.isNotEmpty()
+                    val itemsList: List<Channel> = if (isShowingRecents) {
+                        recentSearches.mapNotNull { url ->
+                            channels.firstOrNull { it.url == url }
+                        }
+                    } else {
+                        filteredChannels
+                    }
+
+                    Box(
+                        Modifier
                             .fillMaxSize()
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(CardColor)
                     ) {
-                        items(filteredChannels, key = { it.url }) { channel ->
-                            SearchResultItem(
-                                channel = channel,
-                                isSelected = channel.url == currentUrl,
-                                onClick = {
-                                    onChannelSelected(channel)
-                                    onQueryChange("")
-                                    searchOpen = false
+                        if (itemsList.isNotEmpty()) {
+                            LazyColumn(
+                                state = searchResultsState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = 12.dp, bottom = 8.dp, start = 8.dp, end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (isShowingRecents) {
+                                    item(key = "__recents_header__") {
+                                        Text(
+                                            text = "Recent",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color(0xFF888888),
+                                            modifier = Modifier.padding(
+                                                start = 12.dp, top = 4.dp, bottom = 4.dp
+                                            )
+                                        )
+                                    }
                                 }
-                            )
+
+                                items(itemsList, key = { it.url }) { channel ->
+                                    SearchResultItem(
+                                        channel = channel,
+                                        isSelected = channel.url == currentUrl,
+                                        onClick = {
+                                            if (isShowingRecents) {
+                                                onRecentSearchPicked(channel.url)
+                                            } else {
+                                                onChannelSelected(channel)
+                                            }
+                                            onQueryChange("")
+                                            searchOpen = false
+                                            searchFocused = false
+
+                                            // Silent scroll: bring the picked channel to the
+                                            // front of the channel rail while the nav UI is closing.
+                                            scope.launch {
+                                                delay(150)
+                                                val i = channels.indexOfFirst {
+                                                    it.url == channel.url
+                                                }
+                                                if (i >= 0) channelRowState.scrollToItem(i)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -282,9 +348,9 @@ fun TvNavigationUi(
 
             Spacer(Modifier.weight(1f))
 
-            // RAILS
+            // RAILS — hidden while search is focused or has text.
             AnimatedVisibility(
-                visible = !searchOpen,
+                visible = railsVisible,
                 enter = fadeIn(animationSpec = tween(220, delayMillis = 60)) +
                         slideInVertically(
                             animationSpec = tween(220, delayMillis = 60),
@@ -305,7 +371,7 @@ fun TvNavigationUi(
                     item {
                         LazyRow(
                             state = channelRowState,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
                             contentPadding = PaddingValues(horizontal = 52.dp, vertical = 6.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -319,7 +385,6 @@ fun TvNavigationUi(
                                     focusRequester = channelFocusRequesters.getOrNull(index),
                                     onFocus = { url ->
                                         onChannelFocused(url)
-                                        // Smooth horizontal focus scroll
                                         scope.launch {
                                             val i = channels.indexOfFirst { it.url == url }
                                             if (i >= 0) channelRowState.animateScrollToItem(i)
@@ -365,7 +430,7 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // 3. PLAYLIST RAIL
+                    // 3. PLAYLIST RAIL — last pill no longer traps right
                     item {
                         LazyRow(
                             state = playlistRowState,
@@ -379,15 +444,11 @@ fun TvNavigationUi(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
-                                val isLastPlaylist = index == playlists.lastIndex
                                 PillTile(
                                     label = pl.name,
                                     isSelected = index == active,
                                     leadingIcon = null,
-                                    onClick = { onPlaylistSelected(index) },
-                                    modifier = if (isLastPlaylist) {
-                                        Modifier.focusProperties { right = FocusRequester.Cancel }
-                                    } else Modifier
+                                    onClick = { onPlaylistSelected(index) }
                                 )
                             }
                             item(key = "__add__") {
@@ -397,6 +458,55 @@ fun TvNavigationUi(
                                     leadingIcon = Icons.Default.Add,
                                     onClick = onAddPlaylist,
                                     modifier = Modifier.focusProperties { right = FocusRequester.Cancel }
+                                )
+                            }
+                        }
+                    }
+
+                    // 4. SETTINGS RAIL — separate row, right-trap, down → first visible card
+                    item {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(
+                                start = 68.dp,
+                                end = 52.dp,
+                                top = 6.dp,
+                                bottom = 6.dp
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            item(key = "__settings__") {
+                                PillTile(
+                                    label = "Settings",
+                                    isSelected = false,
+                                    leadingIcon = Icons.Default.Settings,
+                                    onClick = onOpenSettings,
+                                    modifier = Modifier
+                                        .focusProperties {
+                                            right = FocusRequester.Cancel
+                                            down = FocusRequester.Cancel
+                                        }
+                                        .onPreviewKeyEvent { e ->
+                                            if (e.type == KeyEventType.KeyDown &&
+                                                e.nativeKeyEvent.keyCode ==
+                                                    android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
+                                                e.nativeKeyEvent.repeatCount == 0
+                                            ) {
+                                                val firstVisible =
+                                                    channelRowState.firstVisibleItemIndex
+                                                val target = channelFocusRequesters
+                                                    .getOrNull(firstVisible)
+                                                if (target != null) {
+                                                    target.requestFocus()
+                                                    scope.launch {
+                                                        channelRowState.animateScrollToItem(
+                                                            firstVisible
+                                                        )
+                                                    }
+                                                    true
+                                                } else false
+                                            } else false
+                                        }
                                 )
                             }
                         }
@@ -415,7 +525,6 @@ fun TvNavigationUi(
 @Composable
 private fun TopBar(
     nowPlaying: Channel?,
-    onOpenSettings: () -> Unit,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -438,59 +547,22 @@ private fun TopBar(
             color = Color.White
         )
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = nowPlaying?.name ?: "—",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = nowPlaying?.group ?: "",
-                    fontSize = 12.sp,
-                    color = Color(0xFFBDBDBD),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.width(14.dp))
-            SettingsButton(onClick = onOpenSettings)
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun SettingsButton(onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-
-    val container = if (focused) Color(0xE60D0D0D) else Color(0xCC0D0D0D)
-    val content = Color.White
-
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = container,
-            contentColor = content,
-            focusedContainerColor = container,
-            focusedContentColor = content,
-        ),
-        modifier = Modifier
-            .size(42.dp)
-            .onFocusChanged { focused = it.isFocused }
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(
-                Icons.Default.Settings,
-                contentDescription = "Settings",
-                tint = content,
-                modifier = Modifier.size(20.dp)
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = nowPlaying?.name ?: "—",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = nowPlaying?.group ?: "",
+                fontSize = 12.sp,
+                color = Color(0xFFBDBDBD),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -502,13 +574,19 @@ private fun YuTubeSearchBar(
     query: String,
     onQuery: (String) -> Unit,
     searchFocus: FocusRequester,
+    onSearchFocusChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val textFieldFocus = remember { FocusRequester() }
 
     val shape = RoundedCornerShape(24.dp)
     Surface(
-        onClick = { searchFocus.requestFocus() },
+        onClick = {
+            textFieldFocus.requestFocus()
+            keyboard?.show()
+        },
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color(0xCC0D0D0D),
@@ -517,7 +595,10 @@ private fun YuTubeSearchBar(
         modifier = modifier
             .height(44.dp)
             .focusRequester(searchFocus)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                onSearchFocusChange(it.isFocused)
+            }
     ) {
         Row(
             Modifier
@@ -551,7 +632,16 @@ private fun YuTubeSearchBar(
                         fontWeight = FontWeight.Normal
                     ),
                     cursorBrush = SolidColor(Color.White),
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { keyboard?.hide() }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(textFieldFocus)
+                        .onFocusChanged { state ->
+                            if (state.isFocused) keyboard?.show() else keyboard?.hide()
+                        }
                 )
             }
         }
@@ -642,8 +732,9 @@ private fun ChannelCard(
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
-    val thumbWidth = 150.dp
-    val thumbHeight = 90.dp
+
+    val thumbWidth = 220.dp
+    val thumbHeight = 132.dp
 
     val logoSize = LOGO_SIZE_DP
     val logoPx = with(density) { logoSize.roundToPx() }
@@ -652,14 +743,14 @@ private fun ChannelCard(
         channel.logo?.let {
             ImageRequest.Builder(ctx)
                 .data(it)
-                .size(logoPx, logoPx)   // exact pixel density — no over-decode
+                .size(logoPx, logoPx)
                 .crossfade(false)
                 .allowHardware(true)
                 .build()
         }
     }
 
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(12.dp)
 
     Column(
         Modifier
@@ -713,13 +804,13 @@ private fun ChannelCard(
                     Box(
                         Modifier
                             .align(Alignment.BottomStart)
-                            .padding(4.dp)
+                            .padding(6.dp)
                             .background(Color(0xFFE53935), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(
                             "LIVE",
-                            fontSize = 9.sp,
+                            fontSize = 11.sp,
                             color = Color.White,
                             fontWeight = FontWeight.Bold
                         )
@@ -730,34 +821,34 @@ private fun ChannelCard(
                     Box(
                         Modifier
                             .align(Alignment.TopStart)
-                            .padding(4.dp)
+                            .padding(6.dp)
                             .background(Color(0x99000000), RoundedCornerShape(50))
-                            .padding(3.dp)
+                            .padding(4.dp)
                     ) {
-                        Text("★", fontSize = 9.sp, color = Color(0xFFFFD54F))
+                        Text("★", fontSize = 11.sp, color = Color(0xFFFFD54F))
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(6.dp))
 
         Text(
             channel.name,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
             color = Color.White,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 15.sp,
+            lineHeight = 18.sp,
             modifier = Modifier.padding(horizontal = 2.dp)
         )
 
-        Spacer(Modifier.height(1.dp))
+        Spacer(Modifier.height(2.dp))
 
         Text(
             "#$number",
-            fontSize = 10.sp,
+            fontSize = 11.sp,
             color = Color(0xFFAAAAAA),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
