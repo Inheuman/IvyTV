@@ -252,9 +252,12 @@ fun PlayerScreen(
         }
     }
 
+    // 👇 Zapping: cycles through the current queue with wrap-around.
+    // Right / Channel Down → next. Left / Channel Up → previous.
     fun zap(d: Int) {
         val q = if (queue.any { it.url == current.url }) queue else channels
         val i = q.indexOfFirst { it.url == current.url }
+        if (i < 0) return
         playingUrl = q[(i + d + q.size) % q.size].url
     }
 
@@ -270,10 +273,11 @@ fun PlayerScreen(
 
         BufferingOverlay(visible = buffering && !railOpen)
 
+        // Fade in/out — 200 ms in, 250 ms out, YouTube TV style.
         AnimatedVisibility(
             visible = railOpen,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(220)),
+            enter = fadeIn(animationSpec = tween(durationMillis = 200)),
+            exit = fadeOut(animationSpec = tween(durationMillis = 250)),
             modifier = Modifier.fillMaxSize()
         ) {
             TvNavigationUi(
@@ -321,14 +325,19 @@ fun PlayerScreen(
                     .onKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                         when (e.nativeKeyEvent.keyCode) {
-                            KeyEvent.KEYCODE_DPAD_CENTER,
-                            KeyEvent.KEYCODE_ENTER,
+                            // 👇 Directional + Menu open the nav UI.
+                            // OK / Center / Enter are intentionally excluded.
                             KeyEvent.KEYCODE_DPAD_UP,
-                            KeyEvent.KEYCODE_MENU,
-                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            KeyEvent.KEYCODE_DPAD_DOWN,
+                            KeyEvent.KEYCODE_DPAD_LEFT,
+                            KeyEvent.KEYCODE_DPAD_RIGHT,
+                            KeyEvent.KEYCODE_MENU -> {
                                 if (e.nativeKeyEvent.repeatCount == 0) railOpen = true
                                 true
                             }
+                            // 👇 Physical channel buttons zap channels.
+                            // Channel Up → previous channel.
+                            // Channel Down → next channel.
                             KeyEvent.KEYCODE_CHANNEL_UP -> {
                                 zap(-1); true
                             }
