@@ -2,6 +2,7 @@ package com.example.tviptv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -48,7 +49,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -84,23 +84,27 @@ import kotlinx.coroutines.delay
 
 /**
  * YouTube TV style widely-spread gradient.
- * Keeps the center fully transparent (so a white video stays white)
- * while heavily darkening the top and bottom edges for text readability.
+ * Keeps the center fully transparent so a bright video stays bright,
+ * while darkening the top and bottom edges for text readability.
  */
 private val YouTubeTvScrimStops: Array<Pair<Float, Color>> = arrayOf(
-    // Top Edge: Dark, fades out quickly
     0.00f to Color.Black.copy(alpha = 0.80f),
     0.15f to Color.Black.copy(alpha = 0.40f),
-    0.30f to Color.Transparent, // Fully transparent by 30% down
-
-    // Center: Completely clear (0% opacity) so the video is bright
+    0.30f to Color.Transparent,
     0.50f to Color.Transparent,
-
-    // Bottom Edge: Fades back in for controls
     0.70f to Color.Transparent,
     0.85f to Color.Black.copy(alpha = 0.50f),
     1.00f to Color.Black.copy(alpha = 0.90f)
 )
+
+/** Shared focus spring — snappy, no bounce, settles fast for smooth D-pad navigation. */
+private val FocusSpring = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessHigh
+)
+
+/** Card/pill base color — very dark near-black charcoal. */
+private val CardColor = Color(0xFF0D0D0D)
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -174,7 +178,7 @@ fun TvNavigationUi(
                 false
             }
     ) {
-        // Base scrim — uses the YouTube TV wide spread gradient.
+        // Base scrim — YouTube TV wide spread gradient.
         Box(
             Modifier
                 .fillMaxSize()
@@ -182,7 +186,7 @@ fun TvNavigationUi(
         )
 
         Column(Modifier.fillMaxSize()) {
-            // Top bar — natural height. No weighted spacer here.
+            // Top bar
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -194,7 +198,7 @@ fun TvNavigationUi(
                 )
             }
 
-            // Search bar (centered).
+            // Search bar (centered)
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -212,7 +216,7 @@ fun TvNavigationUi(
                 )
             }
 
-            // Search results dropdown.
+            // Search results dropdown
             AnimatedVisibility(
                 visible = searchOpen && filteredChannels.isNotEmpty(),
                 enter = fadeIn(),
@@ -223,7 +227,7 @@ fun TvNavigationUi(
                         .fillMaxWidth()
                         .height(300.dp)
                         .padding(horizontal = 48.dp, vertical = 12.dp)
-                        .background(Color(0xFF1A1A1A), RoundedCornerShape(12.dp))
+                        .background(CardColor, RoundedCornerShape(12.dp))
                         .clip(RoundedCornerShape(12.dp))
                 ) {
                     LazyColumn(
@@ -248,12 +252,11 @@ fun TvNavigationUi(
                 }
             }
 
-            // This spacer pushes everything below it to the bottom of the screen
+            // Pushes the rail block to the bottom of the screen
             Spacer(Modifier.weight(1f))
 
             if (!searchOpen) {
                 // Unified vertical scroller for all three rails.
-                // No bottom padding here — we want the content to extend to the edge.
                 LazyColumn(
                     state = bottomColumnState,
                     modifier = Modifier
@@ -264,7 +267,7 @@ fun TvNavigationUi(
                             val sideFadePx = 120.dp.toPx()
                             val bottomFadePx = 64.dp.toPx()
 
-                            // Right fade.
+                            // Right fade
                             drawRect(
                                 brush = Brush.horizontalGradient(
                                     0.00f to Color.Transparent,
@@ -276,7 +279,7 @@ fun TvNavigationUi(
                                 size = Size(sideFadePx, size.height)
                             )
 
-                            // Left fade.
+                            // Left fade
                             drawRect(
                                 brush = Brush.horizontalGradient(
                                     0.00f to Color(0xAA000000),
@@ -288,7 +291,7 @@ fun TvNavigationUi(
                                 size = Size(sideFadePx, size.height)
                             )
 
-                            // Bottom fade.
+                            // Bottom fade
                             drawRect(
                                 brush = Brush.verticalGradient(
                                     0.00f to Color.Transparent,
@@ -304,10 +307,14 @@ fun TvNavigationUi(
                 ) {
                     // 1. CHANNEL RAIL
                     item {
-                        FadingRail(state = channelRowState) {
+                        LazyRow(
+                            state = channelRowState,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = 52.dp, vertical = 6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             itemsIndexed(channels, key = { _, ch -> ch.url }) { index, channel ->
                                 val isLastChannel = index == channels.lastIndex
-                                
                                 ChannelCard(
                                     channel = channel,
                                     number = index + 1,
@@ -325,21 +332,18 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // 2. CATEGORY RAIL - Aligned via contentPadding
+                    // 2. CATEGORY RAIL — aligned to channel rail start via contentPadding
                     item {
                         LazyRow(
                             state = categoryRowState,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            // 👇 FIX: Use 4-param overload with top/bottom instead of vertical
                             contentPadding = PaddingValues(
                                 start = 68.dp,
                                 end = 52.dp,
                                 top = 6.dp,
                                 bottom = 6.dp
                             ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRestorer()
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             items(groupNames, key = { it }) { g ->
                                 val label =
@@ -358,21 +362,18 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // 3. PLAYLIST RAIL - Aligned via contentPadding
+                    // 3. PLAYLIST RAIL — aligned to channel rail start via contentPadding
                     item {
                         LazyRow(
                             state = playlistRowState,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            // 👇 FIX: Use 4-param overload with top/bottom instead of vertical
                             contentPadding = PaddingValues(
                                 start = 68.dp,
                                 end = 52.dp,
                                 top = 6.dp,
                                 bottom = 6.dp
                             ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRestorer()
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
                                 val isLastPlaylist = index == playlists.lastIndex
@@ -398,10 +399,8 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // Safe-zone spacer at the very bottom.
-                    item {
-                        Spacer(Modifier.height(32.dp))
-                    }
+                    // Safe-zone spacer at the bottom
+                    item { Spacer(Modifier.height(32.dp)) }
                 }
             }
         }
@@ -429,23 +428,6 @@ fun TvNavigationUi(
     }
 
     BackHandler(enabled = true) { onDismiss() }
-}
-
-@Composable
-private fun FadingRail(
-    state: LazyListState,
-    modifier: Modifier = Modifier,
-    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
-) {
-    LazyRow(
-        state = state,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(horizontal = 52.dp, vertical = 6.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .focusRestorer(),
-        content = content
-    )
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -525,13 +507,15 @@ private fun TopBar(
 @Composable
 private fun SettingsButton(onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val container = if (focused) Color.White else Color(0x991C1C1C)
-    val content = if (focused) Color.Black else Color.White
+
+    // Same tone + transparency as the search bar: #0D0D0D at 80% / 90% alpha.
+    val container = if (focused) Color(0xE60D0D0D) else Color(0xCC0D0D0D)
+    val content = Color.White
 
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.1f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = container,
             contentColor = content,
@@ -562,18 +546,15 @@ private fun YuTubeSearchBar(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val borderColor by animateFloatAsState(
-        targetValue = if (focused) 1f else 0.3f,
-        label = "searchBorderAlpha"
-    )
 
     val shape = RoundedCornerShape(24.dp)
     Surface(
         onClick = { searchFocus.requestFocus() },
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color(0x33000000),
-            focusedContainerColor = Color(0x4D000000),
+            // #0D0D0D at 80% / 90% alpha — matches the settings icon.
+            containerColor = Color(0xCC0D0D0D),
+            focusedContainerColor = Color(0xE60D0D0D),
         ),
         modifier = modifier
             .height(44.dp)
@@ -626,24 +607,14 @@ private fun SearchResultItem(
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.02f else 1f,
-        animationSpec = spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-        ),
-        label = "searchItemScale"
-    )
-
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isSelected) Color(0xFF2A2A2A) else Color(0x4D2A2A2A),
+            containerColor = if (isSelected) CardColor else Color(0x4D0D0D0D),
             contentColor = Color.White,
-            focusedContainerColor = Color(0xFF3A3A3A),
+            focusedContainerColor = Color(0xFF1A1A1A),
             focusedContentColor = Color.White,
         ),
         border = ClickableSurfaceDefaults.border(
@@ -656,11 +627,6 @@ private fun SearchResultItem(
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
     ) {
         Row(
             Modifier
@@ -734,23 +700,26 @@ private fun ChannelCard(
     val density = LocalDensity.current
     val thumbWidth = 150.dp
     val thumbHeight = 90.dp
-    val logoPx = with(density) { 40.dp.roundToPx() }
-    val logoRequest: ImageRequest? = channel.logo?.let {
-        ImageRequest.Builder(ctx)
-            .data(it)
-            .size(logoPx, logoPx)
-            .crossfade(false)
-            .allowHardware(true)
-            .build()
+
+    // Uniform logo size — all logos render inside a 68dp box, aspect ratio preserved.
+    val logoSize = 68.dp
+    val logoPx = with(density) { logoSize.roundToPx() }
+
+    val logoRequest: ImageRequest? = remember(channel.logo) {
+        channel.logo?.let {
+            ImageRequest.Builder(ctx)
+                .data(it)
+                .size(logoPx, logoPx)
+                .crossfade(false)
+                .allowHardware(true)
+                .build()
+        }
     }
 
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.06f else 1f,
-        animationSpec = spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
-        ),
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = FocusSpring,
         label = "channelCardScale"
     )
 
@@ -763,10 +732,6 @@ private fun ChannelCard(
                 if (it.isFocused) onFocus()
             }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .width(thumbWidth)
             .then(modifier)
     ) {
@@ -776,9 +741,10 @@ private fun ChannelCard(
             shape = ClickableSurfaceDefaults.shape(shape),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
             colors = ClickableSurfaceDefaults.colors(
-                containerColor = Color(0xFF1F1F1F),
+                // #0D0D0D — same tone as pills and search bar.
+                containerColor = CardColor,
                 contentColor = Color.White,
-                focusedContainerColor = Color(0xFF2A2A2A),
+                focusedContainerColor = CardColor,
                 focusedContentColor = Color.White,
             ),
             border = ClickableSurfaceDefaults.border(
@@ -791,26 +757,25 @@ private fun ChannelCard(
             modifier = Modifier
                 .width(thumbWidth)
                 .height(thumbHeight)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
         ) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .clip(shape)
-                    .background(Color(0xFF161616)),
+                    .background(CardColor),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    channel.name.take(2).uppercase(),
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0x44FFFFFF)
-                )
+                // No fallback initials — clean empty card if no logo available.
                 if (logoRequest != null) {
                     AsyncImage(
                         model = logoRequest,
                         contentDescription = channel.name,
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(logoSize)
                     )
                 }
 
@@ -900,9 +865,10 @@ private fun PillTile(
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isSelected) Color(0xFF2A2A2A) else Color(0xFF1A1A1A),
+            // #0D0D0D — matching the channel cards and search bar.
+            containerColor = CardColor,
             contentColor = Color.White,
-            focusedContainerColor = Color(0xFF2A2A2A),
+            focusedContainerColor = CardColor,
             focusedContentColor = Color.White,
         ),
         border = ClickableSurfaceDefaults.border(
