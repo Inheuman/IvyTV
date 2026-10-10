@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,11 +44,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -165,8 +167,7 @@ fun TvNavigationUi(
         )
 
         Column(Modifier.fillMaxSize()) {
-            // Top bar — fixed natural height. Do NOT add a weighted Spacer here;
-            // it would claim the whole screen and collapse every sibling below it.
+            // Top bar — natural height, no weighted spacer.
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -178,7 +179,7 @@ fun TvNavigationUi(
                 )
             }
 
-            // Search bar (centered)
+            // Search bar (centered).
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -196,7 +197,7 @@ fun TvNavigationUi(
                 )
             }
 
-            // Search results dropdown
+            // Search results dropdown.
             AnimatedVisibility(
                 visible = searchOpen && filteredChannels.isNotEmpty(),
                 enter = fadeIn(),
@@ -328,35 +329,46 @@ private fun RailHeader(text: String) {
     )
 }
 
+/**
+ * Horizontal rail with a right-edge fade when there is more content to scroll to.
+ *
+ * The fade is drawn as a pure draw-pass overlay via [drawWithContent] — it is NOT a
+ * sibling composable. This means toggling it on/off (when canScrollForward flips)
+ * only invalidates the draw phase, never the layout phase. Previously, the fade
+ * was a conditionally-composed Box, and its appearance/disappearance changed the
+ * measured height of the enclosing Box, which reflowed every rail below it.
+ */
 @Composable
 private fun FadingRail(
     state: LazyListState,
+    modifier: Modifier = Modifier,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
-    Box(Modifier.fillMaxWidth().focusProperties { canFocus = false }) {
-        LazyRow(
-            state = state,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(horizontal = 52.dp, vertical = 6.dp),
-            modifier = Modifier.fillMaxWidth().focusRestorer(),
-            content = content
-        )
-        if (state.canScrollForward) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(80.dp)
-                    .fillMaxHeight()
-                    .focusProperties { canFocus = false }
-                    .background(
-                        Brush.horizontalGradient(
+    LazyRow(
+        state = state,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 52.dp, vertical = 6.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .focusRestorer()
+            .drawWithContent {
+                drawContent()
+                if (state.canScrollForward) {
+                    val fadeWidthPx = 80.dp.toPx()
+                    drawRect(
+                        brush = Brush.horizontalGradient(
                             0.00f to Color.Transparent,
-                            1.00f to Color(0xCC000000)
-                        )
+                            1.00f to Color(0xCC000000),
+                            startX = size.width - fadeWidthPx,
+                            endX = size.width
+                        ),
+                        topLeft = Offset(size.width - fadeWidthPx, 0f),
+                        size = Size(fadeWidthPx, size.height)
                     )
-            )
-        }
-    }
+                }
+            },
+        content = content
+    )
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -659,7 +671,7 @@ private fun ChannelCard(
                 border = Border.None,
                 focusedBorder = Border(
                     border = BorderStroke(2.dp, Color.White),
-                    shape = shape
+                    shape = 10.dp
                 )
             ),
             modifier = Modifier
