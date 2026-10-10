@@ -69,6 +69,14 @@ fun PlayerScreen(
             prefs.getString("recent", "")!!.split("\n").filter { it.isNotBlank() }
         )
     }
+    var recentSearches by remember {
+        mutableStateOf(
+            prefs.getString("recent_searches", "")
+                ?.split("\n")
+                ?.filter { it.isNotBlank() }
+                ?: emptyList()
+        )
+    }
     var query by remember { mutableStateOf("") }
 
     val groupNames = remember(channels) {
@@ -186,7 +194,6 @@ fun PlayerScreen(
 
     HomeRowsEffect(channels, recent)
 
-    // Grace timer: 2 s after the rail closes, recentre it on the playing card.
     LaunchedEffect(railOpen) {
         if (!railOpen) {
             lastClosedAt = System.currentTimeMillis()
@@ -200,7 +207,6 @@ fun PlayerScreen(
         }
     }
 
-    // Open-time: within grace → restore last focused card; after grace → target current.
     LaunchedEffect(railOpen) {
         if (railOpen) {
             val withinGrace = System.currentTimeMillis() - lastClosedAt < OVERLAY_REOPEN_GRACE_MS
@@ -252,19 +258,16 @@ fun PlayerScreen(
         }
     }
 
-    // 👇 Zapping: cycles through the current queue with wrap-around.
-    // Right / Channel Down → next. Left / Channel Up → previous.
-    fun zap(d: Int) {
-        val q = if (queue.any { it.url == current.url }) queue else channels
-        val i = q.indexOfFirst { it.url == current.url }
-        if (i < 0) return
-        playingUrl = q[(i + d + q.size) % q.size].url
-    }
-
     fun toggleFav(url: String) {
         val n = if (url in favs) favs - url else favs + url
         prefs.edit().putStringSet("favs", n).apply()
         favs = n
+    }
+
+    fun addRecentSearch(url: String) {
+        val updated = (listOf(url) + recentSearches.filter { it != url }).take(4)
+        recentSearches = updated
+        prefs.edit().putString("recent_searches", updated.joinToString("\n")).apply()
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -273,7 +276,6 @@ fun PlayerScreen(
 
         BufferingOverlay(visible = buffering && !railOpen)
 
-        // Fade in/out — 200 ms in, 250 ms out, YouTube TV style.
         AnimatedVisibility(
             visible = railOpen,
             enter = fadeIn(animationSpec = tween(durationMillis = 200)),
@@ -288,6 +290,7 @@ fun PlayerScreen(
                 groupNames = groupNames,
                 group = group,
                 recent = recent,
+                recentSearches = recentSearches,
                 playlists = playlists,
                 active = plIndex,
                 channelRowState = channelRowState,
@@ -303,6 +306,7 @@ fun PlayerScreen(
                     playingUrl = ch.url
                     queue = visible
                     playingGroup = group
+                    addRecentSearch(ch.url)
                     prefs.edit()
                         .putString("ctx_$pk", if (group == "Search") "All" else group)
                         .apply()
@@ -312,6 +316,16 @@ fun PlayerScreen(
                 onPlaylistSelected = { i -> onSelectPlaylist(i) },
                 onAddPlaylist = { onAddPlaylist() },
                 onOpenSettings = { settingsOpen = true },
+                onRecentSearchPicked = { url ->
+                    val ch = channels.firstOrNull { it.url == url }
+                    if (ch != null) {
+                        playingUrl = ch.url
+                        queue = channels
+                        playingGroup = "All"
+                        addRecentSearch(ch.url)
+                        railOpen = false
+                    }
+                },
                 onDismiss = { railOpen = false }
             )
         }
@@ -325,8 +339,6 @@ fun PlayerScreen(
                     .onKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                         when (e.nativeKeyEvent.keyCode) {
-                            // 👇 Directional + Menu open the nav UI.
-                            // OK / Center / Enter are intentionally excluded.
                             KeyEvent.KEYCODE_DPAD_UP,
                             KeyEvent.KEYCODE_DPAD_DOWN,
                             KeyEvent.KEYCODE_DPAD_LEFT,
@@ -334,15 +346,6 @@ fun PlayerScreen(
                             KeyEvent.KEYCODE_MENU -> {
                                 if (e.nativeKeyEvent.repeatCount == 0) railOpen = true
                                 true
-                            }
-                            // 👇 Physical channel buttons zap channels.
-                            // Channel Up → previous channel.
-                            // Channel Down → next channel.
-                            KeyEvent.KEYCODE_CHANNEL_UP -> {
-                                zap(-1); true
-                            }
-                            KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                                zap(1); true
                             }
                             else -> false
                         }
