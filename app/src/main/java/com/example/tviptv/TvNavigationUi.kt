@@ -1,14 +1,12 @@
 package com.example.tviptv
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +32,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -81,6 +80,22 @@ private const val VERTICAL_REPEAT_THROTTLE_MS = 400L
 
 private val LOGO_SIZE_DP = 68.dp
 
+private const val RAIL_CHANNELS = 0
+private const val RAIL_CATEGORIES = 1
+private const val RAIL_PLAYLISTS = 2
+private const val RAIL_SETTINGS = 3
+
+/**
+ * YouTube-TV-style focus scroll spec.
+ * 260 ms ease-out — matches YouTube TV's card-to-card transition.
+ */
+private object YouTubeTvBringIntoViewSpec : BringIntoViewSpec {
+    override val scrollAnimationSpec = tween<Float>(
+        durationMillis = 260,
+        easing = FastOutSlowInEasing
+    )
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun TvNavigationUi(
@@ -121,12 +136,20 @@ fun TvNavigationUi(
     var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
     var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
 
+    // 👇 Two-stage focus: request on ready, then re-request after a short
+    // delay to ensure the channel rail wins any focus race with the search pill.
     LaunchedEffect(Unit) {
         val targetIndex = initialFocusUrl
             ?.let { url -> channels.indexOfFirst { it.url == url } }
             ?.takeIf { it >= 0 }
             ?: channels.indexOfFirst { it.url == currentUrl }.coerceAtLeast(0)
+
         channelFocusRequesters.getOrNull(targetIndex)?.requestWhenReady()
+        delay(150)
+        channelFocusRequesters.getOrNull(targetIndex)?.requestFocus()
+        if (targetIndex >= 0) {
+            channelRowState.animateScrollToItem(targetIndex)
+        }
     }
 
     LaunchedEffect(currentUrl) {
@@ -136,77 +159,58 @@ fun TvNavigationUi(
         }
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color(0xFF000000))
-            .onPreviewKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                onUserActivity()
+    fun glideToRail(railIndex: Int) {
+        if (bottomColumnState.firstVisibleItemIndex != railIndex) {
+            scope.launch {
+                bottomColumnState.animateScrollToItem(railIndex)
+            }
+        }
+    }
 
-                if (e.nativeKeyEvent.repeatCount > 0) {
-                    val now = System.currentTimeMillis()
-                    when (e.nativeKeyEvent.keyCode) {
-                        android.view.KeyEvent.KEYCODE_DPAD_LEFT,
-                        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            if (now - lastHorizontalRepeatAt < HORIZONTAL_REPEAT_THROTTLE_MS) {
-                                return@onPreviewKeyEvent true
+    CompositionLocalProvider(LocalBringIntoViewSpec provides YouTubeTvBringIntoViewSpec) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xFF000000))
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    onUserActivity()
+
+                    if (e.nativeKeyEvent.repeatCount > 0) {
+                        val now = System.currentTimeMillis()
+                        when (e.nativeKeyEvent.keyCode) {
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                if (now - lastHorizontalRepeatAt < HORIZONTAL_REPEAT_THROTTLE_MS) {
+                                    return@onPreviewKeyEvent true
+                                }
+                                lastHorizontalRepeatAt = now
                             }
-                            lastHorizontalRepeatAt = now
-                        }
-                        android.view.KeyEvent.KEYCODE_DPAD_UP,
-                        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            if (now - lastVerticalRepeatAt < VERTICAL_REPEAT_THROTTLE_MS) {
-                                return@onPreviewKeyEvent true
+                            android.view.KeyEvent.KEYCODE_DPAD_UP,
+                            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                if (now - lastVerticalRepeatAt < VERTICAL_REPEAT_THROTTLE_MS) {
+                                    return@onPreviewKeyEvent true
+                                }
+                                lastVerticalRepeatAt = now
                             }
-                            lastVerticalRepeatAt = now
                         }
                     }
+                    false
                 }
-                false
-            }
-    ) {
-        Column(Modifier.fillMaxSize()) {
-            // TOP BAR — clock + search pill + now-playing
-            AnimatedVisibility(
-                visible = true,
-                enter = fadeIn(animationSpec = tween(220, delayMillis = 40)) +
-                        slideInVertically(
-                            animationSpec = tween(220, delayMillis = 40),
-                            initialOffsetY = { -it / 4 }
-                        ),
-                exit = fadeOut(animationSpec = tween(180)) +
-                        slideOutVertically(
-                            animationSpec = tween(180),
-                            targetOffsetY = { -it / 4 }
-                        )
-            ) {
+        ) {
+            Column(Modifier.fillMaxSize()) {
                 TopBarWithSearch(
                     nowPlaying = channels.firstOrNull { it.url == currentUrl },
                     onOpenSearchMode = onOpenSearchMode,
                     onSearchPillDown = {
                         val first = channelRowState.firstVisibleItemIndex
                         channelFocusRequesters.getOrNull(first)?.requestFocus()
+                        glideToRail(RAIL_CHANNELS)
                     }
                 )
-            }
 
-            Spacer(Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))
 
-            // RAILS
-            AnimatedVisibility(
-                visible = true,
-                enter = fadeIn(animationSpec = tween(220, delayMillis = 60)) +
-                        slideInVertically(
-                            animationSpec = tween(220, delayMillis = 60),
-                            initialOffsetY = { it / 3 }
-                        ),
-                exit = fadeOut(animationSpec = tween(180)) +
-                        slideOutVertically(
-                            animationSpec = tween(180),
-                            targetOffsetY = { it / 3 }
-                        )
-            ) {
                 LazyColumn(
                     state = bottomColumnState,
                     modifier = Modifier.fillMaxWidth(),
@@ -234,6 +238,7 @@ fun TvNavigationUi(
                                             val i = channels.indexOfFirst { it.url == url }
                                             if (i >= 0) channelRowState.animateScrollToItem(i)
                                         }
+                                        glideToRail(RAIL_CHANNELS)
                                     },
                                     onClick = { onChannelSelected(channel) },
                                     onLong = { onFavToggle(channel) },
@@ -267,9 +272,21 @@ fun TvNavigationUi(
                                     isSelected = g == group,
                                     leadingIcon = null,
                                     onClick = { onGroupSelect(g) },
-                                    modifier = if (isLastCategory) {
-                                        Modifier.focusProperties { right = FocusRequester.Cancel }
-                                    } else Modifier
+                                    modifier = Modifier
+                                        .onFocusChanged { state ->
+                                            if (state.isFocused) {
+                                                scope.launch {
+                                                    val i = groupNames.indexOf(g)
+                                                    if (i >= 0) categoryRowState.animateScrollToItem(i)
+                                                }
+                                                glideToRail(RAIL_CATEGORIES)
+                                            }
+                                        }
+                                        .then(
+                                            if (isLastCategory) {
+                                                Modifier.focusProperties { right = FocusRequester.Cancel }
+                                            } else Modifier
+                                        )
                                 )
                             }
                         }
@@ -293,7 +310,16 @@ fun TvNavigationUi(
                                     label = pl.name,
                                     isSelected = index == active,
                                     leadingIcon = null,
-                                    onClick = { onPlaylistSelected(index) }
+                                    onClick = { onPlaylistSelected(index) },
+                                    modifier = Modifier
+                                        .onFocusChanged { state ->
+                                            if (state.isFocused) {
+                                                scope.launch {
+                                                    playlistRowState.animateScrollToItem(index)
+                                                }
+                                                glideToRail(RAIL_PLAYLISTS)
+                                            }
+                                        }
                                 )
                             }
                             item(key = "__add__") {
@@ -302,7 +328,16 @@ fun TvNavigationUi(
                                     isSelected = false,
                                     leadingIcon = Icons.Default.Add,
                                     onClick = onAddPlaylist,
-                                    modifier = Modifier.focusProperties { right = FocusRequester.Cancel }
+                                    modifier = Modifier
+                                        .onFocusChanged { state ->
+                                            if (state.isFocused) {
+                                                scope.launch {
+                                                    playlistRowState.animateScrollToItem(playlists.size)
+                                                }
+                                                glideToRail(RAIL_PLAYLISTS)
+                                            }
+                                        }
+                                        .focusProperties { right = FocusRequester.Cancel }
                                 )
                             }
                         }
@@ -327,6 +362,11 @@ fun TvNavigationUi(
                                     leadingIcon = Icons.Default.Settings,
                                     onClick = onOpenSettings,
                                     modifier = Modifier
+                                        .onFocusChanged { state ->
+                                            if (state.isFocused) {
+                                                glideToRail(RAIL_SETTINGS)
+                                            }
+                                        }
                                         .focusProperties {
                                             right = FocusRequester.Cancel
                                             down = FocusRequester.Cancel
@@ -348,6 +388,7 @@ fun TvNavigationUi(
                                                             firstVisible
                                                         )
                                                     }
+                                                    glideToRail(RAIL_CHANNELS)
                                                     true
                                                 } else false
                                             } else false
@@ -389,7 +430,6 @@ private fun TopBarWithSearch(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Clock (left)
         Text(
             text = fmt.format(Date(now)),
             fontSize = 40.sp,
@@ -398,7 +438,6 @@ private fun TopBarWithSearch(
             modifier = Modifier.width(200.dp)
         )
 
-        // Search pill (centre) — intercept Down to jump to the first channel card.
         Box(
             Modifier.onPreviewKeyEvent { e ->
                 if (e.type == KeyEventType.KeyDown &&
@@ -413,7 +452,6 @@ private fun TopBarWithSearch(
             SearchPill(onOpenSearch = onOpenSearchMode)
         }
 
-        // Now-playing (right)
         Column(
             horizontalAlignment = Alignment.End,
             modifier = Modifier.width(360.dp)
