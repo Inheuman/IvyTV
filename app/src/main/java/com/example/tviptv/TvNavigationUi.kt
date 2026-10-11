@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -86,9 +87,10 @@ private const val RAIL_PLAYLISTS = 2
 private const val RAIL_SETTINGS = 3
 
 /**
- * YouTube-TV-style focus scroll spec.
- * 260 ms ease-out — matches YouTube TV's card-to-card transition.
+ * YouTube-TV-style focus scroll spec. 260 ms ease-out.
+ * Requires @OptIn(ExperimentalFoundationApi::class) on the calling composable.
  */
+@OptIn(ExperimentalFoundationApi::class)
 private object YouTubeTvBringIntoViewSpec : BringIntoViewSpec {
     override val scrollAnimationSpec = tween<Float>(
         durationMillis = 260,
@@ -96,7 +98,7 @@ private object YouTubeTvBringIntoViewSpec : BringIntoViewSpec {
     )
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TvNavigationUi(
     channels: List<Channel>,
@@ -136,8 +138,8 @@ fun TvNavigationUi(
     var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
     var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
 
-    // 👇 Two-stage focus: request on ready, then re-request after a short
-    // delay to ensure the channel rail wins any focus race with the search pill.
+    // Two-stage focus: request on ready, then re-request after a short delay to
+    // ensure the channel rail wins any focus race with the search pill.
     LaunchedEffect(Unit) {
         val targetIndex = initialFocusUrl
             ?.let { url -> channels.indexOfFirst { it.url == url } }
