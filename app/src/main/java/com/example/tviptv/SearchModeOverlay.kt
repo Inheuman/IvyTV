@@ -2,15 +2,16 @@ package com.example.tviptv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,9 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,7 +44,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,28 +54,9 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import kotlinx.coroutines.delay
 
-private val CardColor = Color(0xFF0D0D0D)
+private val SearchOverlayCard = Color(0xFF0D0D0D)
 private const val OVERLAY_TIMEOUT_MS = 6000L
 
-/**
- * Full-screen search experience.
- *
- * Layout:
- *   ┌────────────────────────────────────────────────────┐
- *   │  [ read-only display of query ]                     │
- *   │                                                     │
- *   │  ┌──────────────┐    ┌──────────────────────────┐  │
- *   │  │ recents /    │    │  A B C D E F G           │  │
- *   │  │ results      │    │  H I J K L M N           │  │
- *   │  │              │    │  O P Q R S T U           │  │
- *   │  │              │    │  V W X Y Z               │  │
- *   │  │              │    │  SPACE    CLEAR          │  │
- *   │  └──────────────┘    └──────────────────────────┘  │
- *   └────────────────────────────────────────────────────┘
- *
- * Exit: Back button, or 6-second inactivity timeout. Both fade the overlay
- * out and return to the playing channel (nav UI does not reappear).
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SearchModeOverlay(
@@ -91,9 +69,8 @@ fun SearchModeOverlay(
 ) {
     var query by remember { mutableStateOf("") }
     val listState: LazyListState = rememberLazyListState()
-    val searchBarFocus = remember { FocusRequester() }
+    val queryBarFocus = remember { FocusRequester() }
 
-    // Inactivity timeout — same as the nav UI's auto-hide.
     var lastActivityAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -111,10 +88,8 @@ fun SearchModeOverlay(
 
     BackHandler(enabled = true) { onClose() }
 
-    // Initial focus: read-only query display (not the keyboard — user navigates
-    // down or right to enter the interactive areas).
     LaunchedEffect(Unit) {
-        searchBarFocus.requestWhenReady()
+        queryBarFocus.requestWhenReady()
     }
 
     Box(
@@ -124,69 +99,79 @@ fun SearchModeOverlay(
     ) {
         Column(Modifier.fillMaxSize()) {
 
-            // ── TOP: read-only query display ──
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 48.dp, vertical = 24.dp),
-                contentAlignment = Alignment.TopCenter
+            // ── TOP: read-only query bar (slides down) ──
+            AnimatedVisibility(
+                visible = true,
+                enter = fadeIn(
+                    animationSpec = tween(300, delayMillis = 0, easing = FastOutSlowInEasing)
+                ) + slideInVertically(
+                    animationSpec = tween(300, delayMillis = 0, easing = FastOutSlowInEasing),
+                    initialOffsetY = { -it }
+                )
             ) {
-                Surface(
-                    onClick = { bumpActivity() },
-                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = CardColor,
-                        contentColor = Color.White,
-                        focusedContainerColor = CardColor,
-                        focusedContentColor = Color.White,
-                    ),
-                    border = ClickableSurfaceDefaults.border(
-                        border = Border.None,
-                        focusedBorder = Border(
-                            border = BorderStroke(2.dp, Color.White),
-                            shape = RoundedCornerShape(50)
-                        )
-                    ),
-                    modifier = Modifier
-                        .width(520.dp)
-                        .height(52.dp)
-                        .focusRequester(searchBarFocus)
-                        .focusProperties {
-                            left = FocusRequester.Cancel
-                            right = FocusRequester.Cancel
-                            up = FocusRequester.Cancel
-                        }
-                        .onFocusChanged { if (it.isFocused) bumpActivity() }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 48.dp, vertical = 24.dp),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    Row(
-                        Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 20.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        onClick = { bumpActivity() },
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = SearchOverlayCard,
+                            contentColor = Color.White,
+                            focusedContainerColor = SearchOverlayCard,
+                            focusedContentColor = Color.White,
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            border = Border.None,
+                            focusedBorder = Border(
+                                border = BorderStroke(2.dp, Color.White),
+                                shape = RoundedCornerShape(50)
+                            )
+                        ),
+                        modifier = Modifier
+                            .width(520.dp)
+                            .height(52.dp)
+                            .focusRequester(queryBarFocus)
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                up = FocusRequester.Cancel
+                            }
+                            .onFocusChanged { if (it.isFocused) bumpActivity() }
                     ) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.6f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Text(
-                            text = if (query.isEmpty()) "Search channels…" else query,
-                            color = if (query.isEmpty())
-                                Color.White.copy(alpha = 0.5f)
-                            else Color.White,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 20.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.6f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                text = if (query.isEmpty()) "Search channels…" else query,
+                                color = if (query.isEmpty())
+                                    Color.White.copy(alpha = 0.5f)
+                                else Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
 
-            // ── MIDDLE: left column (recents/results) + right column (keyboard) ──
+            // ── MIDDLE: left list + right QWERTY keyboard ──
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -195,100 +180,116 @@ fun SearchModeOverlay(
                 verticalAlignment = Alignment.Top
             ) {
                 // LEFT: list
-                Box(
-                    Modifier
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn(
+                        animationSpec = tween(300, delayMillis = 80, easing = FastOutSlowInEasing)
+                    ) + slideInHorizontally(
+                        animationSpec = tween(300, delayMillis = 80, easing = FastOutSlowInEasing),
+                        initialOffsetX = { -it / 3 }
+                    ),
+                    modifier = Modifier
                         .weight(1f)
                         .height(360.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(CardColor)
                 ) {
-                    val isShowingRecents = query.isEmpty() && recentSearches.isNotEmpty()
-                    val isShowingResults = query.isNotEmpty()
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(SearchOverlayCard)
+                    ) {
+                        val isShowingRecents = query.isEmpty() && recentSearches.isNotEmpty()
+                        val isShowingResults = query.isNotEmpty()
 
-                    val itemsList: List<Channel> = when {
-                        isShowingRecents -> recentSearches.mapNotNull { url ->
-                            channels.firstOrNull { it.url == url }
+                        val itemsList: List<Channel> = when {
+                            isShowingRecents -> recentSearches.mapNotNull { url ->
+                                channels.firstOrNull { it.url == url }
+                            }
+                            isShowingResults -> channels.filter {
+                                it.name.contains(query, ignoreCase = true) ||
+                                        it.group.contains(query, ignoreCase = true)
+                            }.take(20)
+                            else -> emptyList()
                         }
-                        isShowingResults -> channels.filter {
-                            it.name.contains(query, ignoreCase = true) ||
-                                    it.group.contains(query, ignoreCase = true)
-                        }.take(20)
-                        else -> emptyList()
-                    }
 
-                    when {
-                        isShowingRecents || isShowingResults -> {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (isShowingRecents) {
-                                    item(key = "__recent_header__") {
-                                        Text(
-                                            text = "Recent",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color(0xFF888888),
-                                            modifier = Modifier.padding(
-                                                start = 12.dp, top = 4.dp, bottom = 4.dp
+                        when {
+                            isShowingRecents || isShowingResults -> {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (isShowingRecents) {
+                                        item(key = "__recent_header__") {
+                                            Text(
+                                                text = "Recent",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color(0xFF888888),
+                                                modifier = Modifier.padding(
+                                                    start = 12.dp, top = 4.dp, bottom = 4.dp
+                                                )
                                             )
+                                        }
+                                    }
+                                    items(itemsList, key = { it.url }) { ch ->
+                                        SearchOverlayItem(
+                                            channel = ch,
+                                            isSelected = ch.url == currentUrl,
+                                            onClick = {
+                                                bumpActivity()
+                                                if (isShowingRecents) onRecentPicked(ch.url)
+                                                else onChannelPicked(ch)
+                                            },
+                                            onFocus = { bumpActivity() }
                                         )
                                     }
                                 }
-
-                                items(itemsList, key = { it.url }) { ch ->
-                                    SearchListItem(
-                                        channel = ch,
-                                        isSelected = ch.url == currentUrl,
-                                        onClick = {
-                                            bumpActivity()
-                                            if (isShowingRecents) {
-                                                onRecentPicked(ch.url)
-                                            } else {
-                                                onChannelPicked(ch)
-                                            }
-                                        },
-                                        onAnyInteraction = { bumpActivity() },
-                                        onReturnToList = { /* handled by grid */ }
+                            }
+                            else -> {
+                                Box(
+                                    Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Start typing to search",
+                                        fontSize = 15.sp,
+                                        color = Color.White.copy(alpha = 0.5f)
                                     )
                                 }
-                            }
-                        }
-                        else -> {
-                            // Empty state
-                            Box(
-                                Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Start typing to search",
-                                    fontSize = 15.sp,
-                                    color = Color.White.copy(alpha = 0.5f)
-                                )
                             }
                         }
                     }
                 }
 
-                // RIGHT: on-screen keyboard
-                KeyboardGrid(
-                    onKey = { ch ->
-                        bumpActivity()
-                        if (query.length < 40) query += ch
-                    },
-                    onSpace = {
-                        bumpActivity()
-                        if (query.isNotEmpty() && !query.endsWith(" ")) query += " "
-                    },
-                    onClear = {
-                        bumpActivity()
-                        query = ""
-                    },
-                    onLeftmostLeft = { /* handled by caller focus graph */ },
-                )
+                // RIGHT: QWERTY keyboard
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn(
+                        animationSpec = tween(300, delayMillis = 80, easing = FastOutSlowInEasing)
+                    ) + slideInHorizontally(
+                        animationSpec = tween(300, delayMillis = 80, easing = FastOutSlowInEasing),
+                        initialOffsetX = { it / 3 }
+                    ),
+                    modifier = Modifier.width(680.dp)
+                ) {
+                    QwertyKeyboard(
+                        onKey = {
+                            bumpActivity()
+                            if (query.length < 40) query += it
+                        },
+                        onSpace = {
+                            bumpActivity()
+                            if (query.isNotEmpty() && !query.endsWith(" ")) query += " "
+                        },
+                        onClear = {
+                            bumpActivity()
+                            query = ""
+                        }
+                    )
+                }
             }
 
             Spacer(Modifier.weight(1f))
@@ -298,12 +299,11 @@ fun SearchModeOverlay(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun SearchListItem(
+private fun SearchOverlayItem(
     channel: Channel,
     isSelected: Boolean,
     onClick: () -> Unit,
-    onAnyInteraction: () -> Unit,
-    onReturnToList: () -> Unit,
+    onFocus: () -> Unit,
 ) {
     Surface(
         onClick = onClick,
@@ -325,7 +325,7 @@ private fun SearchListItem(
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .onFocusChanged { if (it.isFocused) onAnyInteraction() }
+            .onFocusChanged { if (it.isFocused) onFocus() }
     ) {
         Row(
             Modifier
@@ -361,50 +361,101 @@ private fun SearchListItem(
     }
 }
 
+/**
+ * QWERTY keyboard grid.
+ *
+ * Row 1: Q W E R T Y U I O P
+ * Row 2: A S D F G H J K L       (offset with leading spacer)
+ * Row 3: Z X C V B N M           (offset with leading spacer)
+ * Row 4: SPACE            CLEAR
+ *
+ * 10-column grid. Rows 2 and 3 have leading spacers to stagger the layout
+ * like a real keyboard.
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun KeyboardGrid(
+private fun QwertyKeyboard(
     onKey: (String) -> Unit,
     onSpace: () -> Unit,
     onClear: () -> Unit,
-    onLeftmostLeft: () -> Unit,
 ) {
-    // YouTube-TV-ish keyboard layout
-    val rows = listOf(
-        listOf("A", "B", "C", "D", "E", "F", "G"),
-        listOf("H", "I", "J", "K", "L", "M", "N"),
-        listOf("O", "P", "Q", "R", "S", "T", "U"),
-        listOf("V", "W", "X", "Y", "Z"),
-    )
+    val columns = 10
 
     Column(
-        Modifier
-            .width(520.dp)
-            .padding(top = 4.dp),
+        Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        rows.forEach { row ->
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                row.forEachIndexed { idx, letter ->
-                    KeyboardKey(
-                        label = letter,
-                        onClick = { onKey(letter) },
-                        modifier = if (idx == 0) {
-                            // Leftmost column → return to the left list
-                            Modifier.focusProperties {
-                                left = FocusRequester.Cancel
-                            }
-                        } else Modifier
-                    )
-                }
+        // Row 1: QWERTYUIOP (10 keys)
+        val row1 = listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P")
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            row1.forEachIndexed { idx, letter ->
+                KeyboardKey(
+                    label = letter,
+                    onClick = { onKey(letter) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(
+                            if (idx == 0) {
+                                Modifier.focusProperties { left = FocusRequester.Cancel }
+                            } else Modifier
+                        )
+                )
             }
         }
 
-        // Bottom row: SPACE, CLEAR
+        // Row 2: ASDFGHJKL (9 keys, offset by 0.5 column)
+        val row2 = listOf("A", "S", "D", "F", "G", "H", "J", "K", "L")
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Spacer(Modifier.weight(0.5f))  // leading offset
+            row2.forEachIndexed { idx, letter ->
+                KeyboardKey(
+                    label = letter,
+                    onClick = { onKey(letter) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(
+                            if (idx == 0) {
+                                Modifier.focusProperties { left = FocusRequester.Cancel }
+                            } else Modifier
+                        )
+                )
+            }
+            Spacer(Modifier.weight(0.5f))  // trailing balance
+        }
+
+        // Row 3: ZXCVBNM (7 keys, offset by 1.5 columns)
+        val row3 = listOf("Z", "X", "C", "V", "B", "N", "M")
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Spacer(Modifier.weight(1.5f))  // leading offset
+            row3.forEachIndexed { idx, letter ->
+                KeyboardKey(
+                    label = letter,
+                    onClick = { onKey(letter) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(
+                            if (idx == 0) {
+                                Modifier.focusProperties { left = FocusRequester.Cancel }
+                            } else Modifier
+                        )
+                )
+            }
+            Spacer(Modifier.weight(1.5f))  // trailing balance
+        }
+
+        // Row 4: SPACE + CLEAR
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -414,13 +465,13 @@ private fun KeyboardGrid(
                 label = "SPACE",
                 onClick = onSpace,
                 modifier = Modifier
-                    .width(240.dp)
+                    .weight(6f)
                     .focusProperties { left = FocusRequester.Cancel }
             )
             KeyboardKey(
                 label = "CLEAR",
                 onClick = onClear,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(4f)
             )
         }
     }
@@ -450,12 +501,12 @@ private fun KeyboardKey(
                 shape = RoundedCornerShape(10.dp)
             )
         ),
-        modifier = modifier.height(48.dp)
+        modifier = modifier.height(52.dp)
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
                 text = label,
-                fontSize = 15.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
                 color = Color.White
             )
