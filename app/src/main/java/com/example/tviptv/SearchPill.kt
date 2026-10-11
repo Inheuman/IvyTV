@@ -14,7 +14,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,21 +34,8 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 
-private val CardColor = Color(0xFF0D0D0D)
+private val SearchPillColor = Color(0xFF0D0D0D)
 
-/**
- * Search pill that sits at the centre of the top bar.
- *
- * Behaviour:
- *  - On focus → fires [onOpenSearch] immediately (no OK press required).
- *  - Down → moves to the channel rail (handled by the caller via the
- *    focus-fallback spec, since the pill's target card is dynamic).
- *  - Left / Right / Up → do nothing (trapped).
- *
- * Focus never returns here on its own — after the overlay closes, focus
- * is explicitly restored to the first visible channel card so the pill
- * doesn't re-trigger.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SearchPill(
@@ -62,20 +48,14 @@ fun SearchPill(
     val effectiveFocus = focusRequester ?: internalFocus
     var triggered by remember { mutableStateOf(false) }
 
-    // Guard: only fire once per focus session.
-    LaunchedEffect(Unit) {
-        // reset the trigger flag when the composable re-enters the tree
-        triggered = false
-    }
-
     Surface(
-        onClick = { /* handled on focus — click is a no-op but keeps Surface happy */ },
+        onClick = { /* handled on focus */ },
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = CardColor,
+            containerColor = SearchPillColor,
             contentColor = Color.White,
-            focusedContainerColor = CardColor,
+            focusedContainerColor = SearchPillColor,
             focusedContentColor = Color.White,
         ),
         border = ClickableSurfaceDefaults.border(
@@ -93,16 +73,14 @@ fun SearchPill(
                 left = FocusRequester.Cancel
                 right = FocusRequester.Cancel
                 up = FocusRequester.Cancel
-                down = FocusRequester.Cancel  // caller overrides via explicit fallback
+                down = FocusRequester.Cancel
             }
             .onFocusChanged { state ->
                 if (state.isFocused && !triggered) {
                     triggered = true
                     onOpenSearch()
                 }
-                if (!state.isFocused) {
-                    triggered = false
-                }
+                if (!state.isFocused) triggered = false
             }
     ) {
         Row(
