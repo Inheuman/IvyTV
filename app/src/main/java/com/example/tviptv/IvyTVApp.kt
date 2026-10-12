@@ -10,31 +10,22 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
 
-/**
- * Application class.
- *
- * - Initializes the shared Coil [AppImageLoader] so every channel logo goes
- *   through the same memory/disk cache.
- * - Implements [Configuration.Provider] so WorkManager initializes lazily.
- *
- * NOTE: channel logo prefetch happens in AppRoot once channels are loaded —
- *       see ChannelLogoPrefetcher.prefetch(ctx, channels).
- */
 class IvyTVApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
 
-        try {
-            AppImageLoader.init(this)
-        } catch (t: Throwable) {
-            Log.e("IvyTVApp", "Failed to init image loader", t)
-        }
-
+        // Crash logger first, so any subsequent failure is captured.
         try {
             CrashLogger.install(this)
         } catch (t: Throwable) {
             Log.e("IvyTVApp", "Failed to install crash logger", t)
+        }
+
+        try {
+            AppImageLoader.init(this)
+        } catch (t: Throwable) {
+            Log.e("IvyTVApp", "Failed to init image loader", t)
         }
 
         try {
