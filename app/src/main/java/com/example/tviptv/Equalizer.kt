@@ -4,21 +4,27 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.view.KeyEvent
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,25 +53,56 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.tanh
+import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
-// 10-band equalizer for everything the app plays.
-// It is a software filter inside ExoPlayer's audio pipeline (one peaking filter per band), so it
-// works on every device and only changes this app's audio.
+// 20-band equalizer for everything the app plays.
+// Log-spaced frequencies from 20 Hz to 20 kHz. Each band is a peaking filter
+// inside ExoPlayer's audio pipeline, so it works on every device and only
+// affects this app's audio.
 // ---------------------------------------------------------------------------------------------
 
-val EQ_FREQS = intArrayOf(20, 43, 93, 200, 430, 930, 2000, 4300, 9300, 20000)   // evenly spaced on a log scale
-val EQ_LABELS = listOf("20", "43", "93", "200", "430", "930", "2k", "4.3k", "9.3k", "20k")
+// 20 log-spaced bands: 20 * (1000)^(i/19) for i in 0..19 → spans 20 Hz to 20 kHz.
+val EQ_FREQS: IntArray = IntArray(20) { i ->
+    (20.0 * 1000.0.pow(i / 19.0)).roundToInt().coerceIn(20, 20000)
+}
+
+val EQ_LABELS: List<String> = EQ_FREQS.map { hz ->
+    when {
+        hz >= 1000 -> {
+            val k = hz / 1000.0
+            val s = if (k % 1.0 == 0.0) k.toInt().toString() else "%.1f".format(k)
+            "${s}k"
+        }
+        else -> hz.toString()
+    }
+}
+
 const val EQ_RANGE = 12f          // each band can go from -12 dB to +12 dB
 const val EQ_STEP = 0.5f          // one key press = 0.5 dB
-private const val EQ_Q = 1.28     // bands are about 1.1 octaves apart, so they overlap smoothly
+
+// Bands are ~0.55 octaves apart at 20 bands, so a higher Q keeps adjacent
+// filters from overlapping too much.
+private const val EQ_Q = 2.0
 
 val EQ_PRESETS: List<Pair<String, FloatArray>> = listOf(
-    "Flat" to floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
-    "Bass" to floatArrayOf(2f, 4f, 5f, 3f, 1f, 0f, 0f, 0f, 0f, 0f),
-    "Treble" to floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 1f, 3f, 5f, 3f),
-    "Vocal" to floatArrayOf(-3f, -2f, -1f, 0f, 2f, 3f, 3f, 1f, 0f, -1f),
-    "Loud" to floatArrayOf(4f, 5f, 3f, 0f, -1f, -1f, 0f, 2f, 4f, 2f)
+    "Flat" to FloatArray(20) { 0f },
+    "Bass" to floatArrayOf(
+        2f, 3f, 4f, 5f, 5f, 4f, 3f, 2f, 1f, 0f,
+        0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f
+    ),
+    "Treble" to floatArrayOf(
+        0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
+        0f, 0f, 0f, 1f, 1.5f, 2f, 3f, 4f, 5f, 4f
+    ),
+    "Vocal" to floatArrayOf(
+        -3f, -2.5f, -2f, -1.5f, -1f, 0f, 1f, 2f, 3f, 3f,
+        3f, 2.5f, 2f, 1f, 0f, -1f, -1.5f, -1f, -0.5f, 0f
+    ),
+    "Loud" to floatArrayOf(
+        4f, 4.5f, 5f, 4.5f, 3f, 1f, 0f, -1f, -1f, -1f,
+        -1f, 0f, 0f, 1f, 2f, 3f, 4f, 4f, 3f, 2f
+    )
 )
 
 /** "+1.5", "-3", "0": what is shown above each band. */
@@ -91,9 +128,9 @@ class EqualizerProcessor : BaseAudioProcessor() {
     private var applied: FloatArray? = null
     private var channels = 0
     private var rate = 0
-    private val coef = DoubleArray(EQ_FREQS.size * 5)      // b0, b1, b2, a1, a2 per band
+    private val coef = DoubleArray(EQ_FREQS.size * 5)
     private val active = BooleanArray(EQ_FREQS.size)
-    private var state = DoubleArray(0)                      // two delay values per band per channel
+    private var state = DoubleArray(0)
 
     fun update(on: Boolean, gains: FloatArray) {
         gainsDb = gains.copyOf()
@@ -102,7 +139,7 @@ class EqualizerProcessor : BaseAudioProcessor() {
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount !in 1..8) {
-            return AudioProcessor.AudioFormat.NOT_SET   // not handled: the processor stays out of the way
+            return AudioProcessor.AudioFormat.NOT_SET
         }
         channels = inputAudioFormat.channelCount
         rate = inputAudioFormat.sampleRate
@@ -117,7 +154,7 @@ class EqualizerProcessor : BaseAudioProcessor() {
         if (size == 0) return
         val out = replaceOutputBuffer(size)
         val g = gainsDb
-        if (!enabled || g.all { it == 0f }) {      // off or flat: pass the audio through unchanged
+        if (!enabled || g.all { it == 0f }) {
             out.put(inputBuffer)
             out.flip()
             return
@@ -143,7 +180,6 @@ class EqualizerProcessor : BaseAudioProcessor() {
         out.flip()
     }
 
-    /** Leaves normal levels alone; only peaks above 90% of full scale are rounded off smoothly instead of clipping harshly. */
     private fun soften(x: Double): Double {
         val a = abs(x)
         if (a <= 29491.0) return x
@@ -151,7 +187,6 @@ class EqualizerProcessor : BaseAudioProcessor() {
         return if (x < 0) -y else y
     }
 
-    /** Recomputes the filter coefficients. */
     private fun recalc(g: FloatArray) {
         val limit = rate * 0.47
         for (i in g.indices) {
@@ -182,7 +217,6 @@ object AppEqualizer {
     @Volatile private var gains = FloatArray(EQ_FREQS.size)
     @Volatile private var current: EqualizerProcessor? = null
 
-    /** Each player gets its own processor (they keep per-stream state); the newest one receives the settings. */
     fun attach(p: EqualizerProcessor) {
         current = p
         p.update(on, gains)
@@ -194,9 +228,11 @@ object AppEqualizer {
         current?.update(on, gains)
     }
 
-    /** Reads the saved settings. The equalizer only works while "Advanced features" is on. */
     fun load(p: SharedPreferences) =
-        update(p.getBoolean("adv_features", false) && p.getBoolean("eq_on", false), parseGains(p.getString("eq_gains2", null)))
+        update(
+            p.getBoolean("adv_features", false) && p.getBoolean("eq_on", false),
+            parseGains(p.getString("eq_gains2", null))
+        )
 }
 
 /** Same as the normal renderers, but the audio goes through the equalizer first. */
@@ -213,7 +249,7 @@ class EqRenderersFactory(ctx: Context) : DefaultRenderersFactory(ctx) {
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .setAudioProcessors(arrayOf<AudioProcessor>(eq))
             .build()
-        return DelayedAudioSink(sink)   // adds the audio sync delay
+        return DelayedAudioSink(sink)
     }
 }
 
@@ -221,30 +257,64 @@ class EqRenderersFactory(ctx: Context) : DefaultRenderersFactory(ctx) {
 // Screen (shown from Settings, only when "Advanced features" is on)
 // ---------------------------------------------------------------------------------------------
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EqualizerView(
     eqOn: Boolean, gains: FloatArray,
     onToggle: () -> Unit, onGains: (FloatArray) -> Unit, onBack: () -> Unit
 ) {
-    Column {   // no scrolling of its own: the Settings window already scrolls (nesting two crashes the app)
-        Text("Equalizer", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
+    val scope = rememberCoroutineScope()
+    val bandRowState = rememberLazyListState()
+
+    Column {
+        Text(
+            "Equalizer",
+            color = Color.Gray,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(start = 12.dp, bottom = 6.dp)
+        )
         Row2("Equalizer: ${if (eqOn) "ON" else "OFF"}", false, null, autoFocus = true) { onToggle() }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (i in EQ_FREQS.indices) {
-                EqBand(EQ_LABELS[i], gains[i], eqOn, Modifier.weight(1f)) { v ->
-                    onGains(gains.copyOf().also { it[i] = v })
-                }
+
+        // Single scrollable row of 20 bands.
+        // Each band is 84dp wide → ~10 fit on screen at typical TV density.
+        // The trailing inset (end = 120.dp) reserves space on the right so
+        // the 11th band peeks in on the right edge of the screen, signalling
+        // that there's more content to scroll through.
+        LazyRow(
+            state = bandRowState,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            contentPadding = PaddingValues(start = 4.dp, end = 120.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            itemsIndexed(EQ_LABELS) { i, label ->
+                EqBand(
+                    label = label,
+                    gain = gains[i],
+                    on = eqOn,
+                    modifier = Modifier.width(84.dp),
+                    onFocused = {
+                        scope.launch {
+                            bandRowState.animateScrollToItem((i - 1).coerceAtLeast(0))
+                        }
+                    },
+                    onChange = { v -> onGains(gains.copyOf().also { it[i] = v }) }
+                )
             }
         }
+
         Text(
             if (eqOn) "OK on a band, then ▲▼ to adjust it in 0.5 dB steps. OK again when done."
             else "The equalizer is off. Turn it on above to hear your changes.",
-            color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(12.dp)
+            color = Color.Gray,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(12.dp)
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             EQ_PRESETS.forEach { (name, values) ->
-                Box(Modifier.weight(1f)) { Row2(name, values.contentEquals(gains), null) { onGains(values.copyOf()) } }
+                Box(Modifier.weight(1f)) {
+                    Row2(name, values.contentEquals(gains), null) { onGains(values.copyOf()) }
+                }
             }
         }
         Row2("Back", false, null) { onBack() }
@@ -253,9 +323,17 @@ fun EqualizerView(
 
 /** One band: OK starts adjusting it, ▲▼ change the level in 0.5 dB steps, OK (or moving left/right) ends it. */
 @Composable
-private fun EqBand(label: String, gain: Float, on: Boolean, modifier: Modifier, onChange: (Float) -> Unit) {
+private fun EqBand(
+    label: String,
+    gain: Float,
+    on: Boolean,
+    modifier: Modifier,
+    onFocused: () -> Unit,
+    onChange: (Float) -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
+
     Column(
         modifier.height(190.dp)
             .drawBehind {
@@ -264,7 +342,11 @@ private fun EqBand(label: String, gain: Float, on: Boolean, modifier: Modifier, 
                     cornerRadius = CornerRadius(8.dp.toPx())
                 )
             }
-            .onFocusChanged { focused = it.isFocused; if (!it.isFocused) editing = false }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) editing = false
+                if (it.isFocused) onFocused()
+            }
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val k = e.nativeKeyEvent.keyCode
@@ -273,8 +355,12 @@ private fun EqBand(label: String, gain: Float, on: Boolean, modifier: Modifier, 
                         if (e.nativeKeyEvent.repeatCount == 0) editing = !editing
                         true
                     }
-                    editing && k == KeyEvent.KEYCODE_DPAD_UP -> { onChange((gain + EQ_STEP).coerceAtMost(EQ_RANGE)); true }
-                    editing && k == KeyEvent.KEYCODE_DPAD_DOWN -> { onChange((gain - EQ_STEP).coerceAtLeast(-EQ_RANGE)); true }
+                    editing && k == KeyEvent.KEYCODE_DPAD_UP -> {
+                        onChange((gain + EQ_STEP).coerceAtMost(EQ_RANGE)); true
+                    }
+                    editing && k == KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        onChange((gain - EQ_STEP).coerceAtLeast(-EQ_RANGE)); true
+                    }
                     else -> false
                 }
             }
@@ -283,7 +369,9 @@ private fun EqBand(label: String, gain: Float, on: Boolean, modifier: Modifier, 
     ) {
         Text(
             formatDb(gain),
-            fontSize = 11.sp, color = if (editing) Color.White else Color.Gray, modifier = Modifier.padding(top = 4.dp)
+            fontSize = 11.sp,
+            color = if (editing) Color.White else Color.Gray,
+            modifier = Modifier.padding(top = 4.dp)
         )
         Canvas(Modifier.weight(1f).width(14.dp).padding(vertical = 6.dp)) {
             val mid = size.height / 2f
@@ -292,13 +380,20 @@ private fun EqBand(label: String, gain: Float, on: Boolean, modifier: Modifier, 
             val y = mid - gain * per
             drawRect(
                 if (on) Color.White else Color(0xFF777777),
-                topLeft = Offset(0f, minOf(y, mid)), size = Size(size.width, abs(y - mid))
+                topLeft = Offset(0f, minOf(y, mid)),
+                size = Size(size.width, abs(y - mid))
             )
             drawRect(
                 Color(0xFF9E9E9E),
-                topLeft = Offset(-4.dp.toPx(), mid - 1f), size = Size(size.width + 8.dp.toPx(), 2f)
+                topLeft = Offset(-4.dp.toPx(), mid - 1f),
+                size = Size(size.width + 8.dp.toPx(), 2f)
             )
         }
-        Text(label, fontSize = 11.sp, color = Color.White, modifier = Modifier.padding(bottom = 4.dp))
+        Text(
+            label,
+            fontSize = 11.sp,
+            color = Color.White,
+            modifier = Modifier.padding(bottom = 4.dp)
+        )
     }
 }
