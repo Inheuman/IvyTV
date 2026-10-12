@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.C
@@ -57,12 +58,8 @@ import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
 // 20-band equalizer for everything the app plays.
-// Log-spaced frequencies from 20 Hz to 20 kHz. Each band is a peaking filter
-// inside ExoPlayer's audio pipeline, so it works on every device and only
-// affects this app's audio.
 // ---------------------------------------------------------------------------------------------
 
-// 20 log-spaced bands: 20 * (1000)^(i/19) for i in 0..19 → spans 20 Hz to 20 kHz.
 val EQ_FREQS: IntArray = IntArray(20) { i ->
     (20.0 * 1000.0.pow(i / 19.0)).roundToInt().coerceIn(20, 20000)
 }
@@ -78,11 +75,8 @@ val EQ_LABELS: List<String> = EQ_FREQS.map { hz ->
     }
 }
 
-const val EQ_RANGE = 12f          // each band can go from -12 dB to +12 dB
-const val EQ_STEP = 0.5f          // one key press = 0.5 dB
-
-// Bands are ~0.55 octaves apart at 20 bands, so a higher Q keeps adjacent
-// filters from overlapping too much.
+const val EQ_RANGE = 12f
+const val EQ_STEP = 0.5f
 private const val EQ_Q = 2.0
 
 val EQ_PRESETS: List<Pair<String, FloatArray>> = listOf(
@@ -105,7 +99,6 @@ val EQ_PRESETS: List<Pair<String, FloatArray>> = listOf(
     )
 )
 
-/** "+1.5", "-3", "0": what is shown above each band. */
 fun formatDb(g: Float): String {
     val t = if (g % 1f == 0f) g.toInt().toString() else g.toString()
     return if (g > 0f) "+$t" else t
@@ -121,7 +114,6 @@ fun parseGains(s: String?): FloatArray {
 
 fun formatGains(g: FloatArray): String = g.joinToString(",")
 
-/** The audio filter. Works on 16-bit PCM; any other format passes through untouched. */
 class EqualizerProcessor : BaseAudioProcessor() {
     @Volatile private var enabled = false
     @Volatile private var gainsDb = FloatArray(EQ_FREQS.size)
@@ -211,7 +203,6 @@ class EqualizerProcessor : BaseAudioProcessor() {
     }
 }
 
-/** Remembers the settings and hands them to the player that is currently running. */
 object AppEqualizer {
     @Volatile private var on = false
     @Volatile private var gains = FloatArray(EQ_FREQS.size)
@@ -235,7 +226,6 @@ object AppEqualizer {
         )
 }
 
-/** Same as the normal renderers, but the audio goes through the equalizer first. */
 class EqRenderersFactory(ctx: Context) : DefaultRenderersFactory(ctx) {
     init { setMediaCodecSelector(AppDecoderSelector) }
 
@@ -276,11 +266,9 @@ fun EqualizerView(
         Row2("Equalizer: ${if (eqOn) "ON" else "OFF"}", false, null, autoFocus = true) { onToggle() }
         Spacer(Modifier.height(8.dp))
 
-        // Single scrollable row of 20 bands.
-        // Each band is 84dp wide → ~10 fit on screen at typical TV density.
-        // The trailing inset (end = 120.dp) reserves space on the right so
-        // the 11th band peeks in on the right edge of the screen, signalling
-        // that there's more content to scroll through.
+        // Single scrollable row of 20 bands, each 84dp wide. The trailing
+        // inset (end = 120.dp) guarantees the 11th band peeks in on the right
+        // edge of the screen so the user knows there's more content.
         LazyRow(
             state = bandRowState,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -321,7 +309,13 @@ fun EqualizerView(
     }
 }
 
-/** One band: OK starts adjusting it, ▲▼ change the level in 0.5 dB steps, OK (or moving left/right) ends it. */
+/**
+ * One band: OK starts adjusting it, ▲▼ change the level in 0.5 dB steps, OK
+ * (or moving left/right) ends it.
+ *
+ * Draw-time constants (colors, radii) are hoisted out of the draw lambdas so
+ * we don't allocate Color and CornerRadius instances on every frame.
+ */
 @Composable
 private fun EqBand(
     label: String,
@@ -334,12 +328,22 @@ private fun EqBand(
     var focused by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
 
+    val density = LocalDensity.current
+    val focusRadiusPx = with(density) { 8.dp.toPx() }
+    val barRadiusPx = with(density) { 3.dp.toPx() }
+    val centerLineLeftPx = with(density) { (-4).dp.toPx() }
+    val centerLineWidthPx = with(density) { 8.dp.toPx() }
+    val focusColor = if (editing) Color(0xFF4A4A4A) else Color(0xFF333333)
+    val barColor = Color(0xFF2A2A2A)
+    val fillColor = if (on) Color.White else Color(0xFF777777)
+    val centerLineColor = Color(0xFF9E9E9E)
+
     Column(
         modifier.height(190.dp)
             .drawBehind {
                 if (focused) drawRoundRect(
-                    if (editing) Color(0xFF4A4A4A) else Color(0xFF333333),
-                    cornerRadius = CornerRadius(8.dp.toPx())
+                    focusColor,
+                    cornerRadius = CornerRadius(focusRadiusPx)
                 )
             }
             .onFocusChanged {
@@ -376,17 +380,17 @@ private fun EqBand(
         Canvas(Modifier.weight(1f).width(14.dp).padding(vertical = 6.dp)) {
             val mid = size.height / 2f
             val per = mid / EQ_RANGE
-            drawRoundRect(Color(0xFF2A2A2A), cornerRadius = CornerRadius(3.dp.toPx()))
+            drawRoundRect(barColor, cornerRadius = CornerRadius(barRadiusPx))
             val y = mid - gain * per
             drawRect(
-                if (on) Color.White else Color(0xFF777777),
+                fillColor,
                 topLeft = Offset(0f, minOf(y, mid)),
                 size = Size(size.width, abs(y - mid))
             )
             drawRect(
-                Color(0xFF9E9E9E),
-                topLeft = Offset(-4.dp.toPx(), mid - 1f),
-                size = Size(size.width + 8.dp.toPx(), 2f)
+                centerLineColor,
+                topLeft = Offset(centerLineLeftPx, mid - 1f),
+                size = Size(size.width + centerLineWidthPx, 2f)
             )
         }
         Text(
