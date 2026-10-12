@@ -6,13 +6,6 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -45,32 +38,27 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private val DECODER_NAMES = listOf("Automatic", "Hardware first", "Software first")
-private val SECTIONS = listOf("Playlist", "General", "Backup & restore", "Advanced", "About")
+private val SECTIONS = listOf("Playlist", "General", "Advanced", "About")
 
-/** Two-column Settings window: sections on the left, the selected section's content on the right. */
 @Composable
 fun SettingsWindow(
     prefs: SharedPreferences, playlists: List<Playlist>, active: Int, confirm: Int?,
@@ -117,7 +105,6 @@ fun SettingsWindow(
 
     BackHandler(enabled = page == "eq") { page = "main"; returned = true }
 
-    // Confirmation overlay for playlist removal.
     if (confirm != null && target != null) {
         Box(Modifier.fillMaxSize().background(Color(0xDD000000))) {
             RemoveConfirm(target.name, onCancel = onCancel, onRemove = { onConfirm(confirm) })
@@ -125,7 +112,6 @@ fun SettingsWindow(
         return
     }
 
-    // Equalizer subpage.
     if (page == "eq" && advanced) {
         Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
             Text("Equalizer", fontSize = 40.sp, modifier = Modifier.padding(bottom = 24.dp))
@@ -141,12 +127,15 @@ fun SettingsWindow(
         return
     }
 
-    // ── Main two-column layout ──
     Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
-        Text("Settings", fontSize = 40.sp, modifier = Modifier.padding(bottom = 24.dp), fontWeight = FontWeight.SemiBold)
+        Text(
+            "Settings",
+            fontSize = 40.sp,
+            modifier = Modifier.padding(bottom = 24.dp),
+            fontWeight = FontWeight.SemiBold
+        )
 
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-            // Section column (left) - YouTube-style minimal
             val sectionFocus = remember { FocusRequester() }
             LazyColumn(
                 Modifier
@@ -170,14 +159,11 @@ fun SettingsWindow(
                 }
             }
 
-            // Content column (right)
             Box(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .focusProperties {
-                        left = sectionFocus
-                    }
+                    .focusProperties { left = sectionFocus }
             ) {
                 Column(
                     Modifier
@@ -207,14 +193,9 @@ fun SettingsWindow(
                                                 Uri.parse("package:${ctx.packageName}")
                                             )
                                         )
-                                    } catch (_: Exception) { /* some TVs have no such screen */ }
+                                    } catch (_: Exception) { }
                                 }
                             }
-                        )
-                        "Backup & restore" -> BackupSection(
-                            prefs = prefs,
-                            autoFocusFirst = !returned,
-                            onRestored = onPlayerSettingsChanged
                         )
                         "Advanced" -> AdvancedSection(
                             advanced = advanced,
@@ -252,14 +233,6 @@ private fun SettingsSectionTab(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.04f else 1f,
-        animationSpec = spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
-        ),
-        label = "sectionTabScale"
-    )
 
     LaunchedEffect(autoFocus) {
         if (autoFocus && focusRequester != null) focusRequester.requestFocus()
@@ -274,16 +247,23 @@ private fun SettingsSectionTab(
             .fillMaxWidth()
             .height(48.dp)
             .padding(vertical = 4.dp)
-            .background(
-                if (isSelected) Color(0xFF2A2A2A) else Color.Transparent,
-                shape = RoundedCornerShape(8.dp)
-            )
+            .drawBehind {
+                val fill = when {
+                    focused -> Color(0xFF3A3A3A)
+                    isSelected -> Color(0xFF2A2A2A)
+                    else -> Color.Transparent
+                }
+                drawRoundRect(fill, cornerRadius = CornerRadius(8.dp.toPx()))
+                if (focused) {
+                    drawRoundRect(
+                        Color.White,
+                        cornerRadius = CornerRadius(8.dp.toPx()),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                }
+            }
             .onFocusChanged { focused = it.isFocused }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .focusable()
             .clickable { onClick() },
         contentAlignment = Alignment.CenterStart
@@ -315,26 +295,25 @@ private fun SettingsSectionTab(
 @Composable
 private fun SettingsCloseButton(onClose: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.05f else 1f,
-        animationSpec = spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
-        ),
-        label = "closeButtonScale"
-    )
 
     Box(
         Modifier
             .width(120.dp)
             .height(44.dp)
-            .background(Color(0xFF2A2A2A), RoundedCornerShape(8.dp))
-            .onFocusChanged { focused = it.isFocused }
-            .focusRequester(remember { FocusRequester() })
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+            .drawBehind {
+                drawRoundRect(
+                    if (focused) Color(0xFF3A3A3A) else Color(0xFF2A2A2A),
+                    cornerRadius = CornerRadius(8.dp.toPx())
+                )
+                if (focused) {
+                    drawRoundRect(
+                        Color.White,
+                        cornerRadius = CornerRadius(8.dp.toPx()),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                }
             }
+            .onFocusChanged { focused = it.isFocused }
             .focusable()
             .clickable { onClose() },
         contentAlignment = Alignment.Center
@@ -342,139 +321,6 @@ private fun SettingsCloseButton(onClose: () -> Unit) {
         Text("Close", fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
-
-// ────────────────────────────────────────────────────────────────
-// Backup & restore section
-// ────────────────────────────────────────────────────────────────
-
-private enum class BackupPage { MAIN, RESTORE_LIST, RESTORE_CONFIRM }
-
-@Composable
-private fun BackupSection(
-    prefs: SharedPreferences,
-    autoFocusFirst: Boolean,
-    onRestored: () -> Unit
-) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    var page by remember { mutableStateOf(BackupPage.MAIN) }
-    var status by remember { mutableStateOf<String?>(null) }
-    var backups by remember { mutableStateOf<List<File>>(emptyList()) }
-    var pendingRestore by remember { mutableStateOf<File?>(null) }
-
-    val browseLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            status = "Reading file…"
-            val ok = withContext(Dispatchers.IO) {
-                try {
-                    val temp = File(ctx.cacheDir, "import_temp.ivbr")
-                    ctx.contentResolver.openInputStream(uri)?.use { input ->
-                        temp.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    BackupRestore.import(ctx, temp)
-                } catch (_: Exception) {
-                    false
-                }
-            }
-            status = if (ok) "Restored. Restart Ivy TV to apply all changes." else "Could not read that file."
-            if (ok) onRestored()
-        }
-    }
-
-    fun startBrowse() {
-        try {
-            browseLauncher.launch(arrayOf("*/*"))
-        } catch (_: Exception) {
-            status = "File picker isn't available on this device."
-        }
-    }
-
-    fun startRestorePick() {
-        scope.launch {
-            backups = withContext(Dispatchers.IO) { BackupRestore.listBackups(ctx) }
-            page = BackupPage.RESTORE_LIST
-        }
-    }
-
-    when (page) {
-        BackupPage.MAIN -> {
-            val dirLabel = remember { BackupRestore.backupDirLabel(ctx) }
-            SectionTitle("Backup & restore")
-            Row2("Export backup    ▶", false, null, autoFocus = autoFocusFirst) {
-                scope.launch {
-                    status = "Writing backup…"
-                    val file = withContext(Dispatchers.IO) { BackupRestore.export(ctx) }
-                    status = if (file != null) "Saved: ${file.name}" else "Could not write backup."
-                }
-            }
-            Row2("Restore from backup…    ▶", false, null) { startRestorePick() }
-            Row2("Browse for file…    ▶", false, null) { startBrowse() }
-            Spacer(Modifier.height(8.dp))
-            status?.let { Hint(it) }
-            Hint("Backups are saved to:\n$dirLabel")
-            Hint(
-                "A backup contains your playlists, favorites, recent channels, and app settings " +
-                    "(including the equalizer). Keep the file private — it contains your playlist " +
-                    "credentials in a form a determined person can read."
-            )
-        }
-
-        BackupPage.RESTORE_LIST -> {
-            SectionTitle("Choose a backup")
-            if (backups.isEmpty()) {
-                Hint("No backups found in the backup folder.")
-                Row2("Browse for file…    ▶", false, null, autoFocus = true) { startBrowse() }
-                Row2("Back    ◀", false, null) { page = BackupPage.MAIN }
-            } else {
-                val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
-                LazyColumn(Modifier.fillMaxWidth().height(300.dp).focusRestorer()) {
-                    items(backups, key = { it.absolutePath }) { f ->
-                        Row2(
-                            "${f.name}    (${fmt.format(Date(f.lastModified()))})",
-                            false, null,
-                            autoFocus = f == backups.first()
-                        ) {
-                            pendingRestore = f
-                            page = BackupPage.RESTORE_CONFIRM
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row2("Back    ◀", false, null) { page = BackupPage.MAIN }
-            }
-        }
-
-        BackupPage.RESTORE_CONFIRM -> {
-            val f = pendingRestore
-            SectionTitle("Restore this backup?")
-            Text(f?.name ?: "", fontSize = 20.sp, modifier = Modifier.padding(horizontal = Design.PadH, vertical = 4.dp))
-            Spacer(Modifier.height(8.dp))
-            Row2("Restore    ▶", false, null, autoFocus = true) {
-                if (f != null) {
-                    scope.launch {
-                        status = "Restoring…"
-                        val ok = withContext(Dispatchers.IO) { BackupRestore.import(ctx, f) }
-                        status = if (ok) "Restored. Restart Ivy TV to apply all changes." else "Restore failed — file may be corrupted."
-                        if (ok) onRestored()
-                        page = BackupPage.MAIN
-                    }
-                } else {
-                    page = BackupPage.MAIN
-                }
-            }
-            Row2("Cancel    ◀", false, null) { pendingRestore = null; page = BackupPage.RESTORE_LIST }
-            Hint("This replaces your current playlists, favorites, recent channels and settings.")
-        }
-    }
-}
-
-// ────────────────────────────────────────────────────────────────
-// Settings sections
-// ────────────────────────────────────────────────────────────────
 
 @Composable
 private fun PlaylistSection(
@@ -509,7 +355,7 @@ private fun GeneralSection(
     if (bootOn) {
         Hint(
             if (overlayOk) "Ivy TV opens by itself when the TV starts up and plays your last channel. Works after a full start-up, not after a wake from standby."
-            else "Allow \"Display over other apps\" for Ivy TV in the TV's Settings > Apps > Special app access. If your TV has no such screen, run: adb shell appops set ${ctx.packageName} SYSTEM_ALERT_WINDOW allow"
+            else "Allow \"Display over other apps\" for Ivy TV in the TV's Settings > Apps > Special app access."
         )
     }
 }
@@ -535,14 +381,64 @@ private fun AdvancedSection(
         )
         Row2("Video decoder    < ${DECODER_NAMES[decoder]} >", false, null) { onDecoderCycle() }
         Spacer(Modifier.height(4.dp))
-        Hint(
-            "Audio delay: ◀ ▶ changes it in 10 ms steps, OK resets. Positive = sound later, negative = sound earlier. " +
-                "Decoder changes apply immediately; software decoding is slower but can fix a black or garbled picture."
-        )
+        Hint("Audio delay: ◀ ▶ changes it in 10 ms steps, OK resets.")
     } else {
         Spacer(Modifier.height(4.dp))
         Hint("Turn on Advanced features to access the equalizer, audio sync delay and decoder options.")
     }
+}
+
+@Composable
+private fun AboutSection(autoFocusFirst: Boolean) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var pendingApk by remember { mutableStateOf(UpdateChecker.cachedUpdate(ctx)) }
+    var status by remember { mutableStateOf<String?>(null) }
+
+    SectionTitle("About")
+    Text(
+        "Ivy TV",
+        fontSize = 20.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = Color.White,
+        modifier = Modifier.padding(vertical = 4.dp)
+    )
+    Text(
+        "Version ${UpdateChecker.installedVersionName(ctx)}",
+        fontSize = 13.sp,
+        color = Color(0xFFAAAAAA),
+        modifier = Modifier.padding(vertical = 4.dp)
+    )
+
+    Spacer(Modifier.height(16.dp))
+
+    if (pendingApk != null) {
+        Row2("Install update    ▶", false, null, autoFocus = autoFocusFirst) {
+            try {
+                UpdateChecker.installApk(ctx, pendingApk!!)
+            } catch (t: Throwable) {
+                status = "Couldn't launch installer."
+            }
+        }
+    } else {
+        Row2("Check for updates    ▶", false, null, autoFocus = autoFocusFirst) {
+            scope.launch {
+                status = "Checking…"
+                val info = UpdateChecker.check(ctx)
+                if (info != null) {
+                    pendingApk = info.downloadedApk
+                    status = "Update ready to install."
+                } else {
+                    status = "You're on the latest version."
+                }
+            }
+        }
+    }
+
+    status?.let { Hint(it) }
+    Spacer(Modifier.height(12.dp))
+    Hint("Ivy TV automatically checks for updates once a day.")
 }
 
 @Composable
