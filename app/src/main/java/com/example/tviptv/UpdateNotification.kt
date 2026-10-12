@@ -9,10 +9,6 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
-/**
- * Posts the "Update available" notification. Tapping it opens the app, which shows
- * the About section (the user can trigger the download from there).
- */
 object UpdateNotification {
 
     private const val CHANNEL_ID = "ivytv_updates"
@@ -21,8 +17,6 @@ object UpdateNotification {
     fun show(ctx: Context, info: UpdateInfo) {
         ensureChannel(ctx)
 
-        // Tapping the notification opens MainActivity. The About section is not directly
-        // deep-linkable yet; we just bring the app to the foreground.
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -31,20 +25,14 @@ object UpdateNotification {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Changelog can be long; trim to a sane notification length.
-        val body = info.changelog
-            .lineSequence()
-            .filter { it.isNotBlank() }
-            .take(5)
-            .joinToString("\n")
-            .take(400)
-            .ifBlank { "A new version of Ivy TV is available." }
-
         val notification = NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Ivy TV ${info.tagName} is available")
-            .setContentText("Tap to see what's new.")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentTitle("Ivy TV update ready to install")
+            .setContentText("Open the app and go to Settings → About.")
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText("A new build has been downloaded. Open Ivy TV, then Settings → About to install it.")
+            )
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(pending)
@@ -53,7 +41,7 @@ object UpdateNotification {
         try {
             NotificationManagerCompat.from(ctx).notify(NOTIFICATION_ID, notification)
         } catch (_: SecurityException) {
-            // User may have disabled notifications for the app — nothing we can do.
+            // Notifications disabled — nothing to do.
         }
     }
 
