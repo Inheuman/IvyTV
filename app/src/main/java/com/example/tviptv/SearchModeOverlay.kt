@@ -57,17 +57,6 @@ import kotlinx.coroutines.delay
 private val SearchOverlayCard = Color(0xFF0D0D0D)
 private const val OVERLAY_TIMEOUT_MS = 6000L
 
-/**
- * Full-screen search experience.
- *
- * Layout: query bar at top; below it a Row of [list (2/5)] + [keyboard (3/5)].
- *
- * Focus traversal:
- *  - Left from any leftmost keyboard key escapes to the list.
- *  - Right from any list item escapes to the keyboard.
- *
- * Exit: Back, or 6-second inactivity timeout.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SearchModeOverlay(
@@ -83,14 +72,12 @@ fun SearchModeOverlay(
     val queryBarFocus = remember { FocusRequester() }
 
     var lastActivityAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(500L)
-            if (System.currentTimeMillis() - lastActivityAt >= OVERLAY_TIMEOUT_MS) {
-                onClose()
-                return@LaunchedEffect
-            }
-        }
+
+    // Whenever lastActivityAt changes, this effect restarts and cancels the
+    // previous pending close. Typing a letter resets the 6s window.
+    LaunchedEffect(lastActivityAt) {
+        delay(OVERLAY_TIMEOUT_MS)
+        onClose()
     }
 
     fun bumpActivity() {
@@ -110,7 +97,6 @@ fun SearchModeOverlay(
     ) {
         Column(Modifier.fillMaxSize()) {
 
-            // ── TOP: read-only query bar ──
             AnimatedVisibility(
                 visible = true,
                 enter = fadeIn(
@@ -182,7 +168,6 @@ fun SearchModeOverlay(
                 }
             }
 
-            // ── MIDDLE: 2/5 list + 3/5 keyboard ──
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -190,7 +175,6 @@ fun SearchModeOverlay(
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.Top
             ) {
-                // LEFT: list
                 AnimatedVisibility(
                     visible = true,
                     enter = fadeIn(
@@ -275,7 +259,6 @@ fun SearchModeOverlay(
                     }
                 }
 
-                // RIGHT: keyboard
                 AnimatedVisibility(
                     visible = true,
                     enter = fadeIn(
@@ -372,12 +355,6 @@ private fun SearchOverlayItem(
     }
 }
 
-/**
- * QWERTY keyboard.
- *
- * No `left = Cancel` traps — that lets focus escape to the list on the left
- * when the user presses Left from Q/A/Z/SPACE.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun QwertyKeyboard(
@@ -389,7 +366,6 @@ private fun QwertyKeyboard(
         Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Row 1: QWERTYUIOP
         val row1 = listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P")
         Row(
             Modifier.fillMaxWidth(),
@@ -405,7 +381,6 @@ private fun QwertyKeyboard(
             }
         }
 
-        // Row 2: ASDFGHJKL (offset by half a column)
         val row2 = listOf("A", "S", "D", "F", "G", "H", "J", "K", "L")
         Row(
             Modifier.fillMaxWidth(),
@@ -423,7 +398,6 @@ private fun QwertyKeyboard(
             Spacer(Modifier.weight(0.5f))
         }
 
-        // Row 3: ZXCVBNM (offset by 1.5 columns)
         val row3 = listOf("Z", "X", "C", "V", "B", "N", "M")
         Row(
             Modifier.fillMaxWidth(),
@@ -441,12 +415,14 @@ private fun QwertyKeyboard(
             Spacer(Modifier.weight(1.5f))
         }
 
-        // Row 4: SPACE + CLEAR
+        // SPACE occupies the central 6 columns of the 10-column grid, CLEAR
+        // the rightmost 4. This centres SPACE under the letter rows.
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Spacer(Modifier.weight(0f))
             KeyboardKey(
                 label = "SPACE",
                 onClick = onSpace,
