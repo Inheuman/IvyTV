@@ -49,8 +49,7 @@ private const val OVERLAY_REOPEN_GRACE_MS = 2000L
 
 /**
  * Shared easing for all UI-layer transitions (nav UI + search overlay).
- * Fast-out-slow-in is what gives the fade its "YouTube TV" feel: it starts
- * moving quickly, then settles gently into place.
+ * Fast-out-slow-in gives the fade its "YouTube TV" feel.
  */
 private val UiFadeSpec = tween<Float>(
     durationMillis = 320,
@@ -238,11 +237,12 @@ fun PlayerScreen(
             }
         }
     }
-    LaunchedEffect(railOpen) {
-        if (!railOpen) root.requestWhenReady()
-    }
+
+    // Focus restoration + state cleanup when the nav UI closes. Merged into
+    // one effect to avoid running two coroutines that both key on railOpen.
     LaunchedEffect(railOpen) {
         if (!railOpen) {
+            root.requestWhenReady()
             settingsOpen = false
             confirmRemove = null
         }
@@ -289,9 +289,6 @@ fun PlayerScreen(
 
         BufferingOverlay(visible = buffering && !railOpen && !searchModeOpen)
 
-        // ── NAV UI ──
-        // Fades in/out at 320ms with FastOutSlowInEasing, matching the search
-        // overlay's timing so switching between them reads as one surface.
         AnimatedVisibility(
             visible = railOpen && !searchModeOpen,
             enter = fadeIn(animationSpec = UiFadeSpec),
@@ -350,8 +347,6 @@ fun PlayerScreen(
             )
         }
 
-        // ── SEARCH OVERLAY ──
-        // Same 320ms / FastOutSlowInEasing fade as the nav UI.
         AnimatedVisibility(
             visible = searchModeOpen,
             enter = fadeIn(animationSpec = UiFadeSpec),
