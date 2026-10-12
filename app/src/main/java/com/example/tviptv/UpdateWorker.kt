@@ -4,11 +4,6 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 
-/**
- * Runs the daily update check on a background thread. If a newer version exists,
- * posts a notification and remembers the last notified version so the user isn't
- * spammed every day for the same release.
- */
 class UpdateWorker(
     context: Context,
     params: WorkerParameters
@@ -19,13 +14,11 @@ class UpdateWorker(
 
         val info = UpdateChecker.check(applicationContext) ?: return Result.success()
 
-        // Only notify once per version. If the user already saw a notification for v1.2.0,
-        // don't show it again tomorrow.
-        val lastNotified = prefs.getString("last_notified_version", null)
-        if (lastNotified == info.version) return Result.success()
+        val lastNotifiedHash = prefs.getString("last_notified_apk_hash", null)
+        if (lastNotifiedHash == info.apkHash) return Result.success()
 
         UpdateNotification.show(applicationContext, info)
-        prefs.edit().putString("last_notified_version", info.version).apply()
+        prefs.edit().putString("last_notified_apk_hash", info.apkHash).apply()
 
         return Result.success()
     }
