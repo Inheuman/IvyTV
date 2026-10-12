@@ -87,10 +87,26 @@ object UpdateChecker {
         ctx.startActivity(intent)
     }
 
-    /** Returns the cached update APK if one was downloaded by a previous check. */
+    /** Returns the cached update APK if a previous check downloaded one. */
     fun cachedUpdate(ctx: Context): File? {
         val f = File(ctx.cacheDir, "update.apk")
         return f.takeIf { it.exists() && it.length() > 0 }
+    }
+
+    /** Reads the installed versionName (for display in Settings → About). */
+    fun installedVersionName(ctx: Context): String = try {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "unknown"
+    } catch (_: Exception) {
+        "unknown"
+    }
+
+    /** Reads the installed versionCode (kept for callers that still need it). */
+    fun installedVersionCode(ctx: Context): Long = try {
+        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode
+        else @Suppress("DEPRECATION") pi.versionCode.toLong()
+    } catch (_: Exception) {
+        0L
     }
 
     private fun File.sha256(): String {
