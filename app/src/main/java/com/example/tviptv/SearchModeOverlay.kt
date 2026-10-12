@@ -57,6 +57,17 @@ import kotlinx.coroutines.delay
 private val SearchOverlayCard = Color(0xFF0D0D0D)
 private const val OVERLAY_TIMEOUT_MS = 6000L
 
+/**
+ * Full-screen search experience.
+ *
+ * Layout: query bar at top; below it a Row of [list (2/5)] + [keyboard (3/5)].
+ *
+ * Focus traversal:
+ *  - Left from any leftmost keyboard key escapes to the list.
+ *  - Right from any list item escapes to the keyboard.
+ *
+ * Exit: Back, or 6-second inactivity timeout.
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SearchModeOverlay(
@@ -99,7 +110,7 @@ fun SearchModeOverlay(
     ) {
         Column(Modifier.fillMaxSize()) {
 
-            // ── TOP: read-only query bar (slides down) ──
+            // ── TOP: read-only query bar ──
             AnimatedVisibility(
                 visible = true,
                 enter = fadeIn(
@@ -171,12 +182,12 @@ fun SearchModeOverlay(
                 }
             }
 
-            // ── MIDDLE: left list + right QWERTY keyboard ──
+            // ── MIDDLE: 2/5 list + 3/5 keyboard ──
             Row(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 48.dp),
-                horizontalArrangement = Arrangement.spacedBy(32.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.Top
             ) {
                 // LEFT: list
@@ -189,7 +200,7 @@ fun SearchModeOverlay(
                         initialOffsetX = { -it / 3 }
                     ),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(2f)
                         .height(360.dp)
                 ) {
                     Box(
@@ -264,7 +275,7 @@ fun SearchModeOverlay(
                     }
                 }
 
-                // RIGHT: QWERTY keyboard
+                // RIGHT: keyboard
                 AnimatedVisibility(
                     visible = true,
                     enter = fadeIn(
@@ -273,7 +284,7 @@ fun SearchModeOverlay(
                         animationSpec = tween(300, delayMillis = 80, easing = FastOutSlowInEasing),
                         initialOffsetX = { it / 3 }
                     ),
-                    modifier = Modifier.width(680.dp)
+                    modifier = Modifier.weight(3f)
                 ) {
                     QwertyKeyboard(
                         onKey = {
@@ -362,15 +373,10 @@ private fun SearchOverlayItem(
 }
 
 /**
- * QWERTY keyboard grid.
+ * QWERTY keyboard.
  *
- * Row 1: Q W E R T Y U I O P
- * Row 2: A S D F G H J K L       (offset with leading spacer)
- * Row 3: Z X C V B N M           (offset with leading spacer)
- * Row 4: SPACE            CLEAR
- *
- * 10-column grid. Rows 2 and 3 have leading spacers to stagger the layout
- * like a real keyboard.
+ * No `left = Cancel` traps — that lets focus escape to the list on the left
+ * when the user presses Left from Q/A/Z/SPACE.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -379,80 +385,60 @@ private fun QwertyKeyboard(
     onSpace: () -> Unit,
     onClear: () -> Unit,
 ) {
-    val columns = 10
-
     Column(
         Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Row 1: QWERTYUIOP (10 keys)
+        // Row 1: QWERTYUIOP
         val row1 = listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P")
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            row1.forEachIndexed { idx, letter ->
+            row1.forEach { letter ->
                 KeyboardKey(
                     label = letter,
                     onClick = { onKey(letter) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .then(
-                            if (idx == 0) {
-                                Modifier.focusProperties { left = FocusRequester.Cancel }
-                            } else Modifier
-                        )
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        // Row 2: ASDFGHJKL (9 keys, offset by 0.5 column)
+        // Row 2: ASDFGHJKL (offset by half a column)
         val row2 = listOf("A", "S", "D", "F", "G", "H", "J", "K", "L")
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Spacer(Modifier.weight(0.5f))  // leading offset
-            row2.forEachIndexed { idx, letter ->
+            Spacer(Modifier.weight(0.5f))
+            row2.forEach { letter ->
                 KeyboardKey(
                     label = letter,
                     onClick = { onKey(letter) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .then(
-                            if (idx == 0) {
-                                Modifier.focusProperties { left = FocusRequester.Cancel }
-                            } else Modifier
-                        )
+                    modifier = Modifier.weight(1f)
                 )
             }
-            Spacer(Modifier.weight(0.5f))  // trailing balance
+            Spacer(Modifier.weight(0.5f))
         }
 
-        // Row 3: ZXCVBNM (7 keys, offset by 1.5 columns)
+        // Row 3: ZXCVBNM (offset by 1.5 columns)
         val row3 = listOf("Z", "X", "C", "V", "B", "N", "M")
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Spacer(Modifier.weight(1.5f))  // leading offset
-            row3.forEachIndexed { idx, letter ->
+            Spacer(Modifier.weight(1.5f))
+            row3.forEach { letter ->
                 KeyboardKey(
                     label = letter,
                     onClick = { onKey(letter) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .then(
-                            if (idx == 0) {
-                                Modifier.focusProperties { left = FocusRequester.Cancel }
-                            } else Modifier
-                        )
+                    modifier = Modifier.weight(1f)
                 )
             }
-            Spacer(Modifier.weight(1.5f))  // trailing balance
+            Spacer(Modifier.weight(1.5f))
         }
 
         // Row 4: SPACE + CLEAR
@@ -464,9 +450,7 @@ private fun QwertyKeyboard(
             KeyboardKey(
                 label = "SPACE",
                 onClick = onSpace,
-                modifier = Modifier
-                    .weight(6f)
-                    .focusProperties { left = FocusRequester.Cancel }
+                modifier = Modifier.weight(6f)
             )
             KeyboardKey(
                 label = "CLEAR",
