@@ -5,13 +5,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,7 +45,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -88,7 +84,8 @@ private val RowBorderStroke = BorderStroke(2.dp, Color.White)
 
 @OptIn(ExperimentalFoundationApi::class)
 val QuickScroll = object : BringIntoViewSpec {
-    override val scrollAnimationSpec: AnimationSpec<Float> = tween(durationMillis = 80, easing = LinearEasing)
+    override val scrollAnimationSpec: AnimationSpec<Float> =
+        tween(durationMillis = 80, easing = LinearEasing)
 }
 
 suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
@@ -112,25 +109,10 @@ fun Row2(
 
     var focused by remember { mutableStateOf(false) }
 
-    // The parent's onFocus callback writes state (e.g. the current group in ListsColumn).
-    // Run it from an effect keyed on `focused` so the write happens after composition
-    // settles, not mid-focus-pass. Writing from inside onFocusChanged invalidates the
-    // focused node and drops the highlight until the next key press.
     LaunchedEffect(focused) {
         if (focused) onFocus?.invoke()
     }
 
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.08f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "rowScale"
-    )
-
-    // ClickableSurfaceDefaults.colors / .border are @Composable functions in TV Material,
-    // so they cannot be wrapped in a remember { } block. Call them inline.
     val shape = remember { RoundedCornerShape(Design.Corner) }
     val colors = ClickableSurfaceDefaults.colors(
         containerColor = if (selected) SelectedBg else Color.Transparent,
@@ -145,8 +127,6 @@ fun Row2(
         )
     )
 
-    // Image request — built inline to avoid a Compose compiler scope issue with
-    // remember + composition locals. Row2 only recomposes when its params change.
     val ctx = LocalContext.current
     val density = LocalDensity.current
     val logoSizePx = with(density) { Design.LogoSize.roundToPx() }
@@ -167,19 +147,10 @@ fun Row2(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         border = border,
         modifier = Modifier
-            // Focus modifiers must be the outermost ones in the chain so they attach
-            // directly to the surface's focus node. Any layout modifier placed before
-            // them (graphicsLayer, padding, fillMaxWidth) causes the focus signal to
-            // bypass the surface's internal focused state tracking, leaving the row
-            // focused but visually un-highlighted.
             .onFocusChanged { focused = it.isFocused }
             .focusRequester(fr)
             .fillMaxWidth()
             .padding(vertical = Design.RowGap)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
     ) {
         Row(
             Modifier.padding(horizontal = Design.PadH, vertical = Design.PadV),
