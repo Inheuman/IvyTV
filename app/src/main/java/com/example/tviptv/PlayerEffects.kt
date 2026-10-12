@@ -18,12 +18,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
- * The player and everything that keeps it healthy: released when replaced, paused
- * while the app is in the background (jumps to live on return), and a dropped
- * stream — or no network yet right after start-up — is retried every 3 s for a
- * minute. [epoch] changes when a setting needs a fresh player (decoder choice,
- * stream cache). Returns the player and the retry counter (reset it when the
- * channel changes).
+ * The player and everything that keeps it healthy: released when replaced,
+ * paused while the app is in the background (jumps to live on return), and a
+ * dropped stream — or no network yet right after start-up — is retried every
+ * 3 s for a minute. [epoch] changes when a setting needs a fresh player
+ * (decoder choice, stream cache).
  */
 @Composable
 fun rememberAppPlayer(epoch: Int): Pair<ExoPlayer, IntArray> {
@@ -71,31 +70,33 @@ fun rememberAppPlayer(epoch: Int): Pair<ExoPlayer, IntArray> {
 }
 
 /**
- * Keeps the "Recently Watched" row on the TV home screen current (written once
- * you settle on a channel).
+ * Keeps the "Recently Watched" row on the TV home screen current.
  *
- * The first effect removes the old "Favorites" row that earlier versions created
- * on the TV home screen — that row no longer exists in the app, so it shouldn't
- * linger in the user's TV launcher.
+ * Debounced: the effect is keyed on [recent], so a rapid channel sweep cancels
+ * the previous pending write instead of queueing dozens of TvProvider calls.
+ * Everything is wrapped in runCatching — a failed insert never crashes the app.
+ *
+ * The first effect removes the old "Favorites" row that earlier versions
+ * created; that row no longer exists in the app so it shouldn't linger in the
+ * user's TV launcher.
  */
 @Composable
 fun HomeRowsEffect(channels: List<Channel>, recent: List<String>) {
     val ctx = LocalContext.current
-    val last = remember { arrayOfNulls<List<String>>(1) }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { HomeChannels.remove(ctx, "fav") }
+        withContext(Dispatchers.IO) {
+            runCatching { HomeChannels.remove(ctx, "fav") }
+        }
     }
 
     LaunchedEffect(recent) {
         delay(6000)
         withContext(Dispatchers.IO) {
-            val byUrl = channels.associateBy { it.url }
-            val list = recent.mapNotNull { byUrl[it] }.take(20)
-            val keys = list.map { it.url }
-            if (keys != last[0]) {
+            runCatching {
+                val byUrl = channels.associateBy { it.url }
+                val list = recent.mapNotNull { byUrl[it] }.take(20)
                 HomeChannels.sync(ctx, "recent", "Recently Watched", list)
-                last[0] = keys
             }
         }
     }
