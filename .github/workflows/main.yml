@@ -33,6 +33,7 @@ jobs:
       - name: Read version
         id: version
         run: |
+          VERSION=""
           if [ -f version.properties ]; then
             VERSION=$(grep -E '^version=' version.properties | cut -d'=' -f2 | tr -d ' ')
           fi
@@ -61,15 +62,17 @@ jobs:
 
       - name: Create Release
         run: |
-          NOTES="Automated release."
+          TAG="${{ steps.version.outputs.tag }}"
           if [ -f CHANGELOG.md ]; then
-            NOTES_FILE_ARG="--notes-file CHANGELOG.md"
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes-file CHANGELOG.md \
+              release/app-release.apk
           else
-            NOTES_FILE_ARG="--notes $NOTES"
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes "Automated release." \
+              release/app-release.apk
           fi
-          gh release create "${{ steps.version.outputs.tag }}" \
-            --title "${{ steps.version.outputs.tag }}" \
-            $NOTES_FILE_ARG \
-            release/app-release.apk
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
