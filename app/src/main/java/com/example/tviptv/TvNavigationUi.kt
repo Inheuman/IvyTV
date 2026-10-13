@@ -75,21 +75,23 @@ private val CardColor = Color(0xFF0D0D0D)
 private val LOGO_SIZE_DP = 68.dp
 
 /**
- * Google TV pivot: focused item lands 30% from the left edge of the row,
- * 125 ms cubic-bezier scroll — matches the Android TV framework default.
+ * Exact copy of androidx.compose.foundation.gestures.PivotBringIntoViewSpec,
+ * which is what the Android TV framework uses when FEATURE_LEANBACK is present.
  *
- * This is copied from Google's own `PivotBringIntoViewSpec` in
- * androidx.compose.foundation.gestures. We inline it so we control the values.
+ * Values from the AndroidX source:
+ *  - parentFraction = 0.3f     → focused item lands 30% from the leading edge
+ *  - childFraction  = 0f       → the leading edge of the item aligns to that point
+ *  - animation      = 125 ms, CubicBezier(0.25, 0.1, 0.25, 1.0)  → Google's snap
  */
 @OptIn(ExperimentalFoundationApi::class)
-private class GoogleTvPivotSpec(
-    private val parentFraction: Float = 0.3f,
-    private val childFraction: Float = 0f,
-) : BringIntoViewSpec {
+private class GoogleTvPivotSpec : BringIntoViewSpec {
+
+    private val parentFraction: Float = 0.3f
+    private val childFraction: Float = 0f
 
     override val scrollAnimationSpec = tween<Float>(
         durationMillis = 125,
-        easing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f), // material standard easing
+        easing = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1.0f),
     )
 
     override fun calculateScrollDistance(
@@ -165,7 +167,7 @@ fun TvNavigationUi(
         )
     }
 
-    val pivotSpec = remember { GoogleTvPivotSpec(parentFraction = 0.3f, childFraction = 0f) }
+    val pivotSpec = remember { GoogleTvPivotSpec() }
 
     CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
         Box(
@@ -330,8 +332,9 @@ fun TvNavigationUi(
                                                 android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
                                                 e.nativeKeyEvent.repeatCount == 0
                                             ) {
-                                                // Let focus system find the nearest focusable item
-                                                // (which will be a channel card above).
+                                                // Let the focus system find the nearest
+                                                // focusable item (which will be a channel
+                                                // card above, since this is the bottom row).
                                                 true
                                             } else false
                                         },
