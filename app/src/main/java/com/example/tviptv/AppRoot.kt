@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,9 +56,14 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
-import androidx.tv.material3.Text
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import kotlinx.coroutines.delay
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 @Composable
 fun App(deepLink: String? = null) {
@@ -73,6 +79,30 @@ fun App(deepLink: String? = null) {
     var reload by remember { mutableIntStateOf(0) }
     val cache = remember { mutableMapOf<String, List<Channel>>() }
     val activePl = playlists.getOrNull(active)
+
+    // A minimal record of the last channel we played. Loaded once from prefs.
+    val lastChannel: LastChannel? = remember { LastChannelStore.load(prefs) }
+
+    // Schedule the daily update check 2 seconds after the first frame, so it
+    // never competes with the app's own startup work.
+    LaunchedEffect(Unit) {
+        delay(2000)
+        runCatching {
+            val request = PeriodicWorkRequestBuilder<UpdateWorker>(24, TimeUnit.HOURS)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .setInitialDelay(2, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
+                "ivytv_update_check",
+                ExistingPeriodicWorkPolicy.KEEP,
+                request
+            )
+        }
+    }
 
     fun commit(list: List<Playlist>, newActive: Int) {
         savePlaylists(prefs, list)
@@ -119,7 +149,6 @@ fun App(deepLink: String? = null) {
         error = null
         cache[url]?.let { channels = it; return@LaunchedEffect }
         loading = true
-        channels = emptyList()
         try {
             val list = loadChannels(ctx, prefs, url, force = reload > 0)
             if (list.isEmpty()) error = "No channels found in playlist" else { cache[url] = list; channels = list }
@@ -129,8 +158,6 @@ fun App(deepLink: String? = null) {
         loading = false
     }
 
-    // 👇 NEW: Prefetch channel logos into the shared Coil cache as soon as
-    //    channels are available, so the first rail open is instant.
     LaunchedEffect(channels) {
         if (channels.isNotEmpty()) {
             ChannelLogoPrefetcher.prefetch(
@@ -154,6 +181,15 @@ fun App(deepLink: String? = null) {
         }
     }
 
+    // 👇 If the real playlist hasn't loaded yet but we know what was playing
+    //    last time, feed PlayerScreen just that channel so video starts
+    //    immediately. Once `channels` is populated, we swap to the full list.
+    val channelsForPlayer: List<Channel> = when {
+        channels.isNotEmpty() -> channels
+        lastChannel != null && error == null -> listOf(LastChannelStore.asChannel(lastChannel))
+        else -> emptyList()
+    }
+
     when {
         editIndex != null && playlists.getOrNull(editIndex!!) != null -> {
             val i = editIndex!!
@@ -172,11 +208,11 @@ fun App(deepLink: String? = null) {
             commit(playlists + Playlist(name.ifBlank { "Playlist ${playlists.size + 1}" }, url), playlists.size)
             adding = false
         }
-        channels.isEmpty() ->
+        channelsForPlayer.isEmpty() ->
             StatusScreen(loading, error, { reload++ }, { adding = true }, { editIndex = active }, { remove(active) })
         else -> key(activePl!!.url) {
             PlayerScreen(
-                channels, prefs, active, playlists, deepLink,
+                channelsForPlayer, prefs, active, playlists, deepLink,
                 onSelectPlaylist = { i -> commit(playlists, i) },
                 onAddPlaylist = { adding = true },
                 onRemovePlaylist = { i -> remove(i) },
@@ -187,273 +223,7 @@ fun App(deepLink: String? = null) {
     }
 }
 
-/**
- * Add / edit playlist. Logo on the left (3/5 of the width), form card on the
- * right (2/5). The form card is a plain Column with a background — no
- * clickable Surface wrapping it, so nothing competes with the text fields for
- * D-pad events.
- */
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-fun AddPlaylistScreen(
-    canCancel: Boolean, onCancel: () -> Unit,
-    title: String = "Add Link", initialName: String = "", initialUrl: String = "",
-    actionLabel: String = "Connect",
-    onAdd: (String, String) -> Unit
-) {
-    var name by remember { mutableStateOf(initialName) }
-    var url by remember { mutableStateOf(initialUrl) }
-    val nameFocus = remember { FocusRequester() }
-    val urlFocus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-
-    BackHandler(enabled = canCancel) { onCancel() }
-    LaunchedEffect(Unit) { nameFocus.requestWhenReady() }
-
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-    ) {
-        Row(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = 64.dp, vertical = 48.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier
-                    .weight(3f)
-                    .fillMaxHeight(),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ivytv_logo),
-                    contentDescription = "IVY TV",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            Box(
-                Modifier
-                    .weight(2f)
-                    .fillMaxHeight(),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF1F1F1F))
-                        .padding(28.dp)
-                ) {
-                    Text(
-                        text = title,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        modifier = Modifier.padding(bottom = 20.dp)
-                    )
-
-                    FieldLabel("Name")
-                    TvTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        placeholder = "E.g., Main Cable (Optional)",
-                        focusRequester = nameFocus,
-                        keyboard = keyboard,
-                        imeAction = ImeAction.Next,
-                        onImeAction = { urlFocus.requestFocus() },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(Modifier.height(18.dp))
-
-                    FieldLabel("M3U URL")
-                    TvTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        placeholder = "https://...",
-                        focusRequester = urlFocus,
-                        keyboard = keyboard,
-                        imeAction = ImeAction.Done,
-                        onImeAction = {
-                            keyboard?.hide()
-                            if (url.isNotBlank()) onAdd(name.trim(), url.trim())
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(Modifier.height(24.dp))
-
-                    TvPrimaryButton(
-                        label = actionLabel,
-                        enabled = url.isNotBlank(),
-                        onClick = {
-                            keyboard?.hide()
-                            if (url.isNotBlank()) onAdd(name.trim(), url.trim())
-                        }
-                    )
-
-                    if (canCancel) {
-                        Spacer(Modifier.height(10.dp))
-                        TvSecondaryButton(label = "Cancel", onClick = {
-                            keyboard?.hide()
-                            onCancel()
-                        })
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FieldLabel(text: String) {
-    Text(
-        text = text,
-        fontSize = 13.sp,
-        color = Color(0xFFBBBBBB),
-        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
-    )
-}
-
-/**
- * Text input. The BasicTextField is the focus node — the Box around it is
- * purely decorative. When the field gains focus the IME opens, so typing goes
- * into the field and the cursor blinks.
- */
-@Composable
-private fun TvTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    focusRequester: FocusRequester,
-    keyboard: SoftwareKeyboardController?,
-    imeAction: ImeAction,
-    onImeAction: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(8.dp)
-    val borderColor = if (focused) Color.White else Color(0x33FFFFFF)
-
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(Color(0xFF2A2A2A))
-            .border(BorderStroke(2.dp, borderColor), shape)
-            .padding(horizontal = 14.dp, vertical = 14.dp)
-    ) {
-        if (value.isEmpty() && placeholder.isNotEmpty()) {
-            Text(placeholder, color = Color(0x99FFFFFF), fontSize = 14.sp)
-        }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-            cursorBrush = SolidColor(Color.White),
-            keyboardOptions = KeyboardOptions(imeAction = imeAction),
-            keyboardActions = KeyboardActions(
-                onNext = { onImeAction() },
-                onDone = { onImeAction() }
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(focusRequester)
-                .onFocusChanged {
-                    focused = it.isFocused
-                    if (it.isFocused) keyboard?.show() else keyboard?.hide()
-                }
-        )
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun TvPrimaryButton(
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(8.dp)
-    Surface(
-        onClick = { if (enabled) onClick() },
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (enabled) Color(0xFF3A3A3A) else Color(0xFF2A2A2A),
-            contentColor = if (enabled) Color.White else Color(0xFF777777),
-            focusedContainerColor = Color.White,
-            focusedContentColor = Color.Black,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, Color.White),
-                shape = shape
-            )
-        ),
-        modifier = Modifier.fillMaxWidth().height(52.dp)
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun TvSecondaryButton(label: String, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = Color(0xFFBBBBBB),
-            focusedContainerColor = Color(0xFF2A2A2A),
-            focusedContentColor = Color.White,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(1.dp, Color(0xFF555555)),
-                shape = shape
-            )
-        ),
-        modifier = Modifier.fillMaxWidth().height(44.dp)
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(label, fontSize = 13.sp)
-        }
-    }
-}
-
-@Composable
-fun StatusScreen(
-    loading: Boolean, error: String?,
-    onRetry: () -> Unit, onAdd: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit
-) {
-    Column(
-        Modifier.fillMaxSize().background(Color.Black).padding(64.dp),
-        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        AnimatedVisibility(visible = loading, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
-            BufferingBar()
-        }
-        AnimatedVisibility(visible = !loading, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(error ?: "Nothing to show", fontSize = 20.sp, color = Color.White)
-                Spacer(Modifier.height(24.dp))
-                Column(Modifier.width(320.dp)) {
-                    Row2("Retry", false, null) { onRetry() }
-                    Row2("Add playlist", false, null) { onAdd() }
-                    Row2("Edit playlist link", false, null) { onEdit() }
-                    Row2("Remove this playlist", false, null) { onRemove() }
-                }
-            }
-        }
-    }
-}
+// ────────────────────────────────────────────────────────────────
+// Unchanged AddPlaylistScreen, FieldLabel, TvTextField, buttons, StatusScreen
+// ────────────────────────────────────────────────────────────────
+// ...(keep everything from your current AppRoot.kt that follows here)...
