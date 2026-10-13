@@ -181,9 +181,8 @@ fun App(deepLink: String? = null) {
         }
     }
 
-    // 👇 If the real playlist hasn't loaded yet but we know what was playing
-    //    last time, feed PlayerScreen just that channel so video starts
-    //    immediately. Once `channels` is populated, we swap to the full list.
+    // If the real playlist hasn't loaded yet but we know what was playing last
+    // time, feed PlayerScreen just that channel so video starts immediately.
     val channelsForPlayer: List<Channel> = when {
         channels.isNotEmpty() -> channels
         lastChannel != null && error == null -> listOf(LastChannelStore.asChannel(lastChannel))
@@ -223,7 +222,262 @@ fun App(deepLink: String? = null) {
     }
 }
 
-// ────────────────────────────────────────────────────────────────
-// Unchanged AddPlaylistScreen, FieldLabel, TvTextField, buttons, StatusScreen
-// ────────────────────────────────────────────────────────────────
-// ...(keep everything from your current AppRoot.kt that follows here)...
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+fun AddPlaylistScreen(
+    canCancel: Boolean, onCancel: () -> Unit,
+    title: String = "Add Link", initialName: String = "", initialUrl: String = "",
+    actionLabel: String = "Connect",
+    onAdd: (String, String) -> Unit
+) {
+    var name by remember { mutableStateOf(initialName) }
+    var url by remember { mutableStateOf(initialUrl) }
+    val nameFocus = remember { FocusRequester() }
+    val urlFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    BackHandler(enabled = canCancel) { onCancel() }
+    LaunchedEffect(Unit) { nameFocus.requestWhenReady() }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 64.dp, vertical = 48.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .weight(3f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ivytv_logo),
+                    contentDescription = "IVY TV",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Box(
+                Modifier
+                    .weight(2f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF1F1F1F))
+                        .padding(28.dp)
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(bottom = 20.dp)
+                    )
+
+                    FieldLabel("Name")
+                    TvTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = "E.g., Main Cable (Optional)",
+                        focusRequester = nameFocus,
+                        keyboard = keyboard,
+                        imeAction = ImeAction.Next,
+                        onImeAction = { urlFocus.requestFocus() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(18.dp))
+
+                    FieldLabel("M3U URL")
+                    TvTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        placeholder = "https://...",
+                        focusRequester = urlFocus,
+                        keyboard = keyboard,
+                        imeAction = ImeAction.Done,
+                        onImeAction = {
+                            keyboard?.hide()
+                            if (url.isNotBlank()) onAdd(name.trim(), url.trim())
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(24.dp))
+
+                    TvPrimaryButton(
+                        label = actionLabel,
+                        enabled = url.isNotBlank(),
+                        onClick = {
+                            keyboard?.hide()
+                            if (url.isNotBlank()) onAdd(name.trim(), url.trim())
+                        }
+                    )
+
+                    if (canCancel) {
+                        Spacer(Modifier.height(10.dp))
+                        TvSecondaryButton(label = "Cancel", onClick = {
+                            keyboard?.hide()
+                            onCancel()
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FieldLabel(text: String) {
+    Text(
+        text = text,
+        fontSize = 13.sp,
+        color = Color(0xFFBBBBBB),
+        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun TvTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    focusRequester: FocusRequester,
+    keyboard: SoftwareKeyboardController?,
+    imeAction: ImeAction,
+    onImeAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
+    val borderColor = if (focused) Color.White else Color(0x33FFFFFF)
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(Color(0xFF2A2A2A))
+            .border(BorderStroke(2.dp, borderColor), shape)
+            .padding(horizontal = 14.dp, vertical = 14.dp)
+    ) {
+        if (value.isEmpty() && placeholder.isNotEmpty()) {
+            Text(placeholder, color = Color(0x99FFFFFF), fontSize = 14.sp)
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+            cursorBrush = SolidColor(Color.White),
+            keyboardOptions = KeyboardOptions(imeAction = imeAction),
+            keyboardActions = KeyboardActions(
+                onNext = { onImeAction() },
+                onDone = { onImeAction() }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (it.isFocused) keyboard?.show() else keyboard?.hide()
+                }
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvPrimaryButton(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Surface(
+        onClick = { if (enabled) onClick() },
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (enabled) Color(0xFF3A3A3A) else Color(0xFF2A2A2A),
+            contentColor = if (enabled) Color.White else Color(0xFF777777),
+            focusedContainerColor = Color.White,
+            focusedContentColor = Color.Black,
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border.None,
+            focusedBorder = Border(
+                border = BorderStroke(2.dp, Color.White),
+                shape = shape
+            )
+        ),
+        modifier = Modifier.fillMaxWidth().height(52.dp)
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvSecondaryButton(label: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = Color(0xFFBBBBBB),
+            focusedContainerColor = Color(0xFF2A2A2A),
+            focusedContentColor = Color.White,
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border.None,
+            focusedBorder = Border(
+                border = BorderStroke(1.dp, Color(0xFF555555)),
+                shape = shape
+            )
+        ),
+        modifier = Modifier.fillMaxWidth().height(44.dp)
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(label, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+fun StatusScreen(
+    loading: Boolean, error: String?,
+    onRetry: () -> Unit, onAdd: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().background(Color.Black).padding(64.dp),
+        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AnimatedVisibility(visible = loading, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+            BufferingBar()
+        }
+        AnimatedVisibility(visible = !loading, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(error ?: "Nothing to show", fontSize = 20.sp, color = Color.White)
+                Spacer(Modifier.height(24.dp))
+                Column(Modifier.width(320.dp)) {
+                    Row2("Retry", false, null) { onRetry() }
+                    Row2("Add playlist", false, null) { onAdd() }
+                    Row2("Edit playlist link", false, null) { onEdit() }
+                    Row2("Remove this playlist", false, null) { onRemove() }
+                }
+            }
+        }
+    }
+}
