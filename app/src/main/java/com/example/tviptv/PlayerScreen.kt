@@ -152,6 +152,11 @@ fun PlayerScreen(
         channels.firstOrNull { it.url == playingUrl } ?: channels.first()
     }
 
+    // 👇 Persist the playing channel so AppRoot can render it immediately on next launch.
+    LaunchedEffect(current.url) {
+        LastChannelStore.save(prefs, current)
+    }
+
     val (player, retries) = rememberAppPlayer(playerEpoch)
 
     var buffering by remember { mutableStateOf(false) }
