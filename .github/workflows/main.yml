@@ -33,7 +33,13 @@ jobs:
       - name: Read version
         id: version
         run: |
-          VERSION=$(grep -E '^version=' version.properties | cut -d'=' -f2 | tr -d ' ')
+          if [ -f version.properties ]; then
+            VERSION=$(grep -E '^version=' version.properties | cut -d'=' -f2 | tr -d ' ')
+          fi
+          if [ -z "$VERSION" ]; then
+            VERSION="1.0.0"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Rename APK
@@ -55,9 +61,15 @@ jobs:
 
       - name: Create Release
         run: |
+          NOTES="Automated release."
+          if [ -f CHANGELOG.md ]; then
+            NOTES_FILE_ARG="--notes-file CHANGELOG.md"
+          else
+            NOTES_FILE_ARG="--notes $NOTES"
+          fi
           gh release create "${{ steps.version.outputs.tag }}" \
             --title "${{ steps.version.outputs.tag }}" \
-            --notes-file CHANGELOG.md \
+            $NOTES_FILE_ARG \
             release/app-release.apk
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
