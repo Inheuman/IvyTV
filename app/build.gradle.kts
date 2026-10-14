@@ -6,7 +6,6 @@ plugins {
 }
 
 // Read version name and code from version.properties at the repo root.
-// Falls back to sensible defaults if the file is missing or malformed.
 val appVersionName: String = run {
     val propsFile = rootProject.file("version.properties")
     if (!propsFile.exists()) {
@@ -62,7 +61,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            isDebuggable = true   // 👈 ADD THIS LINE — enables logcat + run-as
+            // 👇 REMOVED: isDebuggable = true (This was a security risk)
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (System.getenv("KEYSTORE_FILE") != null) {
                 signingConfig = signingConfigs.getByName("release")
