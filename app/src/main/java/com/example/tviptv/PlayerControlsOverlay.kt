@@ -1,5 +1,9 @@
 package com.example.tviptv
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,77 +32,82 @@ import androidx.tv.material3.Surface
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun PlayerControlsOverlay(
+    visible: Boolean,
     paused: Boolean,
     onBackClick: () -> Unit,
 ) {
-    Box(Modifier.fillMaxSize()) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(animationSpec = tween(durationMillis = 250)),
+        exit = fadeOut(animationSpec = tween(durationMillis = 300)),
+    ) {
+        Box(Modifier.fillMaxSize()) {
 
-        // Back button — top left. Opens the navigation UI.
-        Surface(
-            onClick = onBackClick,
-            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = Color(0xCC1C1C1C),
-                contentColor = Color.White,
-                focusedContainerColor = Color.White,
-                focusedContentColor = Color.Black,
-            ),
-            border = ClickableSurfaceDefaults.border(
-                border = Border.None,
-                focusedBorder = Border(
-                    border = BorderStroke(2.dp, Color.White),
-                    shape = RoundedCornerShape(50),
+            // Back button — top left. Opens the navigation UI.
+            Surface(
+                onClick = onBackClick,
+                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = Color(0xCC1C1C1C),
+                    contentColor = Color.White,
+                    focusedContainerColor = Color.White,
+                    focusedContentColor = Color.Black,
                 ),
-            ),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(24.dp)
-                .size(48.dp),
-        ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Default.ArrowBack,
-                    contentDescription = "Back to navigation",
-                    modifier = Modifier.size(22.dp),
-                )
+                border = ClickableSurfaceDefaults.border(
+                    border = Border.None,
+                    focusedBorder = Border(
+                        border = BorderStroke(2.dp, Color.White),
+                        shape = RoundedCornerShape(50),
+                    ),
+                ),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(24.dp)
+                    .size(48.dp),
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Default.ArrowBack,
+                        contentDescription = "Back to navigation",
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
-        }
 
-        // Play / pause indicator — center. When paused, shows a play triangle
-        // (the action the user can take); when playing, shows two vertical
-        // pause bars drawn manually to avoid a missing icon dependency.
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(72.dp)
-                .background(Color(0xAA000000), RoundedCornerShape(50)),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (paused) {
-                Icon(
-                    Icons.Default.PlayArrow,
-                    contentDescription = "Playing",
-                    tint = Color.White,
-                    modifier = Modifier.size(36.dp),
-                )
-            } else {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier
-                            .width(8.dp)
-                            .height(32.dp)
-                            .background(Color.White, RoundedCornerShape(2.dp)),
+            // Play / pause indicator — center.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(72.dp)
+                    .background(Color(0xAA000000), RoundedCornerShape(50)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (paused) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = "Playing",
+                        tint = Color.White,
+                        modifier = Modifier.size(36.dp),
                     )
-                    Box(
-                        Modifier
-                            .width(8.dp)
-                            .height(32.dp)
-                            .background(Color.White, RoundedCornerShape(2.dp)),
-                    )
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .width(8.dp)
+                                .height(32.dp)
+                                .background(Color.White, RoundedCornerShape(2.dp)),
+                        )
+                        Box(
+                            Modifier
+                                .width(8.dp)
+                                .height(32.dp)
+                                .background(Color.White, RoundedCornerShape(2.dp)),
+                        )
+                    }
                 }
             }
         }
