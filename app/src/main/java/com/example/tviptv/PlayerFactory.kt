@@ -15,16 +15,20 @@ import coil3.request.crossfade
 import okio.Path.Companion.toOkioPath
 
 /**
- * Tuned for live IPTV: starts playback after ~1 s of data (was 2.5 s), shares one OkHttp
- * stack, plays HLS, DASH, RTSP and plain TS/UDP streams.
+ * Tuned for live IPTV.
  *
- * Buffer tuning rationale:
- *  - minBufferMs 5000  — ExoPlayer keeps at least 5 s buffered for stability.
- *  - maxBufferMs 20000 — cap memory/bandwidth for live TV; 20 s is plenty.
- *  - bufferForPlaybackMs 1000 — start after 1 s of buffer (was 2.5 s). This is the
- *    biggest lever for channel-switch speed.
- *  - bufferForPlaybackAfterRebufferMs 2500 — resume after 2.5 s of buffer, so a stall
- *    doesn't turn into a "resume → stall → resume" loop.
+ * Buffer rationale (updated for stability):
+ *  - minBufferMs 10_000  — keeps at least 10 s of buffer on hand. This is the single
+ *    biggest defense against network jitter causing mid-stream rebuffering.
+ *  - maxBufferMs 30_000  — generous headroom; ExoPlayer stops fetching once full.
+ *  - bufferForPlaybackMs 2_500 — wait 2.5 s before the first frame. Avoids the
+ *    "start → run dry → rebuffer → start" loop on marginal connections. Channel
+ *    switching stays fast because only 2.5 s is required before playback begins.
+ *  - bufferForPlaybackAfterRebufferMs 5_000 — after a stall, wait 5 s before
+ *    resuming. Prevents the "1-frame play, 2-second stall" thrash.
+ *
+ * If users complain about slow channel switching, expose these as a user
+ * preference ("Fast zap" vs "Stable"). Fast zap = 5_000 / 15_000 / 1_500 / 3_000.
  */
 fun buildPlayer(ctx: Context): ExoPlayer {
     val http = OkHttpDataSource.Factory(Net.streamClient).setUserAgent("IvyTV")
@@ -32,12 +36,13 @@ fun buildPlayer(ctx: Context): ExoPlayer {
 
     val load = DefaultLoadControl.Builder()
         .setBufferDurationsMs(
-            /* minBufferMs = */ 5_000,
-            /* maxBufferMs = */ 20_000,
-            /* bufferForPlaybackMs = */ 1_000,
-            /* bufferForPlaybackAfterRebufferMs = */ 2_500
+            /* minBufferMs                     = */ 10_000,
+            /* maxBufferMs                     = */ 30_000,
+            /* bufferForPlaybackMs             = */ 2_500,
+            /* bufferForPlaybackAfterRebufferMs = */ 5_000
         )
         .setPrioritizeTimeOverSizeThresholds(true)
+        .setBackBuffer(/* backBufferDurationMs = */ 0, /* retainBackBufferFromKeyframe = */ false)
         .build()
 
     return ExoPlayer.Builder(ctx)
@@ -48,15 +53,17 @@ fun buildPlayer(ctx: Context): ExoPlayer {
 }
 
 /**
- * Logos: 15% RAM cache + 64 MB disk cache, loaded through the shared OkHttp stack.
+ * Logos: 15% RAM cache + 64 MB disk cache.
  *
- * Coil 3 moved crossfade and per-request cache policies to the ImageLoader. Turning
- * crossfade off here means images appear instantly when a row comes into view, which is
- * what we want on TV — no fade animation competing with the row's own focus animation.
- * Both memory and disk caches are enabled by default; requests use them automatically.
+ * Hardware bitmaps are disabled globally. On Android TV boxes (Amlogic, Rockchip,
+ * Realtek) the GPU is shared between the ExoPlayer SurfaceView and the Compose
+ * UI. Hardware bitmaps push texture uploads through the same GPU, causing video
+ * micro-stutter. Channel logos are 68x68 dp (~200 px on 1080p), so software
+ * decoding costs ~160 KB per logo — trivial with a 15% heap cache.
  */
 fun buildImageLoader(ctx: Context): ImageLoader = ImageLoader.Builder(ctx)
     .crossfade(false)
+    .allowHardware(false)
     .memoryCache { MemoryCache.Builder().maxSizePercent(ctx, 0.15).build() }
     .diskCache {
         DiskCache.Builder()
