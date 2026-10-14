@@ -63,7 +63,6 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import coil3.request.allowHardware
 import coil3.request.crossfade
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -189,9 +188,6 @@ fun TvNavigationUi(
                 }
         ) {
             Column(Modifier.fillMaxSize()) {
-                // Top bar: clock on the left, search pill on the right.
-                // The now-playing info has been removed — the video behind this
-                // overlay still shows what's playing.
                 TopBarWithSearch(onOpenSearchMode = onOpenSearchMode)
 
                 Spacer(Modifier.weight(1f))
@@ -362,7 +358,6 @@ private fun TopBarWithSearch(
             modifier = Modifier.width(200.dp),
         )
         SearchPill(onOpenSearch = onOpenSearchMode)
-        // Invisible spacer to keep the search pill horizontally centered.
         Box(Modifier.width(200.dp))
     }
 }
@@ -392,7 +387,7 @@ private fun ChannelCard(
                 .data(it)
                 .size(logoPx, logoPx)
                 .crossfade(false)
-                .allowHardware(true)
+                .allowHardware(false)
                 .build()
         }
     }
