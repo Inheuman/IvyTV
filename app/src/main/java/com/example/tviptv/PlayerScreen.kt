@@ -46,9 +46,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val OVERLAY_REOPEN_GRACE_MS = 2000L
+private const val CONTROLS_HIDE_DELAY_MS = 3000L
 
 private val UiFadeSpec = tween<Float>(
     durationMillis = 320,
+    easing = FastOutSlowInEasing
+)
+
+private val ControlsFadeSpec = tween<Float>(
+    durationMillis = 200,
     easing = FastOutSlowInEasing
 )
 
@@ -65,6 +71,7 @@ fun PlayerScreen(
     onRemovePlaylist: (Int) -> Unit,
     onEditPlaylist: (Int) -> Unit,
     onRefresh: suspend () -> Boolean,
+    onExitApp: () -> Unit,
 ) {
     if (channels.isEmpty()) return
 
@@ -117,7 +124,15 @@ fun PlayerScreen(
     var settingsOpen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
     var confirmFromList by remember { mutableStateOf(false) }
+    var exitConfirmOpen by remember { mutableStateOf(false) }
     var playerEpoch by remember { mutableIntStateOf(0) }
+
+    // Player controls (back button + play/pause indicator) shown on D-pad activity.
+    var controlsVisible by remember { mutableStateOf(false) }
+    var lastControlActivityAt by remember { mutableLongStateOf(0L) }
+
+    // Manual pause state, toggled by OK on the D-pad while watching.
+    var manualPaused by remember { mutableStateOf(false) }
 
     val channelRowState = rememberLazyListState()
     var lastFocusedUrl by remember { mutableStateOf<String?>(null) }
@@ -148,7 +163,6 @@ fun PlayerScreen(
         channels.firstOrNull { it.url == playingUrl } ?: channels.first()
     }
 
-    // Persist the playing channel so AppRoot can render it immediately on next launch.
     LaunchedEffect(current.url) {
         LastChannelStore.save(prefs, current)
     }
@@ -180,6 +194,25 @@ fun PlayerScreen(
         }
     }
 
+    // Pause the player whenever any overlay is on top. Resume when all are closed,
+    // unless the user explicitly paused via OK.
+    LaunchedEffect(railOpen, searchModeOpen, settingsOpen, exitConfirmOpen) {
+        val overlayOnTop = railOpen || searchModeOpen || settingsOpen || exitConfirmOpen
+        if (overlayOnTop) {
+            player.pause()
+        } else {
+            if (!manualPaused) player.play()
+        }
+    }
+
+    // Toggle play/pause when manualPaused changes.
+    LaunchedEffect(manualPaused) {
+        val overlayOnTop = railOpen || searchModeOpen || settingsOpen || exitConfirmOpen
+        if (!overlayOnTop) {
+            if (manualPaused) player.pause() else player.play()
+        }
+    }
+
     val lastUrl = remember { arrayOfNulls<String>(1) }
     LaunchedEffect(current.url, player) {
         retries[0] = 0
@@ -189,6 +222,7 @@ fun PlayerScreen(
         player.setMediaItem(MediaItem.fromUri(current.url))
         player.prepare()
         player.play()
+        manualPaused = false
         recent = (listOf(current.url) + recent.filter { it != current.url }).take(30)
         prefs.edit()
             .putString("lasturl_$pk", current.url)
@@ -234,7 +268,7 @@ fun PlayerScreen(
         if (railOpen) {
             activity.onStart { emit(Unit) }.collectLatest {
                 delay(6000L)
-                if (!settingsOpen) railOpen = false
+                if (!settingsOpen && !exitConfirmOpen) railOpen = false
             }
         }
     }
@@ -244,6 +278,7 @@ fun PlayerScreen(
             root.requestWhenReady()
             settingsOpen = false
             confirmRemove = null
+            exitConfirmOpen = false
         }
     }
 
@@ -260,14 +295,23 @@ fun PlayerScreen(
         }
     }
 
-    BackHandler(enabled = railOpen && !searchModeOpen) { railOpen = false }
-    BackHandler(enabled = settingsOpen) { settingsOpen = false }
+    // Back behavior is state-dependent. See behavior map in the design.
+    BackHandler(enabled = exitConfirmOpen) { exitConfirmOpen = false }
     BackHandler(enabled = confirmRemove != null) {
         confirmRemove = null
         if (confirmFromList) {
             confirmFromList = false
             settingsOpen = false
         }
+    }
+    BackHandler(enabled = settingsOpen && !exitConfirmOpen) { settingsOpen = false }
+    BackHandler(enabled = searchModeOpen && !settingsOpen) { searchModeOpen = false }
+    BackHandler(enabled = railOpen && !searchModeOpen && !settingsOpen) {
+        exitConfirmOpen = true
+    }
+    BackHandler(enabled = !railOpen && !searchModeOpen && !settingsOpen) {
+        // Back on the player opens the nav UI.
+        railOpen = true
     }
 
     fun toggleFav(url: String) {
@@ -286,7 +330,20 @@ fun PlayerScreen(
 
         VideoSurface(player)
 
-        BufferingOverlay(visible = buffering && !railOpen && !searchModeOpen)
+        BufferingOverlay(visible = buffering && !railOpen && !searchModeOpen && !settingsOpen)
+
+        // Player controls overlay — back button + pause indicator. Fades in on
+        // D-pad activity, fades out after 3 s of inactivity.
+        AnimatedVisibility(
+            visible = controlsVisible && !railOpen && !searchModeOpen && !settingsOpen && !exitConfirmOpen,
+            enter = fadeIn(animationSpec = ControlsFadeSpec),
+            exit = fadeOut(animationSpec = ControlsFadeSpec),
+        ) {
+            PlayerControlsOverlay(
+                paused = manualPaused,
+                onBackClick = { railOpen = true },
+            )
+        }
 
         AnimatedVisibility(
             visible = railOpen && !searchModeOpen,
@@ -373,7 +430,8 @@ fun PlayerScreen(
             )
         }
 
-        if (!railOpen && !searchModeOpen) {
+        // Root key handler — only active when everything is closed.
+        if (!railOpen && !searchModeOpen && !settingsOpen && !exitConfirmOpen) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -382,10 +440,29 @@ fun PlayerScreen(
                     .onKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                         when (e.nativeKeyEvent.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_CENTER,
+                            KeyEvent.KEYCODE_ENTER -> {
+                                if (e.nativeKeyEvent.repeatCount == 0) {
+                                    manualPaused = !manualPaused
+                                    controlsVisible = true
+                                    lastControlActivityAt = System.currentTimeMillis()
+                                }
+                                true
+                            }
                             KeyEvent.KEYCODE_DPAD_UP,
                             KeyEvent.KEYCODE_DPAD_DOWN,
                             KeyEvent.KEYCODE_DPAD_LEFT,
-                            KeyEvent.KEYCODE_DPAD_RIGHT,
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                // Any direction shows the controls for a moment; up/down/left/right
+                                // also enter the nav UI. The user's remote may send only one event
+                                // per press, so we show controls and open the rail on the same press.
+                                if (e.nativeKeyEvent.repeatCount == 0) {
+                                    controlsVisible = true
+                                    lastControlActivityAt = System.currentTimeMillis()
+                                    railOpen = true
+                                }
+                                true
+                            }
                             KeyEvent.KEYCODE_MENU -> {
                                 if (e.nativeKeyEvent.repeatCount == 0) railOpen = true
                                 true
@@ -421,6 +498,21 @@ fun PlayerScreen(
                 },
                 onClose = { settingsOpen = false },
                 onPlayerSettingsChanged = { playerEpoch++ }
+            )
+        }
+
+        // Exit confirmation dialog. Default focus on Cancel.
+        AnimatedVisibility(
+            visible = exitConfirmOpen,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(150)),
+        ) {
+            ExitConfirmDialog(
+                onCancel = { exitConfirmOpen = false },
+                onConfirm = {
+                    exitConfirmOpen = false
+                    onExitApp()
+                },
             )
         }
     }
