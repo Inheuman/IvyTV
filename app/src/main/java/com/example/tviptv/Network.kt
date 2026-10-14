@@ -19,10 +19,21 @@ object Net {
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    /** Same connection pool, short timeouts: a dead stream fails fast so the retry can start. */
+    /**
+     * Same connection pool as [client], but tuned for live streams:
+     *
+     *  - connectTimeout 8 s  — a dead host fails fast so the retry can start.
+     *  - readTimeout 20 s    — live streams often go quiet for 5–15 s during
+     *    ad breaks, keyframe gaps, or brief server stalls. An 8 s timeout was
+     *    cutting streams mid-playback and forcing ExoPlayer to reconnect,
+     *    which showed up to the user as a stutter.
+     *  - retryOnConnectionFailure true — OkHttp silently tries the next
+     *    address (IPv6 → IPv4, or a second A record) instead of failing.
+     */
     val streamClient: OkHttpClient = client.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     /** Logos are cached for a week even when the host sends no-cache headers. */
@@ -37,9 +48,9 @@ object Net {
 
     /**
      * Streams the response body directly to [target] so we never hold the whole playlist
-     * in memory. Returns true if the file was written, false on HTTP errors.
+     * in memory. Throws IOException on HTTP errors or empty responses.
      */
-    fun downloadTo(url: String, target: File): Boolean {
+    fun downloadTo(url: String, target: File) {
         val request = Request.Builder().url(url).header("User-Agent", "IvyTV").build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
@@ -50,7 +61,6 @@ object Net {
                 }
             }
         }
-        return true
     }
 }
 
