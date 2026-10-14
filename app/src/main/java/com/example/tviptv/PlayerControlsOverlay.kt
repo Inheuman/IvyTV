@@ -1,15 +1,18 @@
 package com.example.tviptv
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -29,7 +32,8 @@ fun PlayerControlsOverlay(
     onBackClick: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
-        // Back button — top left
+
+        // Back button — top left. Opens the navigation UI.
         Surface(
             onClick = onBackClick,
             shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
@@ -61,25 +65,41 @@ fun PlayerControlsOverlay(
             }
         }
 
-        // Play / pause indicator — center
-        Surface(
-            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = Color(0xAA000000),
-                contentColor = Color.White,
-                focusedContainerColor = Color(0xAA000000),
-                focusedContentColor = Color.White,
-            ),
+        // Play / pause indicator — center. When paused, shows a play triangle
+        // (the action the user can take); when playing, shows two vertical
+        // pause bars drawn manually to avoid a missing icon dependency.
+        Box(
             modifier = Modifier
                 .align(Alignment.Center)
-                .size(72.dp),
+                .size(72.dp)
+                .background(Color(0xAA000000), RoundedCornerShape(50)),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (paused) {
                 Icon(
-                    if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                    contentDescription = if (paused) "Playing" else "Paused",
+                    Icons.Default.PlayArrow,
+                    contentDescription = "Playing",
+                    tint = Color.White,
                     modifier = Modifier.size(36.dp),
                 )
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .width(8.dp)
+                            .height(32.dp)
+                            .background(Color.White, RoundedCornerShape(2.dp)),
+                    )
+                    Box(
+                        Modifier
+                            .width(8.dp)
+                            .height(32.dp)
+                            .background(Color.White, RoundedCornerShape(2.dp)),
+                    )
+                }
             }
         }
     }
