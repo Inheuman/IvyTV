@@ -1,5 +1,6 @@
 package com.example.tviptv
 
+import android.app.Activity
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -211,12 +212,22 @@ fun App(deepLink: String? = null) {
             StatusScreen(loading, error, { reload++ }, { adding = true }, { editIndex = active }, { remove(active) })
         else -> key(activePl!!.url) {
             PlayerScreen(
-                channelsForPlayer, prefs, active, playlists, deepLink,
+                channels = channelsForPlayer,
+                prefs = prefs,
+                plIndex = active,
+                playlists = playlists,
+                deepLink = deepLink,
                 onSelectPlaylist = { i -> commit(playlists, i) },
                 onAddPlaylist = { adding = true },
                 onRemovePlaylist = { i -> remove(i) },
                 onEditPlaylist = { i -> editIndex = i },
-                onRefresh = { refreshActive() }
+                onRefresh = { refreshActive() },
+                onExitApp = {
+                    // Close the hosting activity. The Activity is the current
+                    // LocalContext; cast is safe because App() is called from
+                    // MainActivity.setContent { App(...) }.
+                    (ctx as? Activity)?.finish()
+                },
             )
         }
     }
