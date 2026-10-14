@@ -37,7 +37,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,18 +73,8 @@ import kotlinx.coroutines.delay
 private val CardColor = Color(0xFF0D0D0D)
 private val LOGO_SIZE_DP = 68.dp
 
-/**
- * Exact copy of androidx.compose.foundation.gestures.PivotBringIntoViewSpec,
- * which is what the Android TV framework uses when FEATURE_LEANBACK is present.
- *
- * Values from the AndroidX source:
- *  - parentFraction = 0.3f     → focused item lands 30% from the leading edge
- *  - childFraction  = 0f       → the leading edge of the item aligns to that point
- *  - animation      = 125 ms, CubicBezier(0.25, 0.1, 0.25, 1.0)  → Google's snap
- */
 @OptIn(ExperimentalFoundationApi::class)
 private class GoogleTvPivotSpec : BringIntoViewSpec {
-
     private val parentFraction: Float = 0.3f
     private val childFraction: Float = 0f
 
@@ -152,7 +141,6 @@ fun TvNavigationUi(
     var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
     var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
 
-    // Prefetch logos for ±5 neighbors of the currently focused card.
     val prefetchCtx = LocalContext.current
     LaunchedEffect(currentUrl) {
         val i = channels.indexOfFirst { it.url == currentUrl }
@@ -201,10 +189,10 @@ fun TvNavigationUi(
                 }
         ) {
             Column(Modifier.fillMaxSize()) {
-                TopBarWithSearch(
-                    nowPlaying = channels.firstOrNull { it.url == currentUrl },
-                    onOpenSearchMode = onOpenSearchMode,
-                )
+                // Top bar: clock on the left, search pill on the right.
+                // The now-playing info has been removed — the video behind this
+                // overlay still shows what's playing.
+                TopBarWithSearch(onOpenSearchMode = onOpenSearchMode)
 
                 Spacer(Modifier.weight(1f))
 
@@ -213,7 +201,6 @@ fun TvNavigationUi(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // 1. CHANNEL RAIL
                     item {
                         LazyRow(
                             state = channelRowState,
@@ -239,7 +226,6 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // 2. CATEGORY RAIL
                     item {
                         LazyRow(
                             state = categoryRowState,
@@ -268,7 +254,6 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // 3. PLAYLIST RAIL
                     item {
                         LazyRow(
                             state = playlistRowState,
@@ -303,7 +288,6 @@ fun TvNavigationUi(
                         }
                     }
 
-                    // 4. SETTINGS RAIL
                     item {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -332,9 +316,6 @@ fun TvNavigationUi(
                                                 android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
                                                 e.nativeKeyEvent.repeatCount == 0
                                             ) {
-                                                // Let the focus system find the nearest
-                                                // focusable item (which will be a channel
-                                                // card above, since this is the bottom row).
                                                 true
                                             } else false
                                         },
@@ -355,7 +336,6 @@ fun TvNavigationUi(
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun TopBarWithSearch(
-    nowPlaying: Channel?,
     onOpenSearchMode: () -> Unit,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -381,30 +361,9 @@ private fun TopBarWithSearch(
             color = Color.White,
             modifier = Modifier.width(200.dp),
         )
-
         SearchPill(onOpenSearch = onOpenSearchMode)
-
-        Column(
-            horizontalAlignment = Alignment.End,
-            modifier = Modifier.width(360.dp),
-        ) {
-            Text(
-                text = nowPlaying?.name ?: "—",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = nowPlaying?.group ?: "",
-                fontSize = 12.sp,
-                color = Color(0xFFBDBDBD),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        // Invisible spacer to keep the search pill horizontally centered.
+        Box(Modifier.width(200.dp))
     }
 }
 
