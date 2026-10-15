@@ -8,7 +8,6 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import coil3.ImageLoader
-import coil3.annotation.ExperimentalCoilApi
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
@@ -18,11 +17,10 @@ import okio.Path.Companion.toOkioPath
 /**
  * Tuned for live IPTV.
  *
- * Buffer rationale (updated for stability):
- *  - minBufferMs 10_000  — keeps at least 10 s of buffer on hand. Biggest defense
- *    against network jitter causing mid-stream rebuffering.
+ * Buffer rationale:
+ *  - minBufferMs 10_000  — keeps at least 10 s buffered; defends against jitter.
  *  - maxBufferMs 30_000  — generous headroom; ExoPlayer stops fetching once full.
- *  - bufferForPlaybackMs 2_500 — wait 2.5 s before the first frame. Avoids the
+ *  - bufferForPlaybackMs 2_500 — wait 2.5 s before first frame; avoids the
  *    "start → run dry → rebuffer → start" loop on marginal connections.
  *  - bufferForPlaybackAfterRebufferMs 5_000 — after a stall, wait 5 s before
  *    resuming. Prevents post-stall thrash.
@@ -50,19 +48,12 @@ fun buildPlayer(ctx: Context): ExoPlayer {
 }
 
 /**
- * Logos: 15% RAM cache + 64 MB disk cache.
+ * Logos: 15% RAM cache + 64 MB disk cache, loaded through the shared OkHttp stack.
  *
- * Hardware bitmaps are disabled globally via [SoftwareBitmapFactoryDecoder].
- * On Android TV boxes (Amlogic, Rockchip, Realtek) the GPU is shared between
- * the ExoPlayer SurfaceView and the Compose UI. Hardware bitmaps push texture
- * uploads through the same GPU, causing video micro-stutter. Channel logos are
- * 68x68 dp (~200 px on 1080p), so software decoding costs ~160 KB per logo —
- * trivial with a 15% heap cache.
- *
- * Coil 3 has no `ImageLoader.Builder.allowHardware(...)` method. The equivalent
- * is to install a custom decoder that forces `allowHardware = false`.
+ * Hardware bitmaps are disabled per-request in [ChannelCard] via
+ * `ImageRequest.Builder.allowHardware(false)`. Coil 3 does not expose a
+ * builder-level flag for this, so it must be set on each request.
  */
-@OptIn(ExperimentalCoilApi::class)
 fun buildImageLoader(ctx: Context): ImageLoader = ImageLoader.Builder(ctx)
     .crossfade(false)
     .memoryCache { MemoryCache.Builder().maxSizePercent(ctx, 0.15).build() }
@@ -72,8 +63,5 @@ fun buildImageLoader(ctx: Context): ImageLoader = ImageLoader.Builder(ctx)
             .maxSizeBytes(64L * 1024 * 1024)
             .build()
     }
-    .components {
-        add(OkHttpNetworkFetcherFactory(callFactory = { Net.logoClient }))
-        add(SoftwareBitmapFactoryDecoder.Factory())
-    }
+    .components { add(OkHttpNetworkFetcherFactory(callFactory = { Net.logoClient })) }
     .build()
