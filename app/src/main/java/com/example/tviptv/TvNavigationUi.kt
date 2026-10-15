@@ -387,7 +387,6 @@ private fun ChannelCard(
                 .data(it)
                 .size(logoPx, logoPx)
                 .crossfade(false)
-                .allowHardware(false)
                 .build()
         }
     }
