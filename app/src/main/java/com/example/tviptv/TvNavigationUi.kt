@@ -387,6 +387,11 @@ private fun ChannelCard(
                 .data(it)
                 .size(logoPx, logoPx)
                 .crossfade(false)
+                // Force software bitmaps for the logo. On Android TV, hardware
+                // bitmaps share the GPU with ExoPlayer's SurfaceView and cause
+                // video micro-stutter. This is a member function on
+                // ImageRequest.Builder in Coil 3 — no extra import needed.
+                .allowHardware(false)
                 .build()
         }
     }
