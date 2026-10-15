@@ -19,9 +19,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @Composable
 fun PlayerScreen(
@@ -41,8 +39,8 @@ fun PlayerScreen(
     val scope = rememberCoroutineScope()
 
     // --- Saved state ---
-    var currentUrl by remember { mutableStateOf(prefs.getString("lasturl_${plIndex}", null)) }
-    var group by remember { mutableStateOf(prefs.getString("ctx_${plIndex}", "All") ?: "All") }
+    var currentUrl by remember { mutableStateOf(prefs.getString("lasturl_$plIndex", null)) }
+    var group by remember { mutableStateOf(prefs.getString("ctx_$plIndex", "All") ?: "All") }
     var query by remember { mutableStateOf("") }
     var favs by remember { mutableStateOf(prefs.getStringSet("favs", emptySet()) ?: emptySet()) }
     var recent by remember {
@@ -63,13 +61,14 @@ fun PlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var lastInteractionTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    // --- Persist last channel ---
+    // --- Resolve the current channel ---
     val currentChannel = channels.firstOrNull { it.url == currentUrl } ?: channels.firstOrNull()
 
+    // --- Persist last channel ---
     LaunchedEffect(currentChannel) {
         currentChannel?.let {
             LastChannelStore.save(prefs, it)
-            prefs.edit().putString("lasturl_${plIndex}", it.url).apply()
+            prefs.edit().putString("lasturl_$plIndex", it.url).apply()
         }
     }
 
@@ -99,13 +98,16 @@ fun PlayerScreen(
     HomeRowsEffect(channels, recent)
 
     // --- Auto-hide timer for controls ---
-    LaunchedEffect(controlsVisible, lastInteractionTime) {
+    // Hides the controls 3 seconds after the last user interaction, matching
+    // Google TV / YouTube TV behavior. Only runs while no overlay is open.
+    LaunchedEffect(controlsVisible, lastInteractionTime, navOpen, settingsOpen, searchModeOpen, exitConfirmOpen) {
         if (controlsVisible && !navOpen && !settingsOpen && !searchModeOpen && !exitConfirmOpen) {
             delay(3000L)
             controlsVisible = false
         }
     }
 
+    // Reset the timer whenever controls become visible.
     LaunchedEffect(controlsVisible) {
         if (controlsVisible) {
             lastInteractionTime = System.currentTimeMillis()
@@ -122,13 +124,20 @@ fun PlayerScreen(
         filterChannels(group, channels, recent, query, favs)
     }
 
-    // --- Back handler priority ---
-    // 1. If exit confirm is open → close it
-    // 2. If settings is open → close it
-    // 3. If search mode is open → close it
-    // 4. If nav is open → close it
-    // 5. If controls are visible → hide them
-    // 6. Otherwise → open exit confirm
+    // --- Recent searches (used by search mode) ---
+    val recentSearches = remember(searchModeOpen) {
+        prefs.getString("recent_searches", "")
+            ?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
+    }
+
+    // --- Back handler priority chain ---
+    // 1. Exit confirm dialog is open → close it
+    // 2. Remove-confirm is open      → close it
+    // 3. Settings is open            → close it
+    // 4. Search mode is open         → close it
+    // 5. Nav UI is open              → close it
+    // 6. Controls are visible        → hide them (handled by onPreviewKeyEvent)
+    // 7. Otherwise                   → open the exit confirmation
     BackHandler(enabled = true) {
         when {
             exitConfirmOpen -> exitConfirmOpen = false
@@ -167,8 +176,9 @@ fun PlayerScreen(
                         // Controls are visible → reset the auto-hide timer
                         lastInteractionTime = System.currentTimeMillis()
 
-                        // Smart Back handling: hide controls instead of opening exit dialog.
-                        // (The BackHandler above is disabled while we consume here.)
+                        // Smart Back handling: hide controls instead of opening the exit
+                        // dialog. The BackHandler above is bypassed because we consume
+                        // the event here.
                         if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
                             controlsVisible = false
                             return@onPreviewKeyEvent true
@@ -209,22 +219,17 @@ fun PlayerScreen(
                 groupNames = groupNames,
                 group = group,
                 recent = recent,
-                recentSearches = prefs.getString("recent_searches", "")
-                    ?.split("\n")?.filter { it.isNotBlank() } ?: emptyList(),
+                recentSearches = recentSearches,
                 playlists = playlists,
                 active = plIndex,
                 channelRowState = androidx.compose.foundation.lazy.rememberLazyListState(),
                 initialFocusUrl = currentUrl,
-                onChannelFocused = { url ->
-                    // Optional: prefetch or highlight, no-op for now
-                },
-                onUserActivity = {
-                    // Nav UI is open, don't touch controls visibility here
-                },
+                onChannelFocused = { /* no-op; focused card is tracked internally */ },
+                onUserActivity = { /* nav UI is open; don't touch controls here */ },
                 onQueryChange = { query = it },
                 onGroupSelect = { g ->
                     group = g
-                    prefs.edit().putString("ctx_${plIndex}", g).apply()
+                    prefs.edit().putString("ctx_$plIndex", g).apply()
                 },
                 onChannelSelected = { ch ->
                     currentUrl = ch.url
@@ -292,15 +297,14 @@ fun PlayerScreen(
             SearchModeOverlay(
                 channels = channels,
                 currentUrl = currentUrl ?: "",
-                recentSearches = prefs.getString("recent_searches", "")
-                    ?.split("\n")?.filter { it.isNotBlank() } ?: emptyList(),
+                recentSearches = recentSearches,
                 onChannelPicked = { ch ->
                     currentUrl = ch.url
                     searchModeOpen = false
                     controlsVisible = false
                     epoch++
 
-                    // Save the search term as recent
+                    // Save the search term as recent.
                     if (query.isNotBlank()) {
                         val existing = prefs.getString("recent_searches", "")
                             ?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
@@ -329,7 +333,7 @@ fun PlayerScreen(
         }
     }
 
-    // Release the player when the composable leaves
+    // Release the player when the composable leaves.
     DisposableEffect(player) {
         onDispose {
             player.release()
