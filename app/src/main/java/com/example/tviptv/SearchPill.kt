@@ -44,8 +44,9 @@ private val SearchPillColor = Color(0xFF0D0D0D)
  * Behaviour:
  *  - On focus → fires [onOpenSearch] (after a 200 ms guard window so the
  *    initial nav-UI focus assignment doesn't accidentally trigger it).
- *  - Left / Right / Up / Down → do nothing (trapped); the caller intercepts
- *    Down to jump to the first visible channel card.
+ *  - Up → cancelled; nothing is above the pill.
+ *  - Down / Left / Right → propagate normally so the channel rail can
+ *    receive focus when the user presses Down.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -90,10 +91,10 @@ fun SearchPill(
             .height(48.dp)
             .focusRequester(effectiveFocus)
             .focusProperties {
-                left = FocusRequester.Cancel
-                right = FocusRequester.Cancel
+                // Only cancel Up — nothing lives above the pill.
+                // Down is intentionally left open so the channel rail can
+                // receive focus when the user presses Down.
                 up = FocusRequester.Cancel
-                down = FocusRequester.Cancel
             }
             .onFocusChanged { state ->
                 if (state.isFocused && guardArmed && !triggered) {
