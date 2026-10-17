@@ -1,4 +1,4 @@
-package com.example.tviptv
+package com.noircipher.ivytv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.CubicBezierEasing
