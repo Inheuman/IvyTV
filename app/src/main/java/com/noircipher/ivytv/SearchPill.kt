@@ -15,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -29,6 +30,8 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val SearchPillColor = Color(0xFF0D0D0D)
 
@@ -42,9 +45,19 @@ fun SearchPill(
     val shape = RoundedCornerShape(50)
     val internalFocus = remember { FocusRequester() }
     val effectiveFocus = focusRequester ?: internalFocus
+    val scope = rememberCoroutineScope()
 
     Surface(
-        onClick = onOpenSearch,
+        onClick = {
+            // Defer one frame so the focus system finishes detaching the
+            // current focus tree (TvNavigationUi) before SearchModeOverlay
+            // attaches its own. Calling synchronously throws
+            // IllegalStateException from the focus system.
+            scope.launch {
+                delay(16)
+                onOpenSearch()
+            }
+        },
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         colors = ClickableSurfaceDefaults.colors(
