@@ -1,4 +1,4 @@
-package com.example.tviptv
+package com.noircipher.ivytv
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Row
