@@ -6,6 +6,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -73,6 +77,38 @@ fun rememberAppPlayer(epoch: Int): Pair<ExoPlayer, IntArray> {
         onDispose { lifecycle?.removeObserver(observer) }
     }
     return player to retries
+}
+
+/** Playback flags the UI reads. Backed by Compose state, so a change repaints the spinner and pause icon. */
+@Stable
+class PlayerUiState {
+    var buffering by mutableStateOf(false)
+    var playWhenReady by mutableStateOf(true)
+}
+
+/** Mirrors [player]'s buffering / play-pause flags into [PlayerUiState] for as long as [player] is in use. */
+@Composable
+fun rememberPlayerUiState(player: ExoPlayer): PlayerUiState {
+    val state = remember(player) {
+        PlayerUiState().also {
+            it.buffering = player.playbackState == Player.STATE_BUFFERING
+            it.playWhenReady = player.playWhenReady
+        }
+    }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                state.buffering = playbackState == Player.STATE_BUFFERING
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                state.playWhenReady = playWhenReady
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    return state
 }
 
 /**

@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -22,7 +23,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.media3.common.Player
 import kotlinx.coroutines.delay
 
 @Composable
@@ -43,7 +43,6 @@ fun PlayerScreen(
 
     var currentUrl by remember { mutableStateOf(prefs.getString("lasturl_$plIndex", null)) }
     var group by remember { mutableStateOf(prefs.getString("ctx_$plIndex", "All") ?: "All") }
-    var query by remember { mutableStateOf("") }
     var favs by remember { mutableStateOf(prefs.getStringSet("favs", emptySet()) ?: emptySet()) }
     var recent by remember {
         mutableStateOf(
@@ -51,10 +50,11 @@ fun PlayerScreen(
         )
     }
 
-    var navOpen by remember { mutableStateOf(false) }
+    // navOpen / searchModeOpen survive the process being killed and restored while a screen is up.
+    var navOpen by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var exitConfirmOpen by remember { mutableStateOf(false) }
-    var searchModeOpen by remember { mutableStateOf(false) }
+    var searchModeOpen by rememberSaveable { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
     var epoch by remember { mutableStateOf(0) }
 
@@ -88,6 +88,7 @@ fun PlayerScreen(
     }
 
     val (player, retries) = rememberAppPlayer(epoch)
+    val playerUi = rememberPlayerUiState(player)
 
     LaunchedEffect(currentChannel, player) {
         val ch = currentChannel ?: return@LaunchedEffect
@@ -115,13 +116,19 @@ fun PlayerScreen(
         listOf("All", "Favorites", "Recent") + channels.map { it.group }.distinct().sorted()
     }
 
-    val filteredChannels = remember(group, channels, recent, query, favs) {
-        filterChannels(group, channels, recent, query, favs)
+    // A saved category can vanish when the playlist is refreshed; fall back to "All" instead of an empty list.
+    val activeGroup = if (group in groupNames) group else "All"
+
+    val filteredChannels = remember(activeGroup, channels, recent, favs) {
+        filterChannels(activeGroup, channels, recent, "", favs)
     }
 
-    val recentSearches = remember(searchModeOpen) {
-        prefs.getString("recent_searches", "")
-            ?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
+    // Channels picked from the search screen, newest first (URLs). Held in state so a pick shows up at once.
+    var recentSearches by remember {
+        mutableStateOf(
+            prefs.getString("recent_searches", "")
+                ?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
+        )
     }
 
     BackHandler(enabled = true) {
@@ -175,20 +182,19 @@ fun PlayerScreen(
         ) {
             VideoSurface(exo = player)
 
-            val buffering = player.playbackState == Player.STATE_BUFFERING
-            BufferingOverlay(visible = buffering)
+            BufferingOverlay(visible = playerUi.buffering)
 
             val showControls = controlsVisible &&
                     !navOpen && !settingsOpen && !searchModeOpen && !exitConfirmOpen
             PlayerControlsOverlay(
                 visible = showControls,
-                paused = !player.playWhenReady,
+                paused = !playerUi.playWhenReady,
                 onBackClick = {
                     controlsVisible = false
                     navOpen = true
                 },
                 onPlayPauseClick = {
-                    if (player.playWhenReady) player.pause() else player.play()
+                    if (playerUi.playWhenReady) player.pause() else player.play()
                     lastInteractionTime = System.currentTimeMillis()
                 }
             )
@@ -204,16 +210,10 @@ fun PlayerScreen(
                 channels = filteredChannels,
                 currentUrl = currentUrl ?: "",
                 favs = favs,
-                query = query,
                 groupNames = groupNames,
-                group = group,
-                recent = recent,
-                recentSearches = recentSearches,
+                group = activeGroup,
                 playlists = playlists,
                 active = plIndex,
-                onChannelFocused = { },
-                onUserActivity = { },
-                onQueryChange = { query = it },
                 onGroupSelect = { g ->
                     group = g
                     prefs.edit().putString("ctx_$plIndex", g).apply()
@@ -239,7 +239,6 @@ fun PlayerScreen(
                     navOpen = false
                     settingsOpen = true
                 },
-                onRecentSearchPicked = { q -> query = q },
                 onOpenSearchMode = {
                     navOpen = false
                     searchModeOpen = true
@@ -248,7 +247,11 @@ fun PlayerScreen(
             )
         }
 
-        if (settingsOpen) {
+        AnimatedVisibility(
+            visible = settingsOpen,
+            enter = Motion.overlayEnter(),
+            exit = Motion.overlayExit(),
+        ) {
             SettingsWindow(
                 prefs = prefs,
                 playlists = playlists,
@@ -274,7 +277,11 @@ fun PlayerScreen(
             )
         }
 
-        if (searchModeOpen) {
+        AnimatedVisibility(
+            visible = searchModeOpen,
+            enter = Motion.overlayEnter(),
+            exit = Motion.overlayExit(),
+        ) {
             SearchModeOverlay(
                 channels = channels,
                 currentUrl = currentUrl ?: "",
@@ -284,28 +291,23 @@ fun PlayerScreen(
                     searchModeOpen = false
                     controlsVisible = false
 
-                    if (query.isNotBlank()) {
-                        val existing = prefs.getString("recent_searches", "")
-                            ?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
-                        val updated = (listOf(query) + existing).distinct().take(10)
-                        prefs.edit().putString("recent_searches", updated.joinToString("\n")).apply()
-                    }
-                },
-                onRecentPicked = { url ->
-                    currentUrl = url
-                    searchModeOpen = false
-                    controlsVisible = false
+                    val updated = (listOf(ch.url) + recentSearches).distinct().take(10)
+                    recentSearches = updated
+                    prefs.edit().putString("recent_searches", updated.joinToString("\n")).apply()
                 },
                 onClose = { searchModeOpen = false }
             )
         }
 
-        if (exitConfirmOpen) {
+        AnimatedVisibility(
+            visible = exitConfirmOpen,
+            enter = Motion.overlayEnter(),
+            exit = Motion.overlayExit(),
+        ) {
             ExitConfirmDialog(
                 onCancel = { exitConfirmOpen = false },
                 onConfirm = onExitApp
             )
         }
     }
-
 }

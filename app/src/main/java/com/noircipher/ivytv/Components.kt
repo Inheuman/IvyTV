@@ -231,7 +231,15 @@ fun ClockText(modifier: Modifier = Modifier) {
 @Composable
 fun VideoSurface(exo: ExoPlayer) {
     AndroidView(
-        factory = { PlayerView(it).apply { useController = false; player = exo } },
+        factory = {
+            PlayerView(it).apply {
+                useController = false
+                // Hold the last frame while the next channel loads instead of flashing black.
+                @Suppress("DEPRECATION")
+                setKeepContentOnPlayerReset(true)
+                player = exo
+            }
+        },
         update = { it.player = exo },
         modifier = Modifier.fillMaxSize()
     )

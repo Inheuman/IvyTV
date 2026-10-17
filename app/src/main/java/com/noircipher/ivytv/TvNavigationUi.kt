@@ -1,17 +1,24 @@
 package com.noircipher.ivytv
 
+import android.view.KeyEvent.KEYCODE_DPAD_DOWN
+import android.view.KeyEvent.KEYCODE_DPAD_LEFT
+import android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+import android.view.KeyEvent.KEYCODE_DPAD_UP
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -32,7 +39,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,25 +52,30 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,6 +90,7 @@ import coil3.request.crossfade
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -91,24 +103,29 @@ private val LOGO_SIZE_DP = CHANNEL_LOGO_DP.dp
 private const val HELD_STEP_MS = 90L
 private const val HELD_STEP_VERTICAL_MS = 160L
 
+// Holding left/right on the channel row speeds up: one extra card per step after the first threshold, two
+// after the second.
+private const val ACCEL_FIRST_MS = 900L
+private const val ACCEL_SECOND_MS = 2200L
+
 // Predictive prefetch window, in cards, ahead of / behind the direction of travel.
 private const val PREFETCH_AHEAD = 14
 private const val PREFETCH_BEHIND = 4
 
 /**
- * Google-TV style pivot: the focused item settles at 30% of the row. A single press glides with a soft
- * decelerating curve; while a key is held ([fast][0]) every step is a short linear tween, so consecutive
- * steps chain into one continuous glide instead of a stop-start stutter.
+ * Google-TV style pivot for the horizontal rows: the focused item settles at 30% of the row. A single press
+ * glides with a soft decelerating curve; while a key is held ([fast][0]) every step is a short linear tween,
+ * so consecutive steps chain into one continuous glide instead of a stop-start stutter.
  */
 @OptIn(ExperimentalFoundationApi::class)
 private class GoogleTvPivotSpec(private val fast: BooleanArray) : BringIntoViewSpec {
     private val parentFraction: Float = 0.3f
     private val childFraction: Float = 0f
 
-    private val tap = tween<Float>(durationMillis = 240, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
+    private val tap = tween<Float>(durationMillis = 240, easing = Motion.Standard)
     private val held = tween<Float>(durationMillis = HELD_STEP_MS.toInt(), easing = LinearEasing)
 
-    override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float>
+    override val scrollAnimationSpec: AnimationSpec<Float>
         get() = if (fast[0]) held else tap
 
     override fun calculateScrollDistance(
@@ -134,29 +151,51 @@ private class GoogleTvPivotSpec(private val fast: BooleanArray) : BringIntoViewS
     }
 }
 
+/**
+ * Vertical movement between rails: scroll only as far as needed to bring the row into view (no pivot — a
+ * pivot belongs to a horizontal strip), with a slower settle than the horizontal glide.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private class RailVerticalSpec : BringIntoViewSpec {
+    override val scrollAnimationSpec: AnimationSpec<Float> = tween(durationMillis = 300, easing = Motion.Standard)
+
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val trailingEdge = offset + size
+        return when {
+            offset >= 0f && trailingEdge <= containerSize -> 0f
+            offset < 0f && trailingEdge > containerSize -> 0f
+            abs(offset) < abs(trailingEdge - containerSize) -> offset
+            else -> trailingEdge - containerSize
+        }
+    }
+}
+
+/** A short nudge in the direction pressed when a row has nowhere further to go. */
+private class EdgeBounce {
+    val offset = Animatable(0f)
+
+    suspend fun play(direction: Int) {
+        offset.animateTo(direction * 9f, tween(60, easing = LinearEasing))
+        offset.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+    }
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun AnimatedVisibilityScope.TvNavigationUi(
     channels: List<Channel>,
     currentUrl: String,
     favs: Set<String>,
-    query: String,
     groupNames: List<String>,
     group: String,
-    recent: List<String>,
-    recentSearches: List<String>,
     playlists: List<Playlist>,
     active: Int,
-    onChannelFocused: (String) -> Unit,
-    onUserActivity: () -> Unit,
-    onQueryChange: (String) -> Unit,
     onGroupSelect: (String) -> Unit,
     onChannelSelected: (Channel) -> Unit,
     onFavToggle: (Channel) -> Unit,
     onPlaylistSelected: (Int) -> Unit,
     onAddPlaylist: () -> Unit,
     onOpenSettings: () -> Unit,
-    onRecentSearchPicked: (String) -> Unit,
     onOpenSearchMode: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -179,12 +218,31 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val currentCategoryFocus = remember { FocusRequester() }
     val currentPlaylistFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+
+    // Index of the card / pill that currently holds focus in each row (-1 = none); read only by key handlers.
+    val focusedChannel = remember { intArrayOf(-1) }
+    val focusedCategory = remember { intArrayOf(-1) }
+    val focusedPlaylist = remember { intArrayOf(-1) }
+    val channelBounce = remember { EdgeBounce() }
+    val categoryBounce = remember { EdgeBounce() }
+    val playlistBounce = remember { EdgeBounce() }
+    val holdStartAt = remember { LongArray(1) }
 
     // Once, when the rail opens: focus the playing channel (or the first card if it isn't in this list).
     // No fixed delay — retry frame by frame until the card is attached.
     LaunchedEffect(Unit) {
         if (openFocusUrl != null) currentChannelFocus.requestFocusWhenAttached()
         else searchPillFocus.requestFocusWhenAttached()
+    }
+
+    // Picking another category swaps the channel list under the row; put the row back where a viewer expects
+    // it (on the playing channel if it's in the new list, else the start) instead of keeping a stale offset.
+    val firstGroupPass = remember { booleanArrayOf(true) }
+    LaunchedEffect(group) {
+        if (firstGroupPass[0]) { firstGroupPass[0] = false; return@LaunchedEffect }
+        val i = channels.indexOfFirst { it.url == currentUrl }
+        channelRowState.scrollToItem(if (i < 0) 0 else (i - 1).coerceAtLeast(0))
     }
 
     // Predictive prefetch: as the row scrolls, decode the logos just beyond the visible window in the direction
@@ -202,11 +260,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
             .collect { (first, last) ->
                 val forward = lastFirst < 0 || first >= lastFirst
                 lastFirst = first
-                val range = if (forward) {
-                    (first - PREFETCH_BEHIND).coerceAtLeast(0)..(last + PREFETCH_AHEAD).coerceAtMost(channels.lastIndex)
-                } else {
-                    (first - PREFETCH_AHEAD).coerceAtLeast(0)..(last + PREFETCH_BEHIND).coerceAtMost(channels.lastIndex)
-                }
+                val range = prefetchRange(first, last, forward, channels.lastIndex, PREFETCH_AHEAD, PREFETCH_BEHIND)
                 if (range.isEmpty()) return@collect
                 val fresh = channels.subList(range.first, range.last + 1)
                     .filter { ch -> ch.logo?.let { prefetched.add(it) } == true }
@@ -216,13 +270,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
             }
     }
 
-    // Down from the channel row lands on the selected category, down from the category row on the selected
-    // playlist (scrolling it into view first if it's off-screen). Held keys don't skip rows.
-    fun jumpDown(
-        state: LazyListState,
-        index: Int,
-        target: FocusRequester,
-    ): Boolean {
+    // Moves focus to a specific item of another row (scrolling it into view first if needed).
+    fun jumpTo(state: LazyListState, index: Int, target: FocusRequester): Boolean {
         if (index < 0) return false
         scope.launch {
             if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) state.scrollToItem(index)
@@ -230,18 +279,73 @@ fun AnimatedVisibilityScope.TvNavigationUi(
         }
         return true
     }
-    val groupIndex = groupNames.indexOf(group)
+
+    // Vertical moves between rails land on the *selected* item of the target row: down from channels → the
+    // selected category, down from categories → the selected playlist, and the mirror image going up.
+    fun toCategory() = jumpTo(categoryRowState, groupNames.indexOf(group), currentCategoryFocus)
+    fun toPlaylist() = jumpTo(playlistRowState, active, currentPlaylistFocus)
+    fun toPlayingChannel() =
+        jumpTo(channelRowState, channels.indexOfFirst { it.url == openFocusUrl }, currentChannelFocus)
+
+    // Key handling shared by the rails. Held vertical keys don't skip rows; a fresh left/right press at either
+    // end bounces; and on the channel row a long hold adds extra steps.
+    fun railKeys(
+        bounce: EdgeBounce,
+        focused: IntArray,
+        lastIndex: () -> Int,
+        accelerate: Boolean,
+        up: (() -> Boolean)?,
+        down: (() -> Boolean)?,
+    ): (KeyEvent) -> Boolean = handler@{ e ->
+        if (e.type != KeyEventType.KeyDown) return@handler false
+        val kc = e.nativeKeyEvent.keyCode
+        val repeatCount = e.nativeKeyEvent.repeatCount
+        when (kc) {
+            KEYCODE_DPAD_UP, KEYCODE_DPAD_DOWN -> {
+                val action = if (kc == KEYCODE_DPAD_DOWN) down else up
+                when {
+                    action == null -> false
+                    repeatCount > 0 -> true
+                    else -> action()
+                }
+            }
+            KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT -> {
+                val dir = if (kc == KEYCODE_DPAD_RIGHT) 1 else -1
+                val now = System.currentTimeMillis()
+                if (repeatCount == 0) {
+                    holdStartAt[0] = now
+                    val i = focused[0]
+                    if (i >= 0 && ((dir > 0 && i >= lastIndex()) || (dir < 0 && i <= 0))) {
+                        scope.launch { bounce.play(dir) }
+                    }
+                } else if (accelerate) {
+                    if (holdStartAt[0] == 0L) holdStartAt[0] = now
+                    val held = now - holdStartAt[0]
+                    val extra = when {
+                        held > ACCEL_SECOND_MS -> 2
+                        held > ACCEL_FIRST_MS -> 1
+                        else -> 0
+                    }
+                    repeat(extra) {
+                        focusManager.moveFocus(if (dir > 0) FocusDirection.Right else FocusDirection.Left)
+                    }
+                }
+                false // the normal one-step move still happens
+            }
+            else -> false
+        }
+    }
 
     val fastScroll = remember { BooleanArray(1) }
     val pivotSpec = remember { GoogleTvPivotSpec(fastScroll) }
+    val verticalSpec = remember { RailVerticalSpec() }
 
-    CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides verticalSpec) {
         Box(
             Modifier
                 .fillMaxSize()
                 .onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    onUserActivity()
 
                     // A held key switches scrolling to the short linear glide; a fresh press to the soft tap curve.
                     fastScroll[0] = e.nativeKeyEvent.repeatCount > 0
@@ -249,15 +353,15 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     if (e.nativeKeyEvent.repeatCount > 0) {
                         val now = System.currentTimeMillis()
                         when (e.nativeKeyEvent.keyCode) {
-                            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
-                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            KEYCODE_DPAD_LEFT,
+                            KEYCODE_DPAD_RIGHT -> {
                                 if (now - lastHorizontalRepeatAt < HELD_STEP_MS) {
                                     return@onPreviewKeyEvent true
                                 }
                                 lastHorizontalRepeatAt = now
                             }
-                            android.view.KeyEvent.KEYCODE_DPAD_UP,
-                            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            KEYCODE_DPAD_UP,
+                            KEYCODE_DPAD_DOWN -> {
                                 if (now - lastVerticalRepeatAt < HELD_STEP_VERTICAL_MS) {
                                     return@onPreviewKeyEvent true
                                 }
@@ -297,133 +401,164 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                         .fillMaxWidth()
                         .animateEnterExit(
                             enter = fadeIn(tween(220, delayMillis = 30, easing = FastOutSlowInEasing)) +
-                                slideInVertically(tween(260, easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f))) { it / 14 },
+                                slideInVertically(tween(260, easing = Motion.Decelerate)) { it / 14 },
                             exit = fadeOut(tween(110, easing = LinearEasing)) +
                                 slideOutVertically(tween(140, easing = FastOutLinearInEasing)) { it / 16 },
                         ),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    // ── Channels ──────────────────────────────────────────────────────────────
+                    item {
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+                            LazyRow(
+                                state = channelRowState,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer { translationX = channelBounce.offset.value * density }
+                                    .onPreviewKeyEvent(
+                                        railKeys(
+                                            bounce = channelBounce,
+                                            focused = focusedChannel,
+                                            lastIndex = { channels.lastIndex },
+                                            accelerate = true,
+                                            up = null,
+                                            down = ::toCategory,
+                                        )
+                                    ),
+                            ) {
+                                itemsIndexed(
+                                    channels,
+                                    key = { _, ch -> ch.url },
+                                    contentType = { _, _ -> "channel" },
+                                ) { index, channel ->
+                                    val isLast = index == channels.lastIndex
+                                    ChannelCard(
+                                        channel = channel,
+                                        number = index + 1,
+                                        isCurrent = channel.url == currentUrl,
+                                        isFav = channel.url in favs,
+                                        onFocused = { focusedChannel[0] = index },
+                                        onClick = { onChannelSelected(channel) },
+                                        onLong = { onFavToggle(channel) },
+                                        modifier = if (channel.url == openFocusUrl) {
+                                            Modifier.focusRequester(currentChannelFocus)
+                                        } else if (isLast) {
+                                            Modifier.focusProperties { right = FocusRequester.Cancel }
+                                        } else Modifier,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // ── Categories ────────────────────────────────────────────────────────────
+                    item {
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+                            LazyRow(
+                                state = categoryRowState,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer { translationX = categoryBounce.offset.value * density }
+                                    .onPreviewKeyEvent(
+                                        railKeys(
+                                            bounce = categoryBounce,
+                                            focused = focusedCategory,
+                                            lastIndex = { groupNames.lastIndex },
+                                            accelerate = false,
+                                            up = ::toPlayingChannel,
+                                            down = ::toPlaylist,
+                                        )
+                                    ),
+                            ) {
+                                itemsIndexed(groupNames, key = { _, g -> g }, contentType = { _, _ -> "pill" }) { index, g ->
+                                    val label = if (g == "Favorites") "★ Favorites (${favs.size})" else g
+                                    val isLast = index == groupNames.lastIndex
+                                    PillTile(
+                                        label = label,
+                                        isSelected = g == group,
+                                        leadingIcon = null,
+                                        onFocused = { focusedCategory[0] = index },
+                                        onClick = { onGroupSelect(g) },
+                                        modifier = (if (g == group) Modifier.focusRequester(currentCategoryFocus) else Modifier)
+                                            .then(
+                                                if (isLast) Modifier.focusProperties { right = FocusRequester.Cancel }
+                                                else Modifier
+                                            ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // ── Playlists ─────────────────────────────────────────────────────────────
+                    item {
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+                            LazyRow(
+                                state = playlistRowState,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer { translationX = playlistBounce.offset.value * density }
+                                    .onPreviewKeyEvent(
+                                        railKeys(
+                                            bounce = playlistBounce,
+                                            focused = focusedPlaylist,
+                                            lastIndex = { playlists.size }, // playlists + the "Add playlist" pill
+                                            accelerate = false,
+                                            up = ::toCategory,
+                                            down = null,
+                                        )
+                                    ),
+                            ) {
+                                itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
+                                    PillTile(
+                                        label = pl.name,
+                                        isSelected = index == active,
+                                        leadingIcon = null,
+                                        onFocused = { focusedPlaylist[0] = index },
+                                        onClick = { onPlaylistSelected(index) },
+                                        modifier = if (index == active) Modifier.focusRequester(currentPlaylistFocus)
+                                        else Modifier,
+                                    )
+                                }
+                                item(key = "__add__") {
+                                    PillTile(
+                                        label = "Add playlist",
+                                        isSelected = false,
+                                        leadingIcon = Icons.Default.Add,
+                                        onFocused = { focusedPlaylist[0] = playlists.size },
+                                        onClick = onAddPlaylist,
+                                        modifier = Modifier.focusProperties {
+                                            right = FocusRequester.Cancel
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // ── Settings ──────────────────────────────────────────────────────────────
                     item {
                         LazyRow(
-                            state = channelRowState,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            contentPadding = PaddingValues(horizontal = 52.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .onPreviewKeyEvent { e ->
-                                    if (e.type == KeyEventType.KeyDown &&
-                                        e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN
-                                    ) {
-                                        if (e.nativeKeyEvent.repeatCount > 0) true
-                                        else jumpDown(categoryRowState, groupIndex, currentCategoryFocus)
-                                    } else false
-                                },
-                        ) {
-                            itemsIndexed(channels, key = { _, ch -> ch.url }, contentType = { _, _ -> "channel" }) { index, channel ->
-                                val isLast = index == channels.lastIndex
-                                ChannelCard(
-                                    channel = channel,
-                                    number = index + 1,
-                                    isCurrent = channel.url == currentUrl,
-                                    isFav = channel.url in favs,
-                                    onFocus = { url -> onChannelFocused(url) },
-                                    onClick = { onChannelSelected(channel) },
-                                    onLong = { onFavToggle(channel) },
-                                    modifier = if (channel.url == openFocusUrl) {
-                                        Modifier.focusRequester(currentChannelFocus)
-                                    } else if (isLast) {
-                                        Modifier.focusProperties { right = FocusRequester.Cancel }
-                                    } else Modifier,
-                                )
-                            }
-                        }
-                    }
-
-                    item {
-                        LazyRow(
-                            state = categoryRowState,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(
-                                start = 68.dp,
-                                end = 52.dp,
-                                top = 6.dp,
-                                bottom = 6.dp,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onPreviewKeyEvent { e ->
-                                    if (e.type == KeyEventType.KeyDown &&
-                                        e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN
-                                    ) {
-                                        if (e.nativeKeyEvent.repeatCount > 0) true
-                                        else jumpDown(playlistRowState, active, currentPlaylistFocus)
-                                    } else false
-                                },
-                        ) {
-                            items(groupNames, key = { it }, contentType = { "pill" }) { g ->
-                                val label = if (g == "Favorites") "★ Favorites (${favs.size})" else g
-                                val isLast = g == groupNames.lastOrNull()
-                                PillTile(
-                                    label = label,
-                                    isSelected = g == group,
-                                    leadingIcon = null,
-                                    onClick = { onGroupSelect(g) },
-                                    modifier = (if (g == group) Modifier.focusRequester(currentCategoryFocus) else Modifier)
-                                        .then(
-                                            if (isLast) Modifier.focusProperties { right = FocusRequester.Cancel }
-                                            else Modifier
-                                        ),
-                                )
-                            }
-                        }
-                    }
-
-                    item {
-                        LazyRow(
-                            state = playlistRowState,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(
-                                start = 68.dp,
-                                end = 52.dp,
-                                top = 6.dp,
-                                bottom = 6.dp,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
-                                PillTile(
-                                    label = pl.name,
-                                    isSelected = index == active,
-                                    leadingIcon = null,
-                                    onClick = { onPlaylistSelected(index) },
-                                    modifier = if (index == active) Modifier.focusRequester(currentPlaylistFocus)
-                                    else Modifier,
-                                )
-                            }
-                            item(key = "__add__") {
-                                PillTile(
-                                    label = "Add playlist",
-                                    isSelected = false,
-                                    leadingIcon = Icons.Default.Add,
-                                    onClick = onAddPlaylist,
-                                    modifier = Modifier.focusProperties {
-                                        right = FocusRequester.Cancel
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    item {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(
-                                start = 68.dp,
-                                end = 52.dp,
-                                top = 6.dp,
-                                bottom = 6.dp,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
+                                .onPreviewKeyEvent(
+                                    railKeys(
+                                        bounce = playlistBounce,
+                                        focused = intArrayOf(-1),
+                                        lastIndex = { 0 },
+                                        accelerate = false,
+                                        up = ::toPlaylist,
+                                        down = null,
+                                    )
+                                ),
                         ) {
                             item(key = "__settings__") {
                                 PillTile(
@@ -437,20 +572,16 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                             down = FocusRequester.Cancel
                                         }
                                         .onPreviewKeyEvent { e ->
-                                            if (e.type == KeyEventType.KeyDown &&
-                                                e.nativeKeyEvent.keyCode ==
-                                                android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
+                                            e.type == KeyEventType.KeyDown &&
+                                                e.nativeKeyEvent.keyCode == KEYCODE_DPAD_DOWN &&
                                                 e.nativeKeyEvent.repeatCount == 0
-                                            ) {
-                                                true
-                                            } else false
                                         },
                                 )
                             }
                         }
                     }
 
-                    item { Spacer(Modifier.height(32.dp)) }
+                    item { Spacer(Modifier.height(SAFE_BOTTOM)) }
                 }
             }
         }
@@ -479,7 +610,7 @@ private fun TopBarWithSearch(
     Row(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 48.dp, vertical = 24.dp),
+            .padding(horizontal = SAFE_H, vertical = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -498,6 +629,29 @@ private fun TopBarWithSearch(
     }
 }
 
+/** Initials on a tinted tile — shown until a logo has loaded, and for channels with no logo (or a broken one). */
+@Composable
+private fun LogoPlaceholder(name: String, size: androidx.compose.ui.unit.Dp) {
+    val hue = remember(name) { (name.hashCode().toLong().let { abs(it) } % 360L).toFloat() }
+    val initials = remember(name) {
+        val words = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() && it[0].isLetterOrDigit() }
+        when {
+            words.isEmpty() -> "?"
+            words.size == 1 -> words[0].take(2)
+            else -> "${words[0][0]}${words[1][0]}"
+        }.uppercase()
+    }
+    Box(
+        Modifier
+            .size(size)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.hsv(hue, 0.45f, 0.30f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(initials, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.hsv(hue, 0.30f, 0.92f))
+    }
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ChannelCard(
@@ -505,7 +659,7 @@ private fun ChannelCard(
     number: Int,
     isCurrent: Boolean,
     isFav: Boolean,
-    onFocus: (String) -> Unit,
+    onFocused: () -> Unit,
     onClick: () -> Unit,
     onLong: () -> Unit,
     modifier: Modifier = Modifier,
@@ -526,12 +680,14 @@ private fun ChannelCard(
                 .build()
         }
     }
+    var logoLoaded by remember(channel.logo) { mutableStateOf(false) }
 
     val shape = RoundedCornerShape(12.dp)
 
     Column(
         Modifier
-            .onFocusChanged { if (it.isFocused) onFocus(channel.url) }
+            // hasFocus, not isFocused: the focus target is the Surface inside this Column.
+            .onFocusChanged { if (it.hasFocus) onFocused() }
             .width(thumbWidth)
             .then(modifier),
     ) {
@@ -564,12 +720,15 @@ private fun ChannelCard(
                     .background(CardColor),
                 contentAlignment = Alignment.Center,
             ) {
+                if (!logoLoaded) LogoPlaceholder(channel.name, logoSize)
                 if (logoRequest != null) {
                     AsyncImage(
                         model = logoRequest,
                         imageLoader = AppImageLoader.instance,
                         contentDescription = channel.name,
                         contentScale = ContentScale.Fit,
+                        onSuccess = { logoLoaded = true },
+                        onError = { logoLoaded = false },
                         modifier = Modifier.size(logoSize),
                     )
                 }
@@ -579,15 +738,15 @@ private fun ChannelCard(
                             .align(Alignment.BottomStart)
                             .padding(6.dp)
                             .background(Color(0xFFE53935), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
-                        Text("LIVE", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("LIVE", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
                 if (isFav) {
                     Text(
                         "★",
-                        fontSize = 14.sp,
+                        fontSize = 16.sp,
                         color = Color.White,
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -599,18 +758,18 @@ private fun ChannelCard(
         Spacer(Modifier.height(6.dp))
         Text(
             channel.name,
-            fontSize = 14.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
             color = Color.White,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 18.sp,
+            lineHeight = 20.sp,
             modifier = Modifier.padding(horizontal = 2.dp),
         )
         Spacer(Modifier.height(2.dp))
         Text(
             "#$number",
-            fontSize = 11.sp,
+            fontSize = 13.sp,
             color = Color(0xFFAAAAAA),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -627,6 +786,7 @@ private fun PillTile(
     leadingIcon: ImageVector?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onFocused: () -> Unit = {},
 ) {
     val shape = RoundedCornerShape(50)
     Surface(
@@ -647,23 +807,24 @@ private fun PillTile(
             ),
         ),
         modifier = Modifier
-            .height(40.dp)
+            .height(44.dp)
+            .onFocusChanged { if (it.hasFocus) onFocused() }
             .then(modifier),
     ) {
         Row(
-            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            Modifier.fillMaxSize().padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (leadingIcon != null) {
-                Icon(leadingIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Icon(leadingIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
             } else if (isSelected) {
-                Box(Modifier.size(6.dp).background(Color.White, RoundedCornerShape(50)))
+                Box(Modifier.size(7.dp).background(Color.White, RoundedCornerShape(50)))
                 Spacer(Modifier.width(10.dp))
             }
             Text(
                 label,
-                fontSize = 13.sp,
+                fontSize = 15.sp,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (isSelected) Color.White else Color(0xFFDDDDDD),
                 maxLines = 1,
