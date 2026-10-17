@@ -1,4 +1,4 @@
-package com.noircipher.ivytv
+package com.example.tviptv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.CubicBezierEasing
@@ -141,14 +141,10 @@ fun TvNavigationUi(
     var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
     var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
 
-    // Focus requesters for the two main entry points.
     val searchPillFocus = remember { FocusRequester() }
     val firstChannelFocus = remember { FocusRequester() }
 
-    // When the nav UI opens, give focus to the currently-playing channel if
-    // it's in the list; otherwise to the first channel.
     LaunchedEffect(channels) {
-        // Wait a frame for the LazyRow to compose its items.
         delay(100)
         runCatching {
             val target = channels.indexOfFirst { it.url == initialFocusUrl }
@@ -236,7 +232,6 @@ fun TvNavigationUi(
                                     onFocus = { url -> onChannelFocused(url) },
                                     onClick = { onChannelSelected(channel) },
                                     onLong = { onFavToggle(channel) },
-                                    // Attach the focus requester to the first card.
                                     modifier = if (index == 0) {
                                         Modifier.focusRequester(firstChannelFocus)
                                     } else if (isLast) {
