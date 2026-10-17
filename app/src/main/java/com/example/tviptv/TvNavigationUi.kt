@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -140,6 +141,24 @@ fun TvNavigationUi(
     var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
     var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
 
+    // Focus requesters for the two main entry points.
+    val searchPillFocus = remember { FocusRequester() }
+    val firstChannelFocus = remember { FocusRequester() }
+
+    // When the nav UI opens, give focus to the currently-playing channel if
+    // it's in the list; otherwise to the first channel.
+    LaunchedEffect(channels) {
+        // Wait a frame for the LazyRow to compose its items.
+        delay(100)
+        runCatching {
+            val target = channels.indexOfFirst { it.url == initialFocusUrl }
+            if (target > 0 && target < channels.size) {
+                channelRowState.scrollToItem(target)
+            }
+            firstChannelFocus.requestFocus()
+        }
+    }
+
     val prefetchCtx = LocalContext.current
     LaunchedEffect(currentUrl) {
         val i = channels.indexOfFirst { it.url == currentUrl }
@@ -188,7 +207,10 @@ fun TvNavigationUi(
                 }
         ) {
             Column(Modifier.fillMaxSize()) {
-                TopBarWithSearch(onOpenSearchMode = onOpenSearchMode)
+                TopBarWithSearch(
+                    onOpenSearchMode = onOpenSearchMode,
+                    searchPillFocus = searchPillFocus,
+                )
 
                 Spacer(Modifier.weight(1f))
 
@@ -214,7 +236,10 @@ fun TvNavigationUi(
                                     onFocus = { url -> onChannelFocused(url) },
                                     onClick = { onChannelSelected(channel) },
                                     onLong = { onFavToggle(channel) },
-                                    modifier = if (isLast) {
+                                    // Attach the focus requester to the first card.
+                                    modifier = if (index == 0) {
+                                        Modifier.focusRequester(firstChannelFocus)
+                                    } else if (isLast) {
                                         Modifier.focusProperties { right = FocusRequester.Cancel }
                                     } else Modifier,
                                 )
@@ -333,6 +358,7 @@ fun TvNavigationUi(
 @Composable
 private fun TopBarWithSearch(
     onOpenSearchMode: () -> Unit,
+    searchPillFocus: FocusRequester,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -357,7 +383,10 @@ private fun TopBarWithSearch(
             color = Color.White,
             modifier = Modifier.width(200.dp),
         )
-        SearchPill(onOpenSearch = onOpenSearchMode)
+        SearchPill(
+            onOpenSearch = onOpenSearchMode,
+            focusRequester = searchPillFocus,
+        )
         Box(Modifier.width(200.dp))
     }
 }
