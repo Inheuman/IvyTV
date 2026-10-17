@@ -248,15 +248,14 @@ fun BufferingBar(
 ) {
     val transition = rememberInfiniteTransition(label = "buffering")
     val progress by transition.animateFloat(
-        initialValue = 0.5f,
-        targetValue = 0.5f,
+        initialValue = 0.0f,
+        targetValue = 0.0f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
                 durationMillis = 1700
-                0.5f at 0    using FastOutSlowInEasing
-                0.0f at 425  using FastOutSlowInEasing
-                1.0f at 1275 using FastOutSlowInEasing
-                0.5f at 1700 using FastOutSlowInEasing
+                0.0f at 0    using FastOutSlowInEasing   // starts at the left end
+                1.0f at 850  using FastOutSlowInEasing   // right end
+                0.0f at 1700 using FastOutSlowInEasing   // back to the left, then repeats
             }
         ),
         label = "bufferingProgress"
