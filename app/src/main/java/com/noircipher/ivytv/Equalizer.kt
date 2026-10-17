@@ -213,6 +213,14 @@ object AppEqualizer {
         p.update(on, gains)
     }
 
+    fun processor(): EqualizerProcessor? = current
+
+    /** Makes [p] the processor that receives live EQ changes (used when a pre-built player is handed out). */
+    fun setCurrent(p: EqualizerProcessor?) {
+        current = p
+        p?.update(on, gains)
+    }
+
     fun update(enabled: Boolean, g: FloatArray) {
         on = enabled
         gains = g.copyOf()

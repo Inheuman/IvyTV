@@ -1,7 +1,16 @@
 package com.noircipher.ivytv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -38,6 +47,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,19 +80,36 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 
 private val CardColor = Color(0xFF0D0D0D)
-private val LOGO_SIZE_DP = 68.dp
+private val LOGO_SIZE_DP = CHANNEL_LOGO_DP.dp
 
+// Held-key pacing: one focus step per HELD_STEP_MS, animated over the same span (see GoogleTvPivotSpec).
+private const val HELD_STEP_MS = 90L
+private const val HELD_STEP_VERTICAL_MS = 160L
+
+// Predictive prefetch window, in cards, ahead of / behind the direction of travel.
+private const val PREFETCH_AHEAD = 14
+private const val PREFETCH_BEHIND = 4
+
+/**
+ * Google-TV style pivot: the focused item settles at 30% of the row. A single press glides with a soft
+ * decelerating curve; while a key is held ([fast][0]) every step is a short linear tween, so consecutive
+ * steps chain into one continuous glide instead of a stop-start stutter.
+ */
 @OptIn(ExperimentalFoundationApi::class)
-private class GoogleTvPivotSpec : BringIntoViewSpec {
+private class GoogleTvPivotSpec(private val fast: BooleanArray) : BringIntoViewSpec {
     private val parentFraction: Float = 0.3f
     private val childFraction: Float = 0f
 
-    override val scrollAnimationSpec = tween<Float>(
-        durationMillis = 125,
-        easing = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1.0f),
-    )
+    private val tap = tween<Float>(durationMillis = 240, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
+    private val held = tween<Float>(durationMillis = HELD_STEP_MS.toInt(), easing = LinearEasing)
+
+    override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float>
+        get() = if (fast[0]) held else tap
 
     override fun calculateScrollDistance(
         offset: Float,
@@ -108,7 +136,7 @@ private class GoogleTvPivotSpec : BringIntoViewSpec {
 
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun TvNavigationUi(
+fun AnimatedVisibilityScope.TvNavigationUi(
     channels: List<Channel>,
     currentUrl: String,
     favs: Set<String>,
@@ -119,8 +147,6 @@ fun TvNavigationUi(
     recentSearches: List<String>,
     playlists: List<Playlist>,
     active: Int,
-    channelRowState: LazyListState,
-    initialFocusUrl: String?,
     onChannelFocused: (String) -> Unit,
     onUserActivity: () -> Unit,
     onQueryChange: (String) -> Unit,
@@ -134,65 +160,105 @@ fun TvNavigationUi(
     onOpenSearchMode: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val categoryRowState = rememberLazyListState()
-    val playlistRowState = rememberLazyListState()
+    // Rows are created already scrolled to the selected item (one item of lead-in, which lands the
+    // selection near the pivot), so the rail opens in its final position instead of jumping after a delay.
+    val openFocusUrl = remember {
+        if (channels.any { it.url == currentUrl }) currentUrl else channels.firstOrNull()?.url
+    }
+    val openIndex = remember { channels.indexOfFirst { it.url == openFocusUrl }.coerceAtLeast(0) }
+    val channelRowState = rememberLazyListState((openIndex - 1).coerceAtLeast(0))
+    val categoryRowState = rememberLazyListState((groupNames.indexOf(group) - 1).coerceAtLeast(0))
+    val playlistRowState = rememberLazyListState((active - 1).coerceAtLeast(0))
     val bottomColumnState = rememberLazyListState()
 
     var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
     var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
 
     val searchPillFocus = remember { FocusRequester() }
-    val firstChannelFocus = remember { FocusRequester() }
+    val currentChannelFocus = remember { FocusRequester() }
+    val currentCategoryFocus = remember { FocusRequester() }
+    val currentPlaylistFocus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(channels) {
-        delay(100)
-        runCatching {
-            val target = channels.indexOfFirst { it.url == initialFocusUrl }
-            if (target > 0 && target < channels.size) {
-                channelRowState.scrollToItem(target)
-            }
-            firstChannelFocus.requestFocus()
-        }
+    // Once, when the rail opens: focus the playing channel (or the first card if it isn't in this list).
+    // No fixed delay — retry frame by frame until the card is attached.
+    LaunchedEffect(Unit) {
+        if (openFocusUrl != null) currentChannelFocus.requestFocusWhenAttached()
+        else searchPillFocus.requestFocusWhenAttached()
     }
 
+    // Predictive prefetch: as the row scrolls, decode the logos just beyond the visible window in the direction
+    // of travel (plus a few behind). Already-requested logos are skipped.
     val prefetchCtx = LocalContext.current
-    LaunchedEffect(currentUrl) {
-        val i = channels.indexOfFirst { it.url == currentUrl }
-        if (i < 0) return@LaunchedEffect
-        val from = (i - 5).coerceAtLeast(0)
-        val to = (i + 5).coerceAtMost(channels.lastIndex)
-        ChannelLogoPrefetcher.prefetch(
-            context = prefetchCtx,
-            channels = channels.subList(from, to + 1),
-            limit = (to - from) + 1,
-            decodePx = 200,
-        )
+    val prefetched = remember { HashSet<String>() }
+    LaunchedEffect(channels) {
+        var lastFirst = -1
+        snapshotFlow {
+            val v = channelRowState.layoutInfo.visibleItemsInfo
+            if (v.isEmpty()) null else v.first().index to v.last().index
+        }
+            .filterNotNull()
+            .distinctUntilChanged()
+            .collect { (first, last) ->
+                val forward = lastFirst < 0 || first >= lastFirst
+                lastFirst = first
+                val range = if (forward) {
+                    (first - PREFETCH_BEHIND).coerceAtLeast(0)..(last + PREFETCH_AHEAD).coerceAtMost(channels.lastIndex)
+                } else {
+                    (first - PREFETCH_AHEAD).coerceAtLeast(0)..(last + PREFETCH_BEHIND).coerceAtMost(channels.lastIndex)
+                }
+                if (range.isEmpty()) return@collect
+                val fresh = channels.subList(range.first, range.last + 1)
+                    .filter { ch -> ch.logo?.let { prefetched.add(it) } == true }
+                if (fresh.isNotEmpty()) {
+                    ChannelLogoPrefetcher.prefetch(prefetchCtx, fresh, limit = fresh.size)
+                }
+            }
     }
 
-    val pivotSpec = remember { GoogleTvPivotSpec() }
+    // Down from the channel row lands on the selected category, down from the category row on the selected
+    // playlist (scrolling it into view first if it's off-screen). Held keys don't skip rows.
+    fun jumpDown(
+        state: LazyListState,
+        index: Int,
+        target: FocusRequester,
+    ): Boolean {
+        if (index < 0) return false
+        scope.launch {
+            if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) state.scrollToItem(index)
+            target.requestFocusWhenAttached()
+        }
+        return true
+    }
+    val groupIndex = groupNames.indexOf(group)
+
+    val fastScroll = remember { BooleanArray(1) }
+    val pivotSpec = remember { GoogleTvPivotSpec(fastScroll) }
 
     CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color(0xFF000000))
                 .onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     onUserActivity()
+
+                    // A held key switches scrolling to the short linear glide; a fresh press to the soft tap curve.
+                    fastScroll[0] = e.nativeKeyEvent.repeatCount > 0
 
                     if (e.nativeKeyEvent.repeatCount > 0) {
                         val now = System.currentTimeMillis()
                         when (e.nativeKeyEvent.keyCode) {
                             android.view.KeyEvent.KEYCODE_DPAD_LEFT,
                             android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                                if (now - lastHorizontalRepeatAt < 100L) {
+                                if (now - lastHorizontalRepeatAt < HELD_STEP_MS) {
                                     return@onPreviewKeyEvent true
                                 }
                                 lastHorizontalRepeatAt = now
                             }
                             android.view.KeyEvent.KEYCODE_DPAD_UP,
                             android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                if (now - lastVerticalRepeatAt < 200L) {
+                                if (now - lastVerticalRepeatAt < HELD_STEP_VERTICAL_MS) {
                                     return@onPreviewKeyEvent true
                                 }
                                 lastVerticalRepeatAt = now
@@ -202,17 +268,39 @@ fun TvNavigationUi(
                     false
                 }
         ) {
+            // Backdrop fades in over the video (and out again), the content follows it a beat later.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .animateEnterExit(
+                        enter = fadeIn(tween(180, easing = LinearEasing)),
+                        exit = fadeOut(tween(140, easing = LinearEasing)),
+                    )
+                    .background(Color(0xFF000000))
+            )
+
             Column(Modifier.fillMaxSize()) {
                 TopBarWithSearch(
                     onOpenSearchMode = onOpenSearchMode,
                     searchPillFocus = searchPillFocus,
+                    modifier = Modifier.animateEnterExit(
+                        enter = fadeIn(tween(200, delayMillis = 40, easing = LinearEasing)),
+                        exit = fadeOut(tween(100, easing = LinearEasing)),
+                    ),
                 )
 
                 Spacer(Modifier.weight(1f))
 
                 LazyColumn(
                     state = bottomColumnState,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateEnterExit(
+                            enter = fadeIn(tween(220, delayMillis = 30, easing = FastOutSlowInEasing)) +
+                                slideInVertically(tween(260, easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f))) { it / 14 },
+                            exit = fadeOut(tween(110, easing = LinearEasing)) +
+                                slideOutVertically(tween(140, easing = FastOutLinearInEasing)) { it / 16 },
+                        ),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     item {
@@ -220,9 +308,18 @@ fun TvNavigationUi(
                             state = channelRowState,
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                             contentPadding = PaddingValues(horizontal = 52.dp, vertical = 6.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onPreviewKeyEvent { e ->
+                                    if (e.type == KeyEventType.KeyDown &&
+                                        e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+                                    ) {
+                                        if (e.nativeKeyEvent.repeatCount > 0) true
+                                        else jumpDown(categoryRowState, groupIndex, currentCategoryFocus)
+                                    } else false
+                                },
                         ) {
-                            itemsIndexed(channels, key = { _, ch -> ch.url }) { index, channel ->
+                            itemsIndexed(channels, key = { _, ch -> ch.url }, contentType = { _, _ -> "channel" }) { index, channel ->
                                 val isLast = index == channels.lastIndex
                                 ChannelCard(
                                     channel = channel,
@@ -232,8 +329,8 @@ fun TvNavigationUi(
                                     onFocus = { url -> onChannelFocused(url) },
                                     onClick = { onChannelSelected(channel) },
                                     onLong = { onFavToggle(channel) },
-                                    modifier = if (index == 0) {
-                                        Modifier.focusRequester(firstChannelFocus)
+                                    modifier = if (channel.url == openFocusUrl) {
+                                        Modifier.focusRequester(currentChannelFocus)
                                     } else if (isLast) {
                                         Modifier.focusProperties { right = FocusRequester.Cancel }
                                     } else Modifier,
@@ -252,9 +349,18 @@ fun TvNavigationUi(
                                 top = 6.dp,
                                 bottom = 6.dp,
                             ),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onPreviewKeyEvent { e ->
+                                    if (e.type == KeyEventType.KeyDown &&
+                                        e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+                                    ) {
+                                        if (e.nativeKeyEvent.repeatCount > 0) true
+                                        else jumpDown(playlistRowState, active, currentPlaylistFocus)
+                                    } else false
+                                },
                         ) {
-                            items(groupNames, key = { it }) { g ->
+                            items(groupNames, key = { it }, contentType = { "pill" }) { g ->
                                 val label = if (g == "Favorites") "★ Favorites (${favs.size})" else g
                                 val isLast = g == groupNames.lastOrNull()
                                 PillTile(
@@ -262,9 +368,11 @@ fun TvNavigationUi(
                                     isSelected = g == group,
                                     leadingIcon = null,
                                     onClick = { onGroupSelect(g) },
-                                    modifier = if (isLast) {
-                                        Modifier.focusProperties { right = FocusRequester.Cancel }
-                                    } else Modifier,
+                                    modifier = (if (g == group) Modifier.focusRequester(currentCategoryFocus) else Modifier)
+                                        .then(
+                                            if (isLast) Modifier.focusProperties { right = FocusRequester.Cancel }
+                                            else Modifier
+                                        ),
                                 )
                             }
                         }
@@ -288,6 +396,8 @@ fun TvNavigationUi(
                                     isSelected = index == active,
                                     leadingIcon = null,
                                     onClick = { onPlaylistSelected(index) },
+                                    modifier = if (index == active) Modifier.focusRequester(currentPlaylistFocus)
+                                    else Modifier,
                                 )
                             }
                             item(key = "__add__") {
@@ -346,7 +456,8 @@ fun TvNavigationUi(
         }
     }
 
-    BackHandler(enabled = true) { onDismiss() }
+    // While the exit animation plays, Back belongs to the player screen again.
+    BackHandler(enabled = transition.targetState == EnterExitState.Visible) { onDismiss() }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -354,6 +465,7 @@ fun TvNavigationUi(
 private fun TopBarWithSearch(
     onOpenSearchMode: () -> Unit,
     searchPillFocus: FocusRequester,
+    modifier: Modifier = Modifier,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -365,7 +477,7 @@ private fun TopBarWithSearch(
     val fmt = remember { SimpleDateFormat("h:mm", Locale.getDefault()) }
 
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .padding(horizontal = 48.dp, vertical = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -558,5 +670,13 @@ private fun PillTile(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/** Requests focus as soon as the target is attached and laid out, retrying once per frame (no fixed delay). */
+private suspend fun FocusRequester.requestFocusWhenAttached(tries: Int = 30) {
+    repeat(tries) {
+        if (runCatching { requestFocus() }.getOrDefault(false)) return
+        androidx.compose.runtime.withFrameNanos { }
     }
 }

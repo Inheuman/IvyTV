@@ -164,8 +164,7 @@ fun App(deepLink: String? = null) {
             ChannelLogoPrefetcher.prefetch(
                 context = ctx,
                 channels = channels,
-                limit = 60,
-                decodePx = 200
+                limit = 60
             )
         }
     }

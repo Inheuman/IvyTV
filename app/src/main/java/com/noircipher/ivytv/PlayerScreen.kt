@@ -2,11 +2,13 @@ package com.noircipher.ivytv
 
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -85,10 +87,11 @@ fun PlayerScreen(
         }
     }
 
-    val (player, _) = rememberAppPlayer(epoch)
+    val (player, retries) = rememberAppPlayer(epoch)
 
     LaunchedEffect(currentChannel, player) {
         val ch = currentChannel ?: return@LaunchedEffect
+        retries[0] = 0
         val mediaItem = androidx.media3.common.MediaItem.fromUri(ch.url)
         player.setMediaItem(mediaItem)
         player.prepare()
@@ -191,7 +194,12 @@ fun PlayerScreen(
             )
         }
 
-        if (navOpen) {
+        // Stays composed for the duration of the exit animation; TvNavigationUi animates its own children.
+        AnimatedVisibility(
+            visible = navOpen,
+            enter = EnterTransition.None,
+            exit = ExitTransition.None,
+        ) {
             TvNavigationUi(
                 channels = filteredChannels,
                 currentUrl = currentUrl ?: "",
@@ -203,8 +211,6 @@ fun PlayerScreen(
                 recentSearches = recentSearches,
                 playlists = playlists,
                 active = plIndex,
-                channelRowState = androidx.compose.foundation.lazy.rememberLazyListState(),
-                initialFocusUrl = currentUrl,
                 onChannelFocused = { },
                 onUserActivity = { },
                 onQueryChange = { query = it },
@@ -216,7 +222,6 @@ fun PlayerScreen(
                     currentUrl = ch.url
                     navOpen = false
                     controlsVisible = false
-                    epoch++
                 },
                 onFavToggle = { ch ->
                     favs = if (ch.url in favs) favs - ch.url else favs + ch.url
@@ -262,7 +267,10 @@ fun PlayerScreen(
                     onRemovePlaylist(i)
                 },
                 onClose = { settingsOpen = false },
-                onPlayerSettingsChanged = { epoch++ }
+                onPlayerSettingsChanged = {
+                    PlayerPool.invalidate()
+                    epoch++
+                }
             )
         }
 
@@ -275,7 +283,6 @@ fun PlayerScreen(
                     currentUrl = ch.url
                     searchModeOpen = false
                     controlsVisible = false
-                    epoch++
 
                     if (query.isNotBlank()) {
                         val existing = prefs.getString("recent_searches", "")
@@ -288,7 +295,6 @@ fun PlayerScreen(
                     currentUrl = url
                     searchModeOpen = false
                     controlsVisible = false
-                    epoch++
                 },
                 onClose = { searchModeOpen = false }
             )
@@ -302,7 +308,4 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(player) {
-        onDispose { player.release() }
-    }
 }

@@ -21,13 +21,13 @@ import kotlinx.coroutines.withContext
  * The player and everything that keeps it healthy: released when replaced,
  * paused while the app is in the background (jumps to live on return), and a
  * dropped stream — or no network yet right after start-up — is retried every
- * 3 s for a minute. [epoch] changes when a setting needs a fresh player
- * (decoder choice, stream cache).
+ * 3 s for a minute. [epoch] changes only when a setting needs a fresh player
+ * (decoder choice, stream cache) — never on a channel switch, which just swaps the media item.
  */
 @Composable
 fun rememberAppPlayer(epoch: Int): Pair<ExoPlayer, IntArray> {
     val ctx = LocalContext.current
-    val player = remember(epoch) { buildPlayer(ctx) }
+    val player = remember(epoch) { PlayerPool.take(ctx) }
     val retries = remember { intArrayOf(0) }
 
     DisposableEffect(player) { onDispose { player.release() } }
@@ -40,6 +40,12 @@ fun rememberAppPlayer(epoch: Int): Pair<ExoPlayer, IntArray> {
                     retries[0]++
                     handler.postDelayed({ player.prepare(); player.play() }, 3000)
                 }
+            }
+
+            // A pending retry belongs to the previous channel; drop it on a switch.
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                handler.removeCallbacksAndMessages(null)
+                retries[0] = 0
             }
 
             override fun onPlaybackStateChanged(state: Int) {

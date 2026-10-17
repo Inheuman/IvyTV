@@ -32,7 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,10 +51,8 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
-import kotlinx.coroutines.delay
 
 private val SearchOverlayCard = Color(0xFF0D0D0D)
-private const val OVERLAY_TIMEOUT_MS = 6000L
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -71,18 +68,7 @@ fun SearchModeOverlay(
     val listState: LazyListState = rememberLazyListState()
     val queryBarFocus = remember { FocusRequester() }
 
-    var lastActivityAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
-
-    // Whenever lastActivityAt changes, this effect restarts and cancels the
-    // previous pending close. Typing a letter resets the 6s window.
-    LaunchedEffect(lastActivityAt) {
-        delay(OVERLAY_TIMEOUT_MS)
-        onClose()
-    }
-
-    fun bumpActivity() {
-        lastActivityAt = System.currentTimeMillis()
-    }
+    // No inactivity timeout: the search screen stays open until a channel is picked or Back is pressed.
 
     BackHandler(enabled = true) { onClose() }
 
@@ -113,7 +99,7 @@ fun SearchModeOverlay(
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Surface(
-                        onClick = { bumpActivity() },
+                        onClick = { },
                         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
                         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
                         colors = ClickableSurfaceDefaults.colors(
@@ -138,7 +124,6 @@ fun SearchModeOverlay(
                                 right = FocusRequester.Cancel
                                 up = FocusRequester.Cancel
                             }
-                            .onFocusChanged { if (it.isFocused) bumpActivity() }
                     ) {
                         Row(
                             Modifier
@@ -234,11 +219,10 @@ fun SearchModeOverlay(
                                             channel = ch,
                                             isSelected = ch.url == currentUrl,
                                             onClick = {
-                                                bumpActivity()
-                                                if (isShowingRecents) onRecentPicked(ch.url)
+                                                                                                if (isShowingRecents) onRecentPicked(ch.url)
                                                 else onChannelPicked(ch)
                                             },
-                                            onFocus = { bumpActivity() }
+                                            onFocus = { }
                                         )
                                     }
                                 }
@@ -271,16 +255,13 @@ fun SearchModeOverlay(
                 ) {
                     QwertyKeyboard(
                         onKey = {
-                            bumpActivity()
-                            if (query.length < 40) query += it
+                                                        if (query.length < 40) query += it
                         },
                         onSpace = {
-                            bumpActivity()
-                            if (query.isNotEmpty() && !query.endsWith(" ")) query += " "
+                                                        if (query.isNotEmpty() && !query.endsWith(" ")) query += " "
                         },
                         onClear = {
-                            bumpActivity()
-                            query = ""
+                                                        query = ""
                         }
                     )
                 }

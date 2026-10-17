@@ -40,6 +40,10 @@ class MainActivity : ComponentActivity() {
             CrashLogger.report(this, "settings_load", t)
         }
 
+        // Build a spare player and query the codec list while the playlist loads.
+        PlayerPool.warmCodecs()
+        PlayerPool.scheduleWarm(applicationContext)
+
         setContent {
             val link by deepLink.collectAsStateWithLifecycle()
             AppTheme {
