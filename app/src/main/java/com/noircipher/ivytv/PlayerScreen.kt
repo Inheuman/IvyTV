@@ -1,4 +1,4 @@
-package com.example.tviptv
+package com.noircipher.ivytv
 
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
