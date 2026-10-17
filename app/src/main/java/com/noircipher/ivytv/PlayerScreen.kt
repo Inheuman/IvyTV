@@ -123,7 +123,6 @@ fun PlayerScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -133,17 +132,27 @@ fun PlayerScreen(
                     val anyOverlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen
                     if (anyOverlayOpen) return@onPreviewKeyEvent false
 
-                    if (!controlsVisible) {
+                    val kc = event.nativeKeyEvent.keyCode
+                    val isRevealKey = kc == KeyEvent.KEYCODE_DPAD_UP ||
+                            kc == KeyEvent.KEYCODE_DPAD_DOWN ||
+                            kc == KeyEvent.KEYCODE_DPAD_LEFT ||
+                            kc == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                            kc == KeyEvent.KEYCODE_DPAD_CENTER ||
+                            kc == KeyEvent.KEYCODE_ENTER ||
+                            kc == KeyEvent.KEYCODE_NUMPAD_ENTER
+
+                    if (!controlsVisible && isRevealKey) {
                         controlsVisible = true
                         lastInteractionTime = System.currentTimeMillis()
                         return@onPreviewKeyEvent false
                     }
 
-                    lastInteractionTime = System.currentTimeMillis()
-
-                    if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-                        controlsVisible = false
-                        return@onPreviewKeyEvent true
+                    if (controlsVisible) {
+                        lastInteractionTime = System.currentTimeMillis()
+                        if (kc == KeyEvent.KEYCODE_BACK) {
+                            controlsVisible = false
+                            return@onPreviewKeyEvent true
+                        }
                     }
                     false
                 }
