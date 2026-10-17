@@ -1,4 +1,4 @@
-package com.example.tviptv
+package com.noircipher.ivytv
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
