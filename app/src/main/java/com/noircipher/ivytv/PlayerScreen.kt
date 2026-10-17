@@ -1,4 +1,4 @@
-package com.noircipher.ivytv
+package com.example.tviptv
 
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
@@ -11,7 +11,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEventType
@@ -36,9 +35,7 @@ fun PlayerScreen(
     onExitApp: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
 
-    // --- Saved state ---
     var currentUrl by remember { mutableStateOf(prefs.getString("lasturl_$plIndex", null)) }
     var group by remember { mutableStateOf(prefs.getString("ctx_$plIndex", "All") ?: "All") }
     var query by remember { mutableStateOf("") }
@@ -49,22 +46,18 @@ fun PlayerScreen(
         )
     }
 
-    // --- Navigation / overlay state ---
     var navOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var exitConfirmOpen by remember { mutableStateOf(false) }
     var searchModeOpen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
-    var epoch by remember { mutableStateOf(0) } // Bumped to rebuild the player
+    var epoch by remember { mutableStateOf(0) }
 
-    // --- Player controls visibility (auto-hide) ---
     var controlsVisible by remember { mutableStateOf(true) }
     var lastInteractionTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    // --- Resolve the current channel ---
     val currentChannel = channels.firstOrNull { it.url == currentUrl } ?: channels.firstOrNull()
 
-    // --- Persist last channel ---
     LaunchedEffect(currentChannel) {
         currentChannel?.let {
             LastChannelStore.save(prefs, it)
@@ -72,7 +65,6 @@ fun PlayerScreen(
         }
     }
 
-    // --- Recent list maintenance ---
     LaunchedEffect(currentUrl) {
         val url = currentUrl ?: return@LaunchedEffect
         val updated = (listOf(url) + recent).distinct().take(50)
@@ -82,10 +74,8 @@ fun PlayerScreen(
         }
     }
 
-    // --- Build the ExoPlayer ---
-    val (player, retries) = rememberAppPlayer(epoch)
+    val (player, _) = rememberAppPlayer(epoch)
 
-    // --- Load the current channel into the player ---
     LaunchedEffect(currentChannel, player) {
         val ch = currentChannel ?: return@LaunchedEffect
         val mediaItem = androidx.media3.common.MediaItem.fromUri(ch.url)
@@ -94,12 +84,8 @@ fun PlayerScreen(
         player.playWhenReady = true
     }
 
-    // --- Home screen row sync ---
     HomeRowsEffect(channels, recent)
 
-    // --- Auto-hide timer for controls ---
-    // Hides the controls 3 seconds after the last user interaction, matching
-    // Google TV / YouTube TV behavior. Only runs while no overlay is open.
     LaunchedEffect(controlsVisible, lastInteractionTime, navOpen, settingsOpen, searchModeOpen, exitConfirmOpen) {
         if (controlsVisible && !navOpen && !settingsOpen && !searchModeOpen && !exitConfirmOpen) {
             delay(3000L)
@@ -107,37 +93,23 @@ fun PlayerScreen(
         }
     }
 
-    // Reset the timer whenever controls become visible.
     LaunchedEffect(controlsVisible) {
-        if (controlsVisible) {
-            lastInteractionTime = System.currentTimeMillis()
-        }
+        if (controlsVisible) lastInteractionTime = System.currentTimeMillis()
     }
 
-    // --- Group names for the navigation UI ---
     val groupNames = remember(channels) {
-        listOf("All", "Favorites", "Recent") +
-                channels.map { it.group }.distinct().sorted()
+        listOf("All", "Favorites", "Recent") + channels.map { it.group }.distinct().sorted()
     }
 
     val filteredChannels = remember(group, channels, recent, query, favs) {
         filterChannels(group, channels, recent, query, favs)
     }
 
-    // --- Recent searches (used by search mode) ---
     val recentSearches = remember(searchModeOpen) {
         prefs.getString("recent_searches", "")
             ?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
     }
 
-    // --- Back handler priority chain ---
-    // 1. Exit confirm dialog is open → close it
-    // 2. Remove-confirm is open      → close it
-    // 3. Settings is open            → close it
-    // 4. Search mode is open         → close it
-    // 5. Nav UI is open              → close it
-    // 6. Controls are visible        → hide them (handled by onPreviewKeyEvent)
-    // 7. Otherwise                   → open the exit confirmation
     BackHandler(enabled = true) {
         when {
             exitConfirmOpen -> exitConfirmOpen = false
@@ -146,55 +118,41 @@ fun PlayerScreen(
             searchModeOpen -> searchModeOpen = false
             navOpen -> navOpen = false
             controlsVisible -> controlsVisible = false
-            else -> exitConfirmOpen = true
+            else -> navOpen = true
         }
     }
 
-    // --- Main surface ---
     Box(Modifier.fillMaxSize()) {
 
-        // ============================================================
-        // VIDEO + CONTROLS LAYER (with auto-hide D-pad interception)
-        // ============================================================
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
-                    // Only auto-show controls when no modal/overlay is open
                     val anyOverlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen
+                    if (anyOverlayOpen) return@onPreviewKeyEvent false
 
-                    if (!anyOverlayOpen) {
-                        if (!controlsVisible) {
-                            // Any D-pad press while hidden → show controls and consume
-                            controlsVisible = true
-                            lastInteractionTime = System.currentTimeMillis()
-                            return@onPreviewKeyEvent true
-                        }
-
-                        // Controls are visible → reset the auto-hide timer
+                    if (!controlsVisible) {
+                        controlsVisible = true
                         lastInteractionTime = System.currentTimeMillis()
+                        return@onPreviewKeyEvent false
+                    }
 
-                        // Smart Back handling: hide controls instead of opening the exit
-                        // dialog. The BackHandler above is bypassed because we consume
-                        // the event here.
-                        if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-                            controlsVisible = false
-                            return@onPreviewKeyEvent true
-                        }
+                    lastInteractionTime = System.currentTimeMillis()
+
+                    if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
+                        controlsVisible = false
+                        return@onPreviewKeyEvent true
                     }
                     false
                 }
         ) {
-            // 1. Video surface (always visible)
             VideoSurface(exo = player)
 
-            // 2. Buffering spinner (always visible when buffering)
             val buffering = player.playbackState == Player.STATE_BUFFERING
             BufferingOverlay(visible = buffering)
 
-            // 3. Auto-hiding controls (only when no overlay is open)
             val showControls = controlsVisible &&
                     !navOpen && !settingsOpen && !searchModeOpen && !exitConfirmOpen
             PlayerControlsOverlay(
@@ -203,13 +161,14 @@ fun PlayerScreen(
                 onBackClick = {
                     controlsVisible = false
                     navOpen = true
+                },
+                onPlayPauseClick = {
+                    if (player.playWhenReady) player.pause() else player.play()
+                    lastInteractionTime = System.currentTimeMillis()
                 }
             )
         }
 
-        // ============================================================
-        // NAVIGATION UI OVERLAY
-        // ============================================================
         if (navOpen) {
             TvNavigationUi(
                 channels = filteredChannels,
@@ -224,8 +183,8 @@ fun PlayerScreen(
                 active = plIndex,
                 channelRowState = androidx.compose.foundation.lazy.rememberLazyListState(),
                 initialFocusUrl = currentUrl,
-                onChannelFocused = { /* no-op; focused card is tracked internally */ },
-                onUserActivity = { /* nav UI is open; don't touch controls here */ },
+                onChannelFocused = { },
+                onUserActivity = { },
                 onQueryChange = { query = it },
                 onGroupSelect = { g ->
                     group = g
@@ -235,7 +194,7 @@ fun PlayerScreen(
                     currentUrl = ch.url
                     navOpen = false
                     controlsVisible = false
-                    epoch++ // Rebuild player to fully reset the stream
+                    epoch++
                 },
                 onFavToggle = { ch ->
                     favs = if (ch.url in favs) favs - ch.url else favs + ch.url
@@ -253,9 +212,7 @@ fun PlayerScreen(
                     navOpen = false
                     settingsOpen = true
                 },
-                onRecentSearchPicked = { q ->
-                    query = q
-                },
+                onRecentSearchPicked = { q -> query = q },
                 onOpenSearchMode = {
                     navOpen = false
                     searchModeOpen = true
@@ -264,9 +221,6 @@ fun PlayerScreen(
             )
         }
 
-        // ============================================================
-        // SETTINGS OVERLAY
-        // ============================================================
         if (settingsOpen) {
             SettingsWindow(
                 prefs = prefs,
@@ -290,9 +244,6 @@ fun PlayerScreen(
             )
         }
 
-        // ============================================================
-        // SEARCH MODE OVERLAY (fullscreen QWERTY)
-        // ============================================================
         if (searchModeOpen) {
             SearchModeOverlay(
                 channels = channels,
@@ -304,7 +255,6 @@ fun PlayerScreen(
                     controlsVisible = false
                     epoch++
 
-                    // Save the search term as recent.
                     if (query.isNotBlank()) {
                         val existing = prefs.getString("recent_searches", "")
                             ?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
@@ -322,9 +272,6 @@ fun PlayerScreen(
             )
         }
 
-        // ============================================================
-        // EXIT CONFIRM DIALOG
-        // ============================================================
         if (exitConfirmOpen) {
             ExitConfirmDialog(
                 onCancel = { exitConfirmOpen = false },
@@ -333,10 +280,7 @@ fun PlayerScreen(
         }
     }
 
-    // Release the player when the composable leaves.
     DisposableEffect(player) {
-        onDispose {
-            player.release()
-        }
+        onDispose { player.release() }
     }
 }
