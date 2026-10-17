@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -45,9 +46,11 @@ fun PlayerControlsOverlay(
 ) {
     val playPauseFocus = remember { FocusRequester() }
 
+    // Delay matches the enter animation so the Surface is laid out
+    // and focusable before we try to grab focus.
     LaunchedEffect(visible) {
         if (visible) {
-            delay(200)
+            delay(250)
             runCatching { playPauseFocus.requestFocus() }
         }
     }
@@ -58,6 +61,13 @@ fun PlayerControlsOverlay(
         exit = fadeOut(animationSpec = tween(durationMillis = 300)),
     ) {
         Box(Modifier.fillMaxSize()) {
+            // Invisible focusable backdrop so the first D-pad press always has
+            // a target even before the Play/Pause button is ready.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .focusable()
+            )
 
             Surface(
                 onClick = onBackClick,
