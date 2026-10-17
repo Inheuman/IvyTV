@@ -2,6 +2,7 @@ package com.noircipher.ivytv
 
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -13,6 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -57,6 +60,14 @@ fun PlayerScreen(
     var lastInteractionTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val currentChannel = channels.firstOrNull { it.url == currentUrl } ?: channels.firstOrNull()
+
+    // Key presses only reach the handler below if something in this screen has focus. While no overlay is
+    // open and the controls are hidden, nothing else does, so the screen keeps one focus target of its own.
+    val root = remember { FocusRequester() }
+    val overlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen
+    LaunchedEffect(overlayOpen, controlsVisible) {
+        if (!overlayOpen && !controlsVisible) root.requestWhenReady()
+    }
 
     LaunchedEffect(currentChannel) {
         currentChannel?.let {
@@ -144,7 +155,7 @@ fun PlayerScreen(
                     if (!controlsVisible && isRevealKey) {
                         controlsVisible = true
                         lastInteractionTime = System.currentTimeMillis()
-                        return@onPreviewKeyEvent false
+                        return@onPreviewKeyEvent true   // this press only shows the controls
                     }
 
                     if (controlsVisible) {
@@ -156,6 +167,8 @@ fun PlayerScreen(
                     }
                     false
                 }
+                .focusRequester(root)
+                .focusable()
         ) {
             VideoSurface(exo = player)
 

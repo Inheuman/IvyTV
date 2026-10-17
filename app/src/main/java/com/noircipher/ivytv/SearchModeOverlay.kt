@@ -422,7 +422,6 @@ private fun QwertyKeyboard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Spacer(Modifier.weight(0f))
             KeyboardKey(
                 label = "SPACE",
                 onClick = onSpace,
