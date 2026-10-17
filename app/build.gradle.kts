@@ -29,11 +29,11 @@ val appVersionCode: Int = run {
 }
 
 android {
-    namespace = "com.example.tviptv"
+    namespace = "com.noircipher.ivytv"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "com.example.tviptv"
+        applicationId = "com.noircipher.ivytv"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.compileSdk.get().toInt()
 
