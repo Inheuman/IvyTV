@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -23,7 +24,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 fun PlayerScreen(
@@ -102,9 +105,12 @@ fun PlayerScreen(
     // While the navigation rail is fully open its opaque black backdrop covers the video, so stop compositing
     // the video layer under it: the rail's animations then only have to blend against black. The short delay
     // lets the backdrop finish fading in first; on close the video comes back at once.
+    // The search and settings screens are opaque too, and going nav -> search/settings must not bring the video
+    // back for a moment underneath them, so the layer stays hidden across those hand-overs.
     var videoHidden by remember { mutableStateOf(false) }
-    LaunchedEffect(navOpen) {
-        if (navOpen) {
+    val coversVideo = navOpen || searchModeOpen || settingsOpen
+    LaunchedEffect(coversVideo) {
+        if (coversVideo) {
             delay(260)
             videoHidden = true
         } else {
@@ -134,6 +140,11 @@ fun PlayerScreen(
 
     val filteredChannels = remember(activeGroup, channels, recent, favs) {
         filterChannels(activeGroup, channels, recent, "", favs)
+    }
+
+    // Built in the background whenever the channel list changes, so opening search never waits on it.
+    val searchIndex by produceState<SearchIndex?>(null, channels) {
+        value = withContext(Dispatchers.Default) { SearchIndex(channels) }
     }
 
     // Channels picked from the search screen, newest first (URLs). Held in state so a pick shows up at once.
@@ -282,7 +293,6 @@ fun PlayerScreen(
                     settingsOpen = false
                     onRemovePlaylist(i)
                 },
-                onClose = { settingsOpen = false },
                 onPlayerSettingsChanged = {
                     PlayerPool.invalidate()
                     epoch++
@@ -292,17 +302,29 @@ fun PlayerScreen(
 
         AnimatedVisibility(
             visible = searchModeOpen,
-            enter = Motion.overlayEnter(),
+            // No enter animation: the query bar must already be sitting where the nav UI's search pill was.
+            // The overlay fades in its own results panel and keyboard.
+            enter = EnterTransition.None,
             exit = Motion.overlayExit(),
         ) {
             SearchModeOverlay(
                 channels = channels,
+                index = searchIndex,
                 currentUrl = currentUrl ?: "",
                 recentSearches = recentSearches,
                 onChannelPicked = { ch ->
                     currentUrl = ch.url
                     searchModeOpen = false
                     controlsVisible = false
+
+                    // The nav UI opens on the playing channel, but only if the selected category contains
+                    // it. A channel found by search can be outside that category (Favorites, a group...),
+                    // so fall back to "All", which always has it. ("Recent" is fine as it is: the pick is
+                    // added to it right away.)
+                    if (activeGroup != "Recent" && filteredChannels.none { it.url == ch.url }) {
+                        group = "All"
+                        prefs.edit().putString("ctx_$plIndex", "All").apply()
+                    }
 
                     val updated = (listOf(ch.url) + recentSearches).distinct().take(10)
                     recentSearches = updated

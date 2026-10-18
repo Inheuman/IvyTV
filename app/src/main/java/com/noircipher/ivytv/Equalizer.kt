@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -338,6 +339,7 @@ private fun EqBand(
 
     val density = LocalDensity.current
     val focusRadiusPx = with(density) { 8.dp.toPx() }
+    val ringWidthPx = with(density) { FocusRingWidth.toPx() }
     val barRadiusPx = with(density) { 3.dp.toPx() }
     val centerLineLeftPx = with(density) { (-4).dp.toPx() }
     val centerLineWidthPx = with(density) { 8.dp.toPx() }
@@ -349,10 +351,14 @@ private fun EqBand(
     Column(
         modifier.height(190.dp)
             .drawBehind {
-                if (focused) drawRoundRect(
-                    focusColor,
-                    cornerRadius = CornerRadius(focusRadiusPx)
-                )
+                if (focused) {
+                    drawRoundRect(focusColor, cornerRadius = CornerRadius(focusRadiusPx))
+                    drawRoundRect(
+                        FocusRingColor,
+                        cornerRadius = CornerRadius(focusRadiusPx),
+                        style = Stroke(width = ringWidthPx)
+                    )
+                }
             }
             .onFocusChanged {
                 focused = it.isFocused

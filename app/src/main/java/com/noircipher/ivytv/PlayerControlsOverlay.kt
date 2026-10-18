@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -30,7 +28,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
@@ -72,20 +69,9 @@ fun PlayerControlsOverlay(
             Surface(
                 onClick = onBackClick,
                 shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = Color(0xCC1C1C1C),
-                    contentColor = Color.White,
-                    focusedContainerColor = Color.White,
-                    focusedContentColor = Color.Black,
-                ),
-                border = ClickableSurfaceDefaults.border(
-                    border = Border.None,
-                    focusedBorder = Border(
-                        border = BorderStroke(2.dp, Color.White),
-                        shape = RoundedCornerShape(50),
-                    ),
-                ),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                colors = focusRingColors(container = Color(0xCC1C1C1C)),
+                border = focusRingBorder(RoundedCornerShape(50)),
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(24.dp)
@@ -95,6 +81,7 @@ fun PlayerControlsOverlay(
                     Icon(
                         Icons.Default.ArrowBack,
                         contentDescription = "Back to navigation",
+                        tint = Color.White,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -103,20 +90,9 @@ fun PlayerControlsOverlay(
             Surface(
                 onClick = onPlayPauseClick,
                 shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.12f),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = Color(0xAA000000),
-                    contentColor = Color.White,
-                    focusedContainerColor = Color.White,
-                    focusedContentColor = Color.Black,
-                ),
-                border = ClickableSurfaceDefaults.border(
-                    border = Border.None,
-                    focusedBorder = Border(
-                        border = BorderStroke(2.dp, Color.White),
-                        shape = RoundedCornerShape(50),
-                    ),
-                ),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                colors = focusRingColors(container = Color(0xAA000000)),
+                border = focusRingBorder(RoundedCornerShape(50)),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(72.dp)
@@ -127,6 +103,7 @@ fun PlayerControlsOverlay(
                         Icon(
                             Icons.Default.PlayArrow,
                             contentDescription = "Play",
+                            tint = Color.White,
                             modifier = Modifier.size(36.dp),
                         )
                     } else {
@@ -138,13 +115,13 @@ fun PlayerControlsOverlay(
                                 Modifier
                                     .width(8.dp)
                                     .height(32.dp)
-                                    .background(LocalContentColor.current, RoundedCornerShape(2.dp)),
+                                    .background(Color.White, RoundedCornerShape(2.dp)),
                             )
                             Box(
                                 Modifier
                                     .width(8.dp)
                                     .height(32.dp)
-                                    .background(LocalContentColor.current, RoundedCornerShape(2.dp)),
+                                    .background(Color.White, RoundedCornerShape(2.dp)),
                             )
                         }
                     }

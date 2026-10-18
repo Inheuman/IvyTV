@@ -46,6 +46,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -185,10 +186,14 @@ fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = Design.RowGap)
             .drawBehind {
-                if (focused) drawRoundRect(
-                    FocusBg,
-                    cornerRadius = CornerRadius(Design.Corner.toPx())
-                )
+                if (focused) {
+                    drawRoundRect(FocusBg, cornerRadius = CornerRadius(Design.Corner.toPx()))
+                    drawRoundRect(
+                        FocusRingColor,
+                        cornerRadius = CornerRadius(Design.Corner.toPx()),
+                        style = Stroke(width = FocusRingWidth.toPx())
+                    )
+                }
             }
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->

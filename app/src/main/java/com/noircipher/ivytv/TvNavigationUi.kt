@@ -19,7 +19,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
@@ -80,7 +79,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
@@ -230,10 +228,12 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val holdStartAt = remember { LongArray(1) }
 
     // Once, when the rail opens: focus the playing channel (or the first card if it isn't in this list).
+    // If the list is empty (e.g. an empty Favorites), land on the selected category instead. Never on the
+    // search pill: focusing it opens search.
     // No fixed delay — retry frame by frame until the card is attached.
     LaunchedEffect(Unit) {
         if (openFocusUrl != null) currentChannelFocus.requestFocusWhenAttached()
-        else searchPillFocus.requestFocusWhenAttached()
+        else currentCategoryFocus.requestFocusWhenAttached()
     }
 
     // Picking another category swaps the channel list under the row; put the row back where a viewer expects
@@ -607,25 +607,25 @@ private fun TopBarWithSearch(
     }
     val fmt = remember { SimpleDateFormat("h:mm", Locale.getDefault()) }
 
-    Row(
+    // Same geometry as the search overlay's header (SAFE_H sides, SearchBarSpec.VerticalMargin above, the bar
+    // centred), so the pill and the overlay's query box occupy exactly the same spot.
+    Box(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = SAFE_H, vertical = 24.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = SAFE_H, vertical = SearchBarSpec.VerticalMargin),
     ) {
         Text(
             text = fmt.format(Date(now)),
             fontSize = 40.sp,
             fontWeight = FontWeight.Light,
             color = Color.White,
-            modifier = Modifier.width(200.dp),
+            modifier = Modifier.align(Alignment.CenterStart),
         )
         SearchPill(
             onOpenSearch = onOpenSearchMode,
             focusRequester = searchPillFocus,
+            modifier = Modifier.align(Alignment.TopCenter),
         )
-        Box(Modifier.width(200.dp))
     }
 }
 
@@ -696,19 +696,8 @@ private fun ChannelCard(
             onLongClick = onLong,
             shape = ClickableSurfaceDefaults.shape(shape),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = CardColor,
-                contentColor = Color.White,
-                focusedContainerColor = CardColor,
-                focusedContentColor = Color.White,
-            ),
-            border = ClickableSurfaceDefaults.border(
-                border = Border.None,
-                focusedBorder = Border(
-                    border = BorderStroke(2.dp, Color.White),
-                    shape = shape,
-                ),
-            ),
+            colors = focusRingColors(container = CardColor),
+            border = focusRingBorder(shape),
             modifier = Modifier
                 .width(thumbWidth)
                 .height(thumbHeight),
@@ -793,19 +782,8 @@ private fun PillTile(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = CardColor,
-            contentColor = Color.White,
-            focusedContainerColor = CardColor,
-            focusedContentColor = Color.White,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, Color.White),
-                shape = shape,
-            ),
-        ),
+        colors = focusRingColors(container = CardColor),
+        border = focusRingBorder(shape),
         modifier = Modifier
             .height(44.dp)
             .onFocusChanged { if (it.hasFocus) onFocused() }

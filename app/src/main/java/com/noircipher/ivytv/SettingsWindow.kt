@@ -63,7 +63,7 @@ private val SECTIONS = listOf("Playlist", "General", "Advanced", "About")
 fun SettingsWindow(
     prefs: SharedPreferences, playlists: List<Playlist>, active: Int, confirm: Int?,
     onRefresh: suspend () -> Boolean, onEdit: () -> Unit, onAskRemove: (Int) -> Unit,
-    onCancel: () -> Unit, onConfirm: (Int) -> Unit, onClose: () -> Unit,
+    onCancel: () -> Unit, onConfirm: (Int) -> Unit,
     onPlayerSettingsChanged: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -217,9 +217,6 @@ fun SettingsWindow(
                 }
             }
         }
-
-        Spacer(Modifier.height(16.dp))
-        SettingsCloseButton(onClose)
     }
 }
 
@@ -289,36 +286,6 @@ private fun SettingsSectionTab(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun SettingsCloseButton(onClose: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-
-    Box(
-        Modifier
-            .width(120.dp)
-            .height(44.dp)
-            .drawBehind {
-                drawRoundRect(
-                    if (focused) Color(0xFF3A3A3A) else Color(0xFF2A2A2A),
-                    cornerRadius = CornerRadius(8.dp.toPx())
-                )
-                if (focused) {
-                    drawRoundRect(
-                        Color.White,
-                        cornerRadius = CornerRadius(8.dp.toPx()),
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-                }
-            }
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .clickable { onClose() },
-        contentAlignment = Alignment.Center
-    ) {
-        Text("Close", fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
 

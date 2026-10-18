@@ -2,7 +2,9 @@ package com.noircipher.ivytv
 
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,9 +22,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +38,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -46,7 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
@@ -61,13 +60,18 @@ private const val MAX_RESULTS = 60
  * Full-screen search. It never closes on its own — only Back or picking a channel leaves it.
  *
  * Typing works from the on-screen keyboard and from a remote's number / letter / delete keys. Results are
- * ranked by [SearchIndex]; with an empty query the list shows the channels picked from here most recently
- * ([recentSearches] holds their URLs, newest first).
+ * ranked by [index] (built off the main thread by the caller, so opening this screen never waits on it); with
+ * an empty query the list shows the channels picked from here most recently ([recentSearches] holds their
+ * URLs, newest first).
+ *
+ * The screen appears at once: the black backdrop and the query bar (which sits exactly where the nav UI's
+ * search pill is) are there from the first frame, and only the results panel and keyboard fade in.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SearchModeOverlay(
     channels: List<Channel>,
+    index: SearchIndex?,
     currentUrl: String,
     recentSearches: List<String>,
     onChannelPicked: (Channel) -> Unit,
@@ -77,15 +81,18 @@ fun SearchModeOverlay(
     val listState: LazyListState = rememberLazyListState()
     val queryBarFocus = remember { FocusRequester() }
 
+    val reveal = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { reveal.animateTo(1f, tween(150, easing = LinearEasing)) }
+
     BackHandler(enabled = true) { onClose() }
 
     LaunchedEffect(Unit) { queryBarFocus.requestWhenReady() }
     LaunchedEffect(query) { listState.scrollToItem(0) }
 
-    val index = remember(channels) { SearchIndex(channels) }
     val results by produceState(initialValue = emptyList<Channel>(), query, index) {
-        value = if (query.isBlank()) emptyList()
-        else withContext(Dispatchers.Default) { index.search(query, MAX_RESULTS) }
+        val idx = index
+        value = if (query.isBlank() || idx == null) emptyList()
+        else withContext(Dispatchers.Default) { idx.search(query, MAX_RESULTS) }
     }
     val recents = remember(recentSearches, channels) {
         val byUrl = channels.associateBy { it.url }
@@ -120,63 +127,25 @@ fun SearchModeOverlay(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 24.dp),
+                    .padding(vertical = SearchBarSpec.VerticalMargin),
                 contentAlignment = Alignment.TopCenter
             ) {
-                Surface(
-                    onClick = { },
-                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = SearchOverlayCard,
-                        contentColor = Color.White,
-                        focusedContainerColor = SearchOverlayCard,
-                        focusedContentColor = Color.White,
-                    ),
-                    border = ClickableSurfaceDefaults.border(
-                        border = Border.None,
-                        focusedBorder = Border(
-                            border = BorderStroke(2.dp, Color.White),
-                            shape = RoundedCornerShape(50)
-                        )
-                    ),
+                SearchBar(
+                    text = query,
                     modifier = Modifier
-                        .width(560.dp)
-                        .height(56.dp)
                         .focusRequester(queryBarFocus)
                         .focusProperties {
                             left = FocusRequester.Cancel
                             right = FocusRequester.Cancel
                             up = FocusRequester.Cancel
-                        }
-                ) {
-                    Row(
-                        Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 22.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.6f),
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Text(
-                            text = if (query.isEmpty()) "Search channels…" else query,
-                            color = if (query.isEmpty()) Color.White.copy(alpha = 0.5f) else Color.White,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                        },
+                )
             }
 
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = reveal.value },
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.Top
             ) {
@@ -257,19 +226,11 @@ private fun SearchOverlayItem(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = Color.White,
-            focusedContainerColor = Color(0xFF1A1A1A),
-            focusedContentColor = Color.White,
+        colors = focusRingColors(
+            container = Color.Transparent,
+            focusedContainer = Color(0xFF1A1A1A),
         ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, Color.White),
-                shape = RoundedCornerShape(10.dp)
-            )
-        ),
+        border = focusRingBorder(RoundedCornerShape(10.dp)),
         modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
@@ -364,19 +325,11 @@ private fun KeyboardKey(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color(0xFF1A1A1A),
-            contentColor = Color.White,
-            focusedContainerColor = Color(0xFF2A2A2A),
-            focusedContentColor = Color.White,
+        colors = focusRingColors(
+            container = Color(0xFF1A1A1A),
+            focusedContainer = Color(0xFF2A2A2A),
         ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, Color.White),
-                shape = RoundedCornerShape(10.dp)
-            )
-        ),
+        border = focusRingBorder(RoundedCornerShape(10.dp)),
         modifier = modifier.height(52.dp)
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

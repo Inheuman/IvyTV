@@ -53,7 +53,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
@@ -416,19 +415,12 @@ private fun TvPrimaryButton(
     Surface(
         onClick = { if (enabled) onClick() },
         shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (enabled) Color(0xFF3A3A3A) else Color(0xFF2A2A2A),
-            contentColor = if (enabled) Color.White else Color(0xFF777777),
-            focusedContainerColor = Color.White,
-            focusedContentColor = Color.Black,
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        colors = focusRingColors(
+            container = if (enabled) Color(0xFF3A3A3A) else Color(0xFF2A2A2A),
+            content = if (enabled) Color.White else Color(0xFF777777),
         ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, Color.White),
-                shape = shape
-            )
-        ),
+        border = focusRingBorder(shape),
         modifier = Modifier.fillMaxWidth().height(52.dp)
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -444,19 +436,13 @@ private fun TvSecondaryButton(label: String, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = Color(0xFFBBBBBB),
-            focusedContainerColor = Color(0xFF2A2A2A),
-            focusedContentColor = Color.White,
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        colors = focusRingColors(
+            container = Color.Transparent,
+            content = Color(0xFFBBBBBB),
+            focusedContainer = Color(0xFF2A2A2A),
         ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(
-                border = BorderStroke(1.dp, Color(0xFF555555)),
-                shape = shape
-            )
-        ),
+        border = focusRingBorder(shape),
         modifier = Modifier.fillMaxWidth().height(44.dp)
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
