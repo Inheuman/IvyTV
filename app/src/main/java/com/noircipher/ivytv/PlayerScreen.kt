@@ -20,10 +20,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.media3.common.Player
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -57,6 +59,8 @@ fun PlayerScreen(
     var navOpen by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var exitConfirmOpen by remember { mutableStateOf(false) }
+    // Exit is opened from the nav rail; cancelling it returns there, on the Exit pill it was opened from.
+    var navStartOnExit by remember { mutableStateOf(false) }
     var searchModeOpen by rememberSaveable { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
     var epoch by remember { mutableStateOf(0) }
@@ -73,6 +77,7 @@ fun PlayerScreen(
     LaunchedEffect(overlayOpen, controlsVisible) {
         if (!overlayOpen && !controlsVisible) root.requestWhenReady()
     }
+    val showControls = controlsVisible && !overlayOpen
 
     LaunchedEffect(currentChannel) {
         currentChannel?.let {
@@ -92,6 +97,26 @@ fun PlayerScreen(
 
     val (player, retries) = rememberAppPlayer(epoch)
     val playerUi = rememberPlayerUiState(player)
+    val progress = rememberPlaybackProgress(player, active = showControls)
+
+    // One place for every way of pausing/resuming (OK, the remote's play/pause key, the on-screen button).
+    fun setPlaying(play: Boolean) {
+        if (play) {
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
+            player.play()
+        } else {
+            player.pause()
+        }
+        lastInteractionTime = System.currentTimeMillis()
+    }
+    fun togglePlayback() = setPlaying(!player.playWhenReady)
+
+    // Paused -> the controls come up and stay up until playback resumes. (Re-keyed on overlayOpen so that
+    // closing the rail/search/settings while still paused brings them back; Back still dismisses them.)
+    LaunchedEffect(playerUi.playWhenReady, overlayOpen) {
+        if (!playerUi.playWhenReady && !overlayOpen) controlsVisible = true
+    }
 
     LaunchedEffect(currentChannel, player) {
         val ch = currentChannel ?: return@LaunchedEffect
@@ -120,8 +145,12 @@ fun PlayerScreen(
 
     HomeRowsEffect(channels, recent)
 
-    LaunchedEffect(controlsVisible, lastInteractionTime, navOpen, settingsOpen, searchModeOpen, exitConfirmOpen) {
-        if (controlsVisible && !navOpen && !settingsOpen && !searchModeOpen && !exitConfirmOpen) {
+    LaunchedEffect(
+        controlsVisible, lastInteractionTime, navOpen, settingsOpen, searchModeOpen, exitConfirmOpen,
+        playerUi.playWhenReady,
+    ) {
+        // Paused: no countdown. It starts (again) the moment playback resumes.
+        if (controlsVisible && playerUi.playWhenReady && !navOpen && !settingsOpen && !searchModeOpen && !exitConfirmOpen) {
             delay(3000L)
             controlsVisible = false
         }
@@ -157,34 +186,81 @@ fun PlayerScreen(
 
     BackHandler(enabled = true) {
         when {
-            exitConfirmOpen -> exitConfirmOpen = false
+            exitConfirmOpen -> {
+                exitConfirmOpen = false
+                navStartOnExit = true
+                navOpen = true
+            }
             confirmRemove != null -> confirmRemove = null
             settingsOpen -> settingsOpen = false
             searchModeOpen -> searchModeOpen = false
             navOpen -> navOpen = false
             controlsVisible -> controlsVisible = false
-            else -> navOpen = true
+            else -> {
+                navStartOnExit = false
+                navOpen = true
+            }
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    // OK was consumed on key-down while the controls were hidden; its key-up must not reach anything either.
+    val okSwallowed = remember { BooleanArray(1) }
+    // True while the screen's own focus target (not a control in the overlay) has focus, e.g. in the quarter
+    // second after the controls appear and before the play button has taken focus.
+    val rootFocused = remember { BooleanArray(1) }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            // The remote's play/pause keys work from anywhere in the app, whatever has focus.
+            .onPreviewKeyEvent { event ->
+                val kc = event.nativeKeyEvent.keyCode
+                val isMediaKey = kc == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+                        kc == KeyEvent.KEYCODE_MEDIA_PLAY ||
+                        kc == KeyEvent.KEYCODE_MEDIA_PAUSE ||
+                        kc == KeyEvent.KEYCODE_HEADSETHOOK
+                if (!isMediaKey) return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                    when (kc) {
+                        KeyEvent.KEYCODE_MEDIA_PLAY -> setPlaying(true)
+                        KeyEvent.KEYCODE_MEDIA_PAUSE -> setPlaying(false)
+                        else -> togglePlayback()
+                    }
+                }
+                true
+            }
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .onPreviewKeyEvent { event ->
+                    val kc = event.nativeKeyEvent.keyCode
+                    val isOk = kc == KeyEvent.KEYCODE_DPAD_CENTER ||
+                            kc == KeyEvent.KEYCODE_ENTER ||
+                            kc == KeyEvent.KEYCODE_NUMPAD_ENTER
+
+                    if (event.type == KeyEventType.KeyUp && isOk && okSwallowed[0]) {
+                        okSwallowed[0] = false
+                        return@onPreviewKeyEvent true
+                    }
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
                     val anyOverlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen
                     if (anyOverlayOpen) return@onPreviewKeyEvent false
 
-                    val kc = event.nativeKeyEvent.keyCode
+                    // Controls hidden: OK pauses/resumes straight away. This is decided here, ahead of whatever
+                    // still holds focus below (e.g. the overlay's Back button while it fades out), so a stale
+                    // focus can never turn OK into "go back to the rail".
+                    if (isOk && (!controlsVisible || rootFocused[0])) {
+                        if (event.nativeKeyEvent.repeatCount == 0) togglePlayback()
+                        okSwallowed[0] = true
+                        return@onPreviewKeyEvent true
+                    }
+
                     val isRevealKey = kc == KeyEvent.KEYCODE_DPAD_UP ||
                             kc == KeyEvent.KEYCODE_DPAD_DOWN ||
                             kc == KeyEvent.KEYCODE_DPAD_LEFT ||
-                            kc == KeyEvent.KEYCODE_DPAD_RIGHT ||
-                            kc == KeyEvent.KEYCODE_DPAD_CENTER ||
-                            kc == KeyEvent.KEYCODE_ENTER ||
-                            kc == KeyEvent.KEYCODE_NUMPAD_ENTER
+                            kc == KeyEvent.KEYCODE_DPAD_RIGHT
 
                     if (!controlsVisible && isRevealKey) {
                         controlsVisible = true
@@ -201,6 +277,7 @@ fun PlayerScreen(
                     }
                     false
                 }
+                .onFocusChanged { rootFocused[0] = it.isFocused }
                 .focusRequester(root)
                 .focusable()
         ) {
@@ -208,19 +285,25 @@ fun PlayerScreen(
 
             BufferingOverlay(visible = playerUi.buffering)
 
-            val showControls = controlsVisible &&
-                    !navOpen && !settingsOpen && !searchModeOpen && !exitConfirmOpen
             PlayerControlsOverlay(
                 visible = showControls,
                 paused = !playerUi.playWhenReady,
+                progress = progress,
                 onBackClick = {
                     controlsVisible = false
+                    navStartOnExit = false
                     navOpen = true
                 },
-                onPlayPauseClick = {
-                    if (playerUi.playWhenReady) player.pause() else player.play()
+                onPlayPauseClick = { togglePlayback() },
+                onSeekTo = { ms ->
+                    player.seekTo(ms)
                     lastInteractionTime = System.currentTimeMillis()
-                }
+                },
+                onGoLive = {
+                    player.seekToDefaultPosition()
+                    player.play()
+                    lastInteractionTime = System.currentTimeMillis()
+                },
             )
         }
 
@@ -246,6 +329,7 @@ fun PlayerScreen(
                     currentUrl = ch.url
                     navOpen = false
                     controlsVisible = false
+                    player.playWhenReady = true // picking a channel always starts it, even from a paused state
                 },
                 onFavToggle = { ch ->
                     favs = if (ch.url in favs) favs - ch.url else favs + ch.url
@@ -263,11 +347,16 @@ fun PlayerScreen(
                     navOpen = false
                     settingsOpen = true
                 },
+                onOpenExit = {
+                    navOpen = false
+                    exitConfirmOpen = true
+                },
                 onOpenSearchMode = {
                     navOpen = false
                     searchModeOpen = true
                 },
-                onDismiss = { navOpen = false }
+                onDismiss = { navOpen = false },
+                startOnExit = navStartOnExit,
             )
         }
 
@@ -316,6 +405,7 @@ fun PlayerScreen(
                     currentUrl = ch.url
                     searchModeOpen = false
                     controlsVisible = false
+                    player.playWhenReady = true
 
                     // The nav UI opens on the playing channel, but only if the selected category contains
                     // it. A channel found by search can be outside that category (Favorites, a group...),
@@ -340,7 +430,12 @@ fun PlayerScreen(
             exit = Motion.overlayExit(),
         ) {
             ExitConfirmDialog(
-                onCancel = { exitConfirmOpen = false },
+                // Back to the rail, on the Exit pill, where the dialog was opened from.
+                onCancel = {
+                    exitConfirmOpen = false
+                    navStartOnExit = true
+                    navOpen = true
+                },
                 onConfirm = onExitApp
             )
         }

@@ -2,6 +2,7 @@ package com.noircipher.ivytv
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -64,6 +65,13 @@ import androidx.work.WorkManager
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.concurrent.TimeUnit
+
+/** LocalContext can be a ContextWrapper around the Activity (themes, locale overrides), so a plain cast can fail. */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun App(deepLink: String? = null) {
@@ -220,12 +228,7 @@ fun App(deepLink: String? = null) {
                 onRemovePlaylist = { i -> remove(i) },
                 onEditPlaylist = { i -> editIndex = i },
                 onRefresh = { refreshActive() },
-                onExitApp = {
-                    // Close the hosting activity. The Activity is the current
-                    // LocalContext; cast is safe because App() is called from
-                    // MainActivity.setContent { App(...) }.
-                    (ctx as? Activity)?.finish()
-                },
+                onExitApp = { ctx.findActivity()?.finish() },
             )
         }
     }

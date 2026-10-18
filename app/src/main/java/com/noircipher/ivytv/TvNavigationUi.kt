@@ -35,12 +35,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
@@ -51,6 +51,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,12 +60,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEvent
@@ -72,11 +78,13 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -89,9 +97,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 private val CardColor = Color(0xFF0D0D0D)
@@ -149,21 +159,106 @@ private class GoogleTvPivotSpec(private val fast: BooleanArray) : BringIntoViewS
     }
 }
 
-/**
- * Vertical movement between rails: scroll only as far as needed to bring the row into view (no pivot — a
- * pivot belongs to a horizontal strip), with a slower settle than the horizontal glide.
- */
-@OptIn(ExperimentalFoundationApi::class)
-private class RailVerticalSpec : BringIntoViewSpec {
-    override val scrollAnimationSpec: AnimationSpec<Float> = tween(durationMillis = 300, easing = Motion.Standard)
+// The bottom area is a stack of four panes. Only a window of it is on screen at a time: channels + categories
+// with the playlists pane peeking in from the bottom edge; focus on playlists slides everything up so playlists
+// are in view and settings peeks; focus on settings slides to the end of the stack. Same vertical paging as
+// Google TV's home screen, where the focused row decides how far the page has scrolled.
+private const val PANE_CHANNELS = 0
+private const val PANE_CATEGORIES = 1
+private const val PANE_PLAYLISTS = 2
+private const val PANE_SETTINGS = 3
+private const val PANE_COUNT = 4
 
-    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-        val trailingEdge = offset + size
-        return when {
-            offset >= 0f && trailingEdge <= containerSize -> 0f
-            offset < 0f && trailingEdge > containerSize -> 0f
-            abs(offset) < abs(trailingEdge - containerSize) -> offset
-            else -> trailingEdge - containerSize
+private val PANE_GAP = 6.dp
+
+/** How much of the next pane shows below the last fully visible one. */
+private val PANE_PEEK = 30.dp
+
+/** Panes that have slid up past the top edge fade out over this distance instead of being cut off hard. */
+private val PANE_TOP_FADE = 44.dp
+
+private val PANE_SLIDE = tween<Float>(durationMillis = 320, easing = Motion.Standard)
+
+/** Scroll position and measured geometry of the pane stack. Geometry is written during measure, read on focus. */
+private class PaneStack {
+    val offset = Animatable(0f)
+    val tops = IntArray(PANE_COUNT)
+    val heights = IntArray(PANE_COUNT)
+    var viewportHeight = 0
+    var gap = 0
+    var peek = 0
+    var bottomPad = 0
+
+    /**
+     * Scroll offset (px) that puts [pane] fully in view with the pane after it peeking. The last pane has
+     * nothing to peek, so it rests above the bottom safe margin instead. Channels and categories share
+     * offset 0: the viewport is exactly as tall as those two panes plus the peek.
+     */
+    fun targetFor(pane: Int): Float {
+        val last = PANE_COUNT - 1
+        val bottom = tops[pane] + heights[pane]
+        val wantedBottom = if (pane == last) bottom + bottomPad else bottom + gap + peek
+        val maxOffset = tops[last] + heights[last] + bottomPad - viewportHeight
+        return (wantedBottom - viewportHeight).coerceIn(0, maxOf(0, maxOffset)).toFloat()
+    }
+}
+
+/**
+ * Lays the four panes out one under the other and shows a window of them. The window is as tall as
+ * "channels + categories + peek" and is clipped to its bounds, so whatever sits beyond it is simply not shown.
+ * The slide is a placement-only change (no recomposition, no re-measure).
+ */
+@Composable
+private fun PaneStackLayout(
+    stack: PaneStack,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val fadePx = with(LocalDensity.current) { PANE_TOP_FADE.toPx() }
+    Layout(
+        content = content,
+        modifier = modifier
+            .clipToBounds()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val f = (stack.offset.value / fadePx).coerceIn(0f, 1f)
+                if (f > 0f) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 1f - f),
+                            1f to Color.Black,
+                            startY = 0f,
+                            endY = fadePx,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+            },
+    ) { measurables, constraints ->
+        val w = constraints.maxWidth
+        val childConstraints = Constraints(minWidth = w, maxWidth = w, minHeight = 0, maxHeight = Constraints.Infinity)
+        val placeables = measurables.map { it.measure(childConstraints) }
+
+        val gap = PANE_GAP.roundToPx()
+        var y = 0
+        for (i in 0 until PANE_COUNT) {
+            val h = placeables.getOrNull(i)?.height ?: 0
+            stack.tops[i] = y
+            stack.heights[i] = h
+            y += h + gap
+        }
+        val viewport = (stack.tops[PANE_CATEGORIES] + stack.heights[PANE_CATEGORIES] + gap + PANE_PEEK.roundToPx())
+            .coerceAtMost(constraints.maxHeight)
+        stack.gap = gap
+        stack.peek = PANE_PEEK.roundToPx()
+        stack.bottomPad = SAFE_BOTTOM.roundToPx()
+        stack.viewportHeight = viewport
+
+        layout(w, viewport) {
+            // Read here, so an animating offset only re-places the panes.
+            val off = stack.offset.value.roundToInt()
+            placeables.forEachIndexed { i, p -> p.place(0, stack.tops[i] - off) }
         }
     }
 }
@@ -194,8 +289,10 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     onPlaylistSelected: (Int) -> Unit,
     onAddPlaylist: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenExit: () -> Unit,
     onOpenSearchMode: () -> Unit,
     onDismiss: () -> Unit,
+    startOnExit: Boolean = false,
 ) {
     // Rows are created already scrolled to the selected item (one item of lead-in, which lands the
     // selection near the pivot), so the rail opens in its final position instead of jumping after a delay.
@@ -206,7 +303,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val channelRowState = rememberLazyListState((openIndex - 1).coerceAtLeast(0))
     val categoryRowState = rememberLazyListState((groupNames.indexOf(group) - 1).coerceAtLeast(0))
     val playlistRowState = rememberLazyListState((active - 1).coerceAtLeast(0))
-    val bottomColumnState = rememberLazyListState()
 
     var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
     var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
@@ -215,6 +311,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val currentChannelFocus = remember { FocusRequester() }
     val currentCategoryFocus = remember { FocusRequester() }
     val currentPlaylistFocus = remember { FocusRequester() }
+    val settingsFocus = remember { FocusRequester() }
+    val exitFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
 
@@ -222,9 +320,11 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val focusedChannel = remember { intArrayOf(-1) }
     val focusedCategory = remember { intArrayOf(-1) }
     val focusedPlaylist = remember { intArrayOf(-1) }
+    val focusedSettings = remember { intArrayOf(-1) }
     val channelBounce = remember { EdgeBounce() }
     val categoryBounce = remember { EdgeBounce() }
     val playlistBounce = remember { EdgeBounce() }
+    val settingsBounce = remember { EdgeBounce() }
     val holdStartAt = remember { LongArray(1) }
 
     // Once, when the rail opens: focus the playing channel (or the first card if it isn't in this list).
@@ -232,8 +332,38 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     // search pill: focusing it opens search.
     // No fixed delay — retry frame by frame until the card is attached.
     LaunchedEffect(Unit) {
-        if (openFocusUrl != null) currentChannelFocus.requestFocusWhenAttached()
-        else currentCategoryFocus.requestFocusWhenAttached()
+        when {
+            startOnExit -> exitFocus.requestFocusWhenAttached() // coming back from the exit dialog
+            openFocusUrl != null -> currentChannelFocus.requestFocusWhenAttached()
+            else -> currentCategoryFocus.requestFocusWhenAttached()
+        }
+    }
+
+    // Which pane holds focus decides how far the stack has slid. Written from focus callbacks and read through
+    // snapshotFlow, so changing pane never recomposes this screen. The first value is applied without animation
+    // (the rail opens already in place); after that every change slides.
+    val stack = remember { PaneStack() }
+    val paneState = remember {
+        mutableIntStateOf(
+            when {
+                startOnExit -> PANE_SETTINGS
+                openFocusUrl != null -> PANE_CHANNELS
+                else -> PANE_CATEGORIES
+            }
+        )
+    }
+    LaunchedEffect(Unit) {
+        var first = true
+        snapshotFlow { paneState.intValue }.distinctUntilChanged().collectLatest { pane ->
+            while (stack.viewportHeight <= 0) androidx.compose.runtime.withFrameNanos { } // wait for first measure
+            val target = stack.targetFor(pane)
+            if (first) {
+                first = false
+                stack.offset.snapTo(target)
+            } else {
+                stack.offset.animateTo(target, PANE_SLIDE)
+            }
+        }
     }
 
     // Picking another category swaps the channel list under the row; put the row back where a viewer expects
@@ -286,6 +416,10 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     fun toPlaylist() = jumpTo(playlistRowState, active, currentPlaylistFocus)
     fun toPlayingChannel() =
         jumpTo(channelRowState, channels.indexOfFirst { it.url == openFocusUrl }, currentChannelFocus)
+    fun toSettings(): Boolean {
+        scope.launch { settingsFocus.requestFocusWhenAttached() }
+        return true
+    }
 
     // Key handling shared by the rails. Held vertical keys don't skip rows; a fresh left/right press at either
     // end bounces; and on the channel row a long hold adds extra steps.
@@ -338,250 +472,247 @@ fun AnimatedVisibilityScope.TvNavigationUi(
 
     val fastScroll = remember { BooleanArray(1) }
     val pivotSpec = remember { GoogleTvPivotSpec(fastScroll) }
-    val verticalSpec = remember { RailVerticalSpec() }
 
-    CompositionLocalProvider(LocalBringIntoViewSpec provides verticalSpec) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+
+                // A held key switches scrolling to the short linear glide; a fresh press to the soft tap curve.
+                fastScroll[0] = e.nativeKeyEvent.repeatCount > 0
+
+                if (e.nativeKeyEvent.repeatCount > 0) {
+                    val now = System.currentTimeMillis()
+                    when (e.nativeKeyEvent.keyCode) {
+                        KEYCODE_DPAD_LEFT,
+                        KEYCODE_DPAD_RIGHT -> {
+                            if (now - lastHorizontalRepeatAt < HELD_STEP_MS) {
+                                return@onPreviewKeyEvent true
+                            }
+                            lastHorizontalRepeatAt = now
+                        }
+                        KEYCODE_DPAD_UP,
+                        KEYCODE_DPAD_DOWN -> {
+                            if (now - lastVerticalRepeatAt < HELD_STEP_VERTICAL_MS) {
+                                return@onPreviewKeyEvent true
+                            }
+                            lastVerticalRepeatAt = now
+                        }
+                    }
+                }
+                false
+            }
+    ) {
+        // Backdrop fades in over the video (and out again), the content follows it a beat later.
         Box(
             Modifier
                 .fillMaxSize()
-                .onPreviewKeyEvent { e ->
-                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                .animateEnterExit(
+                    enter = fadeIn(tween(180, easing = LinearEasing)),
+                    exit = fadeOut(tween(140, easing = LinearEasing)),
+                )
+                .background(Color(0xFF000000))
+        )
 
-                    // A held key switches scrolling to the short linear glide; a fresh press to the soft tap curve.
-                    fastScroll[0] = e.nativeKeyEvent.repeatCount > 0
-
-                    if (e.nativeKeyEvent.repeatCount > 0) {
-                        val now = System.currentTimeMillis()
-                        when (e.nativeKeyEvent.keyCode) {
-                            KEYCODE_DPAD_LEFT,
-                            KEYCODE_DPAD_RIGHT -> {
-                                if (now - lastHorizontalRepeatAt < HELD_STEP_MS) {
-                                    return@onPreviewKeyEvent true
-                                }
-                                lastHorizontalRepeatAt = now
-                            }
-                            KEYCODE_DPAD_UP,
-                            KEYCODE_DPAD_DOWN -> {
-                                if (now - lastVerticalRepeatAt < HELD_STEP_VERTICAL_MS) {
-                                    return@onPreviewKeyEvent true
-                                }
-                                lastVerticalRepeatAt = now
-                            }
-                        }
-                    }
-                    false
-                }
-        ) {
-            // Backdrop fades in over the video (and out again), the content follows it a beat later.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .animateEnterExit(
-                        enter = fadeIn(tween(180, easing = LinearEasing)),
-                        exit = fadeOut(tween(140, easing = LinearEasing)),
-                    )
-                    .background(Color(0xFF000000))
+        Column(Modifier.fillMaxSize()) {
+            TopBarWithSearch(
+                onOpenSearchMode = onOpenSearchMode,
+                searchPillFocus = searchPillFocus,
+                modifier = Modifier.animateEnterExit(
+                    enter = fadeIn(tween(200, delayMillis = 40, easing = LinearEasing)),
+                    exit = fadeOut(tween(100, easing = LinearEasing)),
+                ),
             )
 
-            Column(Modifier.fillMaxSize()) {
-                TopBarWithSearch(
-                    onOpenSearchMode = onOpenSearchMode,
-                    searchPillFocus = searchPillFocus,
-                    modifier = Modifier.animateEnterExit(
-                        enter = fadeIn(tween(200, delayMillis = 40, easing = LinearEasing)),
-                        exit = fadeOut(tween(100, easing = LinearEasing)),
+            Spacer(Modifier.weight(1f))
+
+            PaneStackLayout(
+                stack = stack,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateEnterExit(
+                        enter = fadeIn(tween(220, delayMillis = 30, easing = FastOutSlowInEasing)) +
+                            slideInVertically(tween(260, easing = Motion.Decelerate)) { it / 14 },
+                        exit = fadeOut(tween(110, easing = LinearEasing)) +
+                            slideOutVertically(tween(140, easing = FastOutLinearInEasing)) { it / 16 },
                     ),
-                )
+            ) {
+                // ── Pane 0: Channels ──────────────────────────────────────────────────────
+                CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+                    LazyRow(
+                        state = channelRowState,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_CHANNELS }
+                            .graphicsLayer { translationX = channelBounce.offset.value * density }
+                            .onPreviewKeyEvent(
+                                railKeys(
+                                    bounce = channelBounce,
+                                    focused = focusedChannel,
+                                    lastIndex = { channels.lastIndex },
+                                    accelerate = true,
+                                    up = null,
+                                    down = ::toCategory,
+                                )
+                            ),
+                    ) {
+                        itemsIndexed(
+                            channels,
+                            key = { _, ch -> ch.url },
+                            contentType = { _, _ -> "channel" },
+                        ) { index, channel ->
+                            val isLast = index == channels.lastIndex
+                            ChannelCard(
+                                channel = channel,
+                                number = index + 1,
+                                isCurrent = channel.url == currentUrl,
+                                isFav = channel.url in favs,
+                                onFocused = { focusedChannel[0] = index },
+                                onClick = { onChannelSelected(channel) },
+                                onLong = { onFavToggle(channel) },
+                                modifier = if (channel.url == openFocusUrl) {
+                                    Modifier.focusRequester(currentChannelFocus)
+                                } else if (isLast) {
+                                    Modifier.focusProperties { right = FocusRequester.Cancel }
+                                } else Modifier,
+                            )
+                        }
+                    }
+                }
 
-                Spacer(Modifier.weight(1f))
+                // ── Pane 1: Categories ────────────────────────────────────────────────────
+                CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+                    LazyRow(
+                        state = categoryRowState,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_CATEGORIES }
+                            .graphicsLayer { translationX = categoryBounce.offset.value * density }
+                            .onPreviewKeyEvent(
+                                railKeys(
+                                    bounce = categoryBounce,
+                                    focused = focusedCategory,
+                                    lastIndex = { groupNames.lastIndex },
+                                    accelerate = false,
+                                    up = ::toPlayingChannel,
+                                    down = ::toPlaylist,
+                                )
+                            ),
+                    ) {
+                        itemsIndexed(groupNames, key = { _, g -> g }, contentType = { _, _ -> "pill" }) { index, g ->
+                            val label = if (g == "Favorites") "★ Favorites (${favs.size})" else g
+                            val isLast = index == groupNames.lastIndex
+                            PillTile(
+                                label = label,
+                                isSelected = g == group,
+                                leadingIcon = null,
+                                onFocused = { focusedCategory[0] = index },
+                                onClick = { onGroupSelect(g) },
+                                modifier = (if (g == group) Modifier.focusRequester(currentCategoryFocus) else Modifier)
+                                    .then(
+                                        if (isLast) Modifier.focusProperties { right = FocusRequester.Cancel }
+                                        else Modifier
+                                    ),
+                            )
+                        }
+                    }
+                }
 
-                LazyColumn(
-                    state = bottomColumnState,
+                // ── Pane 2: Playlists (peeks until focused) ───────────────────────────────
+                CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+                    LazyRow(
+                        state = playlistRowState,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_PLAYLISTS }
+                            .graphicsLayer { translationX = playlistBounce.offset.value * density }
+                            .onPreviewKeyEvent(
+                                railKeys(
+                                    bounce = playlistBounce,
+                                    focused = focusedPlaylist,
+                                    lastIndex = { playlists.size }, // playlists + the "Add playlist" pill
+                                    accelerate = false,
+                                    up = ::toCategory,
+                                    down = ::toSettings,
+                                )
+                            ),
+                    ) {
+                        itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
+                            PillTile(
+                                label = pl.name,
+                                isSelected = index == active,
+                                leadingIcon = null,
+                                onFocused = { focusedPlaylist[0] = index },
+                                onClick = { onPlaylistSelected(index) },
+                                modifier = if (index == active) Modifier.focusRequester(currentPlaylistFocus)
+                                else Modifier,
+                            )
+                        }
+                        item(key = "__add__") {
+                            PillTile(
+                                label = "Add playlist",
+                                isSelected = false,
+                                leadingIcon = Icons.Default.Add,
+                                onFocused = { focusedPlaylist[0] = playlists.size },
+                                onClick = onAddPlaylist,
+                                modifier = Modifier.focusProperties {
+                                    right = FocusRequester.Cancel
+                                },
+                            )
+                        }
+                    }
+                }
+
+                // ── Pane 3: Settings + Exit ───────────────────────────────────────────────
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateEnterExit(
-                            enter = fadeIn(tween(220, delayMillis = 30, easing = FastOutSlowInEasing)) +
-                                slideInVertically(tween(260, easing = Motion.Decelerate)) { it / 14 },
-                            exit = fadeOut(tween(110, easing = LinearEasing)) +
-                                slideOutVertically(tween(140, easing = FastOutLinearInEasing)) { it / 16 },
+                        .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_SETTINGS }
+                        .graphicsLayer { translationX = settingsBounce.offset.value * density }
+                        .padding(horizontal = SAFE_H, vertical = 6.dp)
+                        .onPreviewKeyEvent(
+                            railKeys(
+                                bounce = settingsBounce,
+                                focused = focusedSettings,
+                                lastIndex = { 1 }, // Settings, Exit
+                                accelerate = false,
+                                up = ::toPlaylist,
+                                down = { true }, // last pane: swallow Down so focus can't leak out of the rail
+                            )
                         ),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // ── Channels ──────────────────────────────────────────────────────────────
-                    item {
-                        CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
-                            LazyRow(
-                                state = channelRowState,
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer { translationX = channelBounce.offset.value * density }
-                                    .onPreviewKeyEvent(
-                                        railKeys(
-                                            bounce = channelBounce,
-                                            focused = focusedChannel,
-                                            lastIndex = { channels.lastIndex },
-                                            accelerate = true,
-                                            up = null,
-                                            down = ::toCategory,
-                                        )
-                                    ),
-                            ) {
-                                itemsIndexed(
-                                    channels,
-                                    key = { _, ch -> ch.url },
-                                    contentType = { _, _ -> "channel" },
-                                ) { index, channel ->
-                                    val isLast = index == channels.lastIndex
-                                    ChannelCard(
-                                        channel = channel,
-                                        number = index + 1,
-                                        isCurrent = channel.url == currentUrl,
-                                        isFav = channel.url in favs,
-                                        onFocused = { focusedChannel[0] = index },
-                                        onClick = { onChannelSelected(channel) },
-                                        onLong = { onFavToggle(channel) },
-                                        modifier = if (channel.url == openFocusUrl) {
-                                            Modifier.focusRequester(currentChannelFocus)
-                                        } else if (isLast) {
-                                            Modifier.focusProperties { right = FocusRequester.Cancel }
-                                        } else Modifier,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // ── Categories ────────────────────────────────────────────────────────────
-                    item {
-                        CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
-                            LazyRow(
-                                state = categoryRowState,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer { translationX = categoryBounce.offset.value * density }
-                                    .onPreviewKeyEvent(
-                                        railKeys(
-                                            bounce = categoryBounce,
-                                            focused = focusedCategory,
-                                            lastIndex = { groupNames.lastIndex },
-                                            accelerate = false,
-                                            up = ::toPlayingChannel,
-                                            down = ::toPlaylist,
-                                        )
-                                    ),
-                            ) {
-                                itemsIndexed(groupNames, key = { _, g -> g }, contentType = { _, _ -> "pill" }) { index, g ->
-                                    val label = if (g == "Favorites") "★ Favorites (${favs.size})" else g
-                                    val isLast = index == groupNames.lastIndex
-                                    PillTile(
-                                        label = label,
-                                        isSelected = g == group,
-                                        leadingIcon = null,
-                                        onFocused = { focusedCategory[0] = index },
-                                        onClick = { onGroupSelect(g) },
-                                        modifier = (if (g == group) Modifier.focusRequester(currentCategoryFocus) else Modifier)
-                                            .then(
-                                                if (isLast) Modifier.focusProperties { right = FocusRequester.Cancel }
-                                                else Modifier
-                                            ),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // ── Playlists ─────────────────────────────────────────────────────────────
-                    item {
-                        CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
-                            LazyRow(
-                                state = playlistRowState,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer { translationX = playlistBounce.offset.value * density }
-                                    .onPreviewKeyEvent(
-                                        railKeys(
-                                            bounce = playlistBounce,
-                                            focused = focusedPlaylist,
-                                            lastIndex = { playlists.size }, // playlists + the "Add playlist" pill
-                                            accelerate = false,
-                                            up = ::toCategory,
-                                            down = null,
-                                        )
-                                    ),
-                            ) {
-                                itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
-                                    PillTile(
-                                        label = pl.name,
-                                        isSelected = index == active,
-                                        leadingIcon = null,
-                                        onFocused = { focusedPlaylist[0] = index },
-                                        onClick = { onPlaylistSelected(index) },
-                                        modifier = if (index == active) Modifier.focusRequester(currentPlaylistFocus)
-                                        else Modifier,
-                                    )
-                                }
-                                item(key = "__add__") {
-                                    PillTile(
-                                        label = "Add playlist",
-                                        isSelected = false,
-                                        leadingIcon = Icons.Default.Add,
-                                        onFocused = { focusedPlaylist[0] = playlists.size },
-                                        onClick = onAddPlaylist,
-                                        modifier = Modifier.focusProperties {
-                                            right = FocusRequester.Cancel
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // ── Settings ──────────────────────────────────────────────────────────────
-                    item {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onPreviewKeyEvent(
-                                    railKeys(
-                                        bounce = playlistBounce,
-                                        focused = intArrayOf(-1),
-                                        lastIndex = { 0 },
-                                        accelerate = false,
-                                        up = ::toPlaylist,
-                                        down = null,
-                                    )
-                                ),
-                        ) {
-                            item(key = "__settings__") {
-                                PillTile(
-                                    label = "Settings",
-                                    isSelected = false,
-                                    leadingIcon = Icons.Default.Settings,
-                                    onClick = onOpenSettings,
-                                    modifier = Modifier
-                                        .focusProperties {
-                                            right = FocusRequester.Cancel
-                                            down = FocusRequester.Cancel
-                                        }
-                                        .onPreviewKeyEvent { e ->
-                                            e.type == KeyEventType.KeyDown &&
-                                                e.nativeKeyEvent.keyCode == KEYCODE_DPAD_DOWN &&
-                                                e.nativeKeyEvent.repeatCount == 0
-                                        },
-                                )
-                            }
-                        }
-                    }
-
-                    item { Spacer(Modifier.height(SAFE_BOTTOM)) }
+                    PillTile(
+                        label = "Settings",
+                        isSelected = false,
+                        leadingIcon = Icons.Default.Settings,
+                        onFocused = { focusedSettings[0] = 0 },
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .focusRequester(settingsFocus)
+                            .focusProperties { down = FocusRequester.Cancel },
+                    )
+                    PillTile(
+                        label = "Exit",
+                        isSelected = false,
+                        leadingIcon = Icons.AutoMirrored.Filled.ExitToApp,
+                        onFocused = { focusedSettings[0] = 1 },
+                        onClick = onOpenExit,
+                        modifier = Modifier
+                            .focusRequester(exitFocus)
+                            .focusProperties {
+                                right = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            },
+                    )
                 }
             }
         }
@@ -745,11 +876,14 @@ private fun ChannelCard(
             }
         }
         Spacer(Modifier.height(6.dp))
+        // Always two lines tall (minLines): a LazyRow is as tall as its tallest *visible* card, so a name that
+        // wraps to two lines used to make the whole rail grow and shrink while scrolling, shifting it up and down.
         Text(
             channel.name,
             fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
             color = Color.White,
+            minLines = 2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             lineHeight = 20.sp,

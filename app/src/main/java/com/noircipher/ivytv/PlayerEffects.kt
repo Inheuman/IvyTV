@@ -8,14 +8,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -109,6 +112,60 @@ fun rememberPlayerUiState(player: ExoPlayer): PlayerUiState {
         onDispose { player.removeListener(listener) }
     }
     return state
+}
+
+/**
+ * What the seek bar draws, sampled from the player. All times are ms inside the current window: for a live
+ * stream with a rewind buffer (HLS/DASH) that is the buffer, with the live edge at the end; for on-demand
+ * media it is the whole programme.
+ */
+@Stable
+class PlaybackProgress {
+    var positionMs by mutableLongStateOf(0L)
+    var durationMs by mutableLongStateOf(0L)    // 0 = unknown
+    var bufferedMs by mutableLongStateOf(0L)
+    var behindLiveMs by mutableLongStateOf(0L)  // how far behind the live edge (live only)
+    var seekable by mutableStateOf(false)
+    var live by mutableStateOf(false)
+
+    private val window = Timeline.Window()
+
+    fun update(player: ExoPlayer) {
+        val dur = player.duration
+        val known = dur != C.TIME_UNSET && dur > 0
+        seekable = known && player.isCurrentMediaItemSeekable
+        live = player.isCurrentMediaItemLive || player.isCurrentMediaItemDynamic || !known
+        durationMs = if (known) dur else 0L
+        positionMs = if (known) player.currentPosition.coerceIn(0L, dur) else 0L
+        bufferedMs = if (known) player.bufferedPosition.coerceIn(0L, dur) else 0L
+
+        behindLiveMs = if (!live || !known) {
+            0L
+        } else {
+            // A player that is "live" still sits a few segments behind the edge on purpose (the live target
+            // offset), so measure against that rather than against the very end of the window.
+            val offset = player.currentLiveOffset
+            val timeline = player.currentTimeline
+            val target = if (timeline.isEmpty) C.TIME_UNSET else
+                timeline.getWindow(player.currentMediaItemIndex, window).liveConfiguration?.targetOffsetMs ?: C.TIME_UNSET
+            if (offset != C.TIME_UNSET && target != C.TIME_UNSET) (offset - target).coerceAtLeast(0L)
+            else (dur - positionMs).coerceAtLeast(0L)
+        }
+    }
+}
+
+/** Samples [player] four times a second, but only while [active] (the controls are on screen). */
+@Composable
+fun rememberPlaybackProgress(player: ExoPlayer, active: Boolean): PlaybackProgress {
+    val progress = remember(player) { PlaybackProgress() }
+    LaunchedEffect(player, active) {
+        if (!active) return@LaunchedEffect
+        while (true) {
+            progress.update(player)
+            delay(250)
+        }
+    }
+    return progress
 }
 
 /**
