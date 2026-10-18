@@ -99,6 +99,19 @@ fun PlayerScreen(
         player.playWhenReady = true
     }
 
+    // While the navigation rail is fully open its opaque black backdrop covers the video, so stop compositing
+    // the video layer under it: the rail's animations then only have to blend against black. The short delay
+    // lets the backdrop finish fading in first; on close the video comes back at once.
+    var videoHidden by remember { mutableStateOf(false) }
+    LaunchedEffect(navOpen) {
+        if (navOpen) {
+            delay(260)
+            videoHidden = true
+        } else {
+            videoHidden = false
+        }
+    }
+
     HomeRowsEffect(channels, recent)
 
     LaunchedEffect(controlsVisible, lastInteractionTime, navOpen, settingsOpen, searchModeOpen, exitConfirmOpen) {
@@ -180,7 +193,7 @@ fun PlayerScreen(
                 .focusRequester(root)
                 .focusable()
         ) {
-            VideoSurface(exo = player)
+            VideoSurface(exo = player, visible = !videoHidden)
 
             BufferingOverlay(visible = playerUi.buffering)
 

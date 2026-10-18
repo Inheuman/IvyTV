@@ -1,6 +1,7 @@
 package com.noircipher.ivytv
 
 import android.view.KeyEvent
+import android.view.View
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -229,7 +230,7 @@ fun ClockText(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun VideoSurface(exo: ExoPlayer) {
+fun VideoSurface(exo: ExoPlayer, visible: Boolean = true) {
     AndroidView(
         factory = {
             PlayerView(it).apply {
@@ -240,7 +241,12 @@ fun VideoSurface(exo: ExoPlayer) {
                 player = exo
             }
         },
-        update = { it.player = exo },
+        update = {
+            it.player = exo
+            // An invisible SurfaceView drops out of the system compositor altogether. The player keeps
+            // decoding into a placeholder surface, so showing it again needs no re-sync or keyframe wait.
+            it.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        },
         modifier = Modifier.fillMaxSize()
     )
 }
