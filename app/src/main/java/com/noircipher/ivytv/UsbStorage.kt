@@ -207,6 +207,7 @@ sealed class UsbSource {
  * "all files access"): listings then show folders and only the media Android has indexed, so videos can be
  * missing. The folder picker (SAF) shows everything, so it's preferred there.
  */
+@android.annotation.SuppressLint("NewApi")
 fun listingMayBeFiltered(): Boolean =
     Build.VERSION.SDK_INT >= 30 && !runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
 

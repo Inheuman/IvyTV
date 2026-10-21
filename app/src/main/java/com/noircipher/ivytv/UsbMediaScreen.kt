@@ -3,6 +3,8 @@ package com.noircipher.ivytv
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -105,8 +107,33 @@ fun UsbMediaScreen(volume: UsbVolume, prefs: android.content.SharedPreferences, 
         try {
             treeLauncher.launch(intent)
         } catch (_: Exception) {
-            notice = "This TV has no file picker. Allow storage access for Ivy TV in the TV's app settings."
+            notice = "This TV has no file picker. Try 'Allow all files access' instead."
         }
+    }
+
+    // Most reliable on a TV without a document picker: the "All files access" switch, which makes plain file
+    // listings complete. Returning from that screen re-reads the drive.
+    val allFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        notice = null
+        resolve()
+    }
+    fun requestAllFilesAccess() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val pkg = Uri.parse("package:${ctx.packageName}")
+            val attempts = listOf(
+                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg),
+                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+            )
+            for (i in attempts) {
+                try {
+                    allFilesLauncher.launch(i)
+                    return
+                } catch (_: Exception) {
+                }
+            }
+        }
+        notice = "This TV has no 'All files access' screen. From a computer you can grant it with:  " +
+            "adb shell appops set ${ctx.packageName} MANAGE_EXTERNAL_STORAGE allow"
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -125,6 +152,8 @@ fun UsbMediaScreen(volume: UsbVolume, prefs: android.content.SharedPreferences, 
                 focusNode = lastPlayedNode,
                 prefs = prefs,
                 onPathChange = { pathStack = it },
+                notice = notice,
+                onAllFilesAccess = if (src is UsbSource.Files && listingMayBeFiltered()) ({ requestAllFilesAccess() }) else null,
                 onChooseFolder = if (src is UsbSource.Files && listingMayBeFiltered()) ({ chooseFolder() }) else null,
                 onPlay = { r ->
                     lastPlayedNode = r.queue[r.start].nodeId
@@ -166,7 +195,10 @@ private fun UsbBrowser(
     focusNode: String?,
     prefs: android.content.SharedPreferences,
     onPathChange: (List<Pair<String, String>>) -> Unit,
-    /** Non-null while the listing may be incomplete (scoped storage): switches to the folder picker. */
+    notice: String?,
+    /** Non-null while the listing may be incomplete (scoped storage): opens the "All files access" screen. */
+    onAllFilesAccess: (() -> Unit)?,
+    /** Same condition: switches to the folder picker (not every TV has one). */
     onChooseFolder: (() -> Unit)?,
     onPlay: (UsbPlayRequest) -> Unit,
     onClose: () -> Unit,
@@ -176,8 +208,14 @@ private fun UsbBrowser(
     // The row to land on: the folder we just came out of, or the file that was playing.
     var cameFrom by remember { mutableStateOf(focusNode) }
 
+    // Entries the folder really holds (plain file access only), vs. the ones shown: lets the screen say when
+    // Android is returning less than is on the drive.
+    var rawCount by remember(current.first) { mutableStateOf<Int?>(null) }
     LaunchedEffect(current.first, source) {
         entries = withContext(Dispatchers.IO) { runCatching { source.list(current.first) }.getOrDefault(emptyList()) }
+        rawCount = if (source is UsbSource.Files) {
+            withContext(Dispatchers.IO) { runCatching { java.io.File(current.first).list()?.size }.getOrNull() }
+        } else null
     }
 
     BackHandler {
@@ -194,21 +232,25 @@ private fun UsbBrowser(
             fontSize = 15.sp, color = Color(0xFFAAAAAA), maxLines = 1,
             modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
         )
+        notice?.let { Text(it, color = Color(0xFFFFB74D), fontSize = 15.sp, modifier = Modifier.padding(bottom = 12.dp)) }
         val list = entries
         when {
             list == null -> Text("Loading…", color = Color(0xFFAAAAAA), fontSize = 18.sp)
             list.none { it.isDir || isMediaName(it.name) } -> Column {
                 Text("No videos or music found here.", color = Color(0xFFAAAAAA), fontSize = 18.sp)
-                if (onChooseFolder != null) {
+                if (onAllFilesAccess != null) {
                     Text(
-                        "Android may be hiding files it hasn't indexed. Choosing the folder shows everything on the drive.",
+                        "Android may be hiding files it hasn't indexed" +
+                            (rawCount?.let { " (it reports $it items in this folder)" } ?: "") +
+                            ". Allowing all files access shows everything on the drive.",
                         color = Color(0xFFAAAAAA), fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp),
                     )
                 }
                 Spacer(Modifier.height(16.dp))
-                Column(Modifier.width(420.dp)) {
-                    if (onChooseFolder != null) Row2("Choose folder…", false, null, autoFocus = true) { onChooseFolder() }
-                    Row2("Back", false, null, autoFocus = onChooseFolder == null) {
+                Column(Modifier.width(520.dp)) {
+                    if (onAllFilesAccess != null) Row2("Allow all files access…", false, null, autoFocus = true) { onAllFilesAccess() }
+                    if (onChooseFolder != null) Row2("Choose folder…", false, null) { onChooseFolder() }
+                    Row2("Back", false, null, autoFocus = onAllFilesAccess == null) {
                         if (pathStack.size > 1) onPathChange(pathStack.dropLast(1)) else onClose()
                     }
                 }
@@ -239,9 +281,14 @@ private fun UsbBrowser(
                             }
                         }
                     }
+                    if (onAllFilesAccess != null) {
+                        item(key = "__all_files__") {
+                            Row2("Not seeing all your files?  Allow all files access…", false, null) { onAllFilesAccess() }
+                        }
+                    }
                     if (onChooseFolder != null) {
                         item(key = "__choose_folder__") {
-                            Row2("Not seeing all your files?  Choose folder…", false, null) { onChooseFolder() }
+                            Row2("…or choose a folder", false, null) { onChooseFolder() }
                         }
                     }
                 }
