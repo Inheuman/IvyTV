@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -576,11 +577,10 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                 onFocused = { focusedChannel[0] = index },
                                 onClick = { onChannelSelected(channel) },
                                 onLong = { onFavToggle(channel) },
-                                modifier = if (channel.url == openFocusUrl) {
-                                    Modifier.focusRequester(currentChannelFocus)
-                                } else if (isLast) {
-                                    Modifier.focusProperties { right = FocusRequester.Cancel }
-                                } else Modifier,
+                                modifier = (
+                                    if (channel.url == openFocusUrl) Modifier.focusRequester(currentChannelFocus)
+                                    else Modifier
+                                    ).then(edgeLock(first = index == 0, last = isLast)),
                             )
                         }
                     }
@@ -617,10 +617,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                 onFocused = { focusedCategory[0] = index },
                                 onClick = { onGroupSelect(g) },
                                 modifier = (if (g == group) Modifier.focusRequester(currentCategoryFocus) else Modifier)
-                                    .then(
-                                        if (isLast) Modifier.focusProperties { right = FocusRequester.Cancel }
-                                        else Modifier
-                                    ),
+                                    .then(edgeLock(first = index == 0, last = isLast)),
                             )
                         }
                     }
@@ -654,8 +651,10 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                 leadingIcon = null,
                                 onFocused = { focusedPlaylist[0] = index },
                                 onClick = { onPlaylistSelected(index) },
-                                modifier = if (index == active) Modifier.focusRequester(currentPlaylistFocus)
-                                else Modifier,
+                                modifier = (
+                                    if (index == active) Modifier.focusRequester(currentPlaylistFocus)
+                                    else Modifier
+                                    ).then(edgeLock(first = index == 0, last = false)),
                             )
                         }
                         item(key = "__add__") {
@@ -665,9 +664,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                 leadingIcon = Icons.Default.Add,
                                 onFocused = { focusedPlaylist[0] = playlists.size },
                                 onClick = onAddPlaylist,
-                                modifier = Modifier.focusProperties {
-                                    right = FocusRequester.Cancel
-                                },
+                                // Last pill of the rail (and the first too while there are no playlists).
+                                modifier = edgeLock(first = playlists.isEmpty(), last = true),
                             )
                         }
                     }
@@ -701,7 +699,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                         onClick = onOpenSettings,
                         modifier = Modifier
                             .focusRequester(settingsFocus)
-                            .focusProperties { down = FocusRequester.Cancel },
+                            .focusProperties { down = FocusRequester.Cancel }
+                            .then(edgeLock(first = true, last = false)),
                     )
                     // One pill per plugged-in USB drive, right next to Settings.
                     usbVolumes.forEachIndexed { i, v ->
@@ -917,6 +916,17 @@ private fun ChannelCard(
     }
 }
 
+/**
+ * Locks focus at the ends of a rail: Left on the first item and Right on the last do nothing instead of
+ * letting the focus search wander off to some other row. (The edge bounce animation is separate, in railKeys.)
+ */
+private fun edgeLock(first: Boolean, last: Boolean): Modifier =
+    if (!first && !last) Modifier
+    else Modifier.focusProperties {
+        if (first) left = FocusRequester.Cancel
+        if (last) right = FocusRequester.Cancel
+    }
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun PillTile(
@@ -940,7 +950,7 @@ private fun PillTile(
             .then(modifier),
     ) {
         Row(
-            Modifier.fillMaxSize().padding(horizontal = 18.dp),
+            Modifier.fillMaxHeight().padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (leadingIcon != null) {
