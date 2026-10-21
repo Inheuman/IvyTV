@@ -43,16 +43,11 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Rename APK
-        run: |
-          mkdir -p release
-          cp app/build/outputs/apk/release/app-release.apk "release/app-release.apk"
-
       - name: Upload APK as artifact
         uses: actions/upload-artifact@v7
         with:
           name: ivytv-apk
-          path: release/app-release.apk
+          path: app/build/outputs/apk/release/app-release.apk
 
       - name: Delete existing release with same tag
         run: |
@@ -67,12 +62,12 @@ jobs:
             gh release create "$TAG" \
               --title "$TAG" \
               --notes-file CHANGELOG.md \
-              release/app-release.apk
+              app/build/outputs/apk/release/app-release.apk
           else
             gh release create "$TAG" \
               --title "$TAG" \
               --notes "Automated release." \
-              release/app-release.apk
+              app/build/outputs/apk/release/app-release.apk
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
