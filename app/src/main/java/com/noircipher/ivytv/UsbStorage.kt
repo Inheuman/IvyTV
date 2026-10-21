@@ -202,6 +202,14 @@ sealed class UsbSource {
     }
 }
 
+/**
+ * True when plain file access to a USB volume goes through Android's scoped-storage filter (Android 11+ without
+ * "all files access"): listings then show folders and only the media Android has indexed, so videos can be
+ * missing. The folder picker (SAF) shows everything, so it's preferred there.
+ */
+fun listingMayBeFiltered(): Boolean =
+    Build.VERSION.SDK_INT >= 30 && !runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+
 /** Can the app list this volume with plain file access? */
 fun canListDirectly(root: File?): Boolean = root != null && runCatching { root.listFiles() != null }.getOrDefault(false)
 

@@ -63,8 +63,12 @@ fun UsbMediaScreen(volume: UsbVolume, prefs: android.content.SharedPreferences, 
     var notice by remember(volume.id) { mutableStateOf<String?>(null) }
 
     fun resolve() {
+        val filtered = listingMayBeFiltered()
         val s: UsbSource? = when {
-            canListDirectly(volume.root) && (volume.root!!.listFiles()?.isNotEmpty() == true) -> UsbSource.Files(volume.root!!)
+            // Full file access (older Android, or "all files access"): the plain listing is complete.
+            !filtered && canListDirectly(volume.root) && (volume.root!!.listFiles()?.isNotEmpty() == true) ->
+                UsbSource.Files(volume.root!!)
+            // Scoped storage hides non-indexed videos from plain listings; a folder the user granted shows all.
             else -> UsbGrants.load(ctx, volume.id)?.let { UsbSource.Tree(ctx, it) }
                 ?: volume.root?.takeIf { canListDirectly(it) }?.let { UsbSource.Files(it) }
         }
@@ -121,6 +125,7 @@ fun UsbMediaScreen(volume: UsbVolume, prefs: android.content.SharedPreferences, 
                 focusNode = lastPlayedNode,
                 prefs = prefs,
                 onPathChange = { pathStack = it },
+                onChooseFolder = if (src is UsbSource.Files && listingMayBeFiltered()) ({ chooseFolder() }) else null,
                 onPlay = { r ->
                     lastPlayedNode = r.queue[r.start].nodeId
                     play = r
@@ -161,6 +166,8 @@ private fun UsbBrowser(
     focusNode: String?,
     prefs: android.content.SharedPreferences,
     onPathChange: (List<Pair<String, String>>) -> Unit,
+    /** Non-null while the listing may be incomplete (scoped storage): switches to the folder picker. */
+    onChooseFolder: (() -> Unit)?,
     onPlay: (UsbPlayRequest) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -192,9 +199,18 @@ private fun UsbBrowser(
             list == null -> Text("Loading…", color = Color(0xFFAAAAAA), fontSize = 18.sp)
             list.none { it.isDir || isMediaName(it.name) } -> Column {
                 Text("No videos or music found here.", color = Color(0xFFAAAAAA), fontSize = 18.sp)
+                if (onChooseFolder != null) {
+                    Text(
+                        "Android may be hiding files it hasn't indexed. Choosing the folder shows everything on the drive.",
+                        color = Color(0xFFAAAAAA), fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 Spacer(Modifier.height(16.dp))
-                Row2("Back", false, null, autoFocus = true) {
-                    if (pathStack.size > 1) onPathChange(pathStack.dropLast(1)) else onClose()
+                Column(Modifier.width(420.dp)) {
+                    if (onChooseFolder != null) Row2("Choose folder…", false, null, autoFocus = true) { onChooseFolder() }
+                    Row2("Back", false, null, autoFocus = onChooseFolder == null) {
+                        if (pathStack.size > 1) onPathChange(pathStack.dropLast(1)) else onClose()
+                    }
                 }
             }
             else -> key(current.first) {
@@ -221,6 +237,11 @@ private fun UsbBrowser(
                                 val q = files
                                 onPlay(UsbPlayRequest(q, q.indexOfFirst { it.nodeId == e.nodeId }.coerceAtLeast(0), list))
                             }
+                        }
+                    }
+                    if (onChooseFolder != null) {
+                        item(key = "__choose_folder__") {
+                            Row2("Not seeing all your files?  Choose folder…", false, null) { onChooseFolder() }
                         }
                     }
                 }
