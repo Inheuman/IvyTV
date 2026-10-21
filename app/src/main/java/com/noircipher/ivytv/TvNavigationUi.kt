@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -121,6 +122,11 @@ private const val ACCEL_SECOND_MS = 2200L
 // Predictive prefetch window, in cards, ahead of / behind the direction of travel.
 private const val PREFETCH_AHEAD = 14
 private const val PREFETCH_BEHIND = 4
+
+// Category-switch transition of the channel rail.
+private const val RAIL_FADE_OUT_MS = 90
+private const val RAIL_FADE_IN_MS = 200
+private const val RAIL_RISE_DP = 14f
 
 /**
  * Google-TV style pivot for the horizontal rows: the focused item settles at 30% of the row. A single press
@@ -370,20 +376,45 @@ fun AnimatedVisibilityScope.TvNavigationUi(
         }
     }
 
-    // Picking another category swaps the channel list under the row; put the row back where a viewer expects
-    // it (on the playing channel if it's in the new list, else the start) instead of keeping a stale offset.
-    val firstGroupPass = remember { booleanArrayOf(true) }
+    val prefetchCtx = LocalContext.current
+    val prefetched = remember { HashSet<String>() }
+
+    // Picking another category: the channel rail changes like Google TV's tab switches (a fade-through). The old
+    // row fades out quickly, the new list is swapped in while the row is invisible and put where a viewer
+    // expects it (on the playing channel if it's in the new list, else the start), then it fades in with a small
+    // rise. Other list changes (a favourite toggled, a playlist refresh) are not category switches and apply
+    // at once, without any of this.
+    val railAlpha = remember { Animatable(1f) }
+    val railRise = remember { Animatable(0f) } // dp
+    var shownGroup by remember { mutableStateOf(group) }
+    val switching = shownGroup != group
+    val lastShown = remember { arrayOf(channels) }
+    if (!switching) lastShown[0] = channels
+    val shownChannels = if (switching) lastShown[0] else channels // what the rail displays right now
+    val latestChannels by rememberUpdatedState(channels)
+    val latestCurrentUrl by rememberUpdatedState(currentUrl)
     LaunchedEffect(group) {
-        if (firstGroupPass[0]) { firstGroupPass[0] = false; return@LaunchedEffect }
-        val i = channels.indexOfFirst { it.url == currentUrl }
-        channelRowState.scrollToItem(if (i < 0) 0 else (i - 1).coerceAtLeast(0))
+        if (shownGroup != group) {
+            railAlpha.animateTo(0f, tween(RAIL_FADE_OUT_MS, easing = LinearEasing))
+            shownGroup = group
+            androidx.compose.runtime.withFrameNanos { } // let the new list compose while it can't be seen
+            val list = latestChannels
+            val i = list.indexOfFirst { it.url == latestCurrentUrl }
+            val from = if (i < 0) 0 else (i - 1).coerceAtLeast(0)
+            channelRowState.scrollToItem(from)
+            // Warm the logos that are about to appear so they aren't popping in during the fade.
+            val firstVisible = list.drop(from).take(PREFETCH_AHEAD)
+            firstVisible.forEach { ch -> ch.logo?.let { prefetched.add(it) } }
+            ChannelLogoPrefetcher.prefetch(prefetchCtx, firstVisible, limit = firstVisible.size)
+            railRise.snapTo(RAIL_RISE_DP)
+        }
+        launch { railRise.animateTo(0f, tween(RAIL_FADE_IN_MS + 60, easing = Motion.Decelerate)) }
+        railAlpha.animateTo(1f, tween(RAIL_FADE_IN_MS, easing = LinearEasing))
     }
 
     // Predictive prefetch: as the row scrolls, decode the logos just beyond the visible window in the direction
     // of travel (plus a few behind). Already-requested logos are skipped.
-    val prefetchCtx = LocalContext.current
-    val prefetched = remember { HashSet<String>() }
-    LaunchedEffect(channels) {
+    LaunchedEffect(shownChannels) {
         var lastFirst = -1
         snapshotFlow {
             val v = channelRowState.layoutInfo.visibleItemsInfo
@@ -394,9 +425,9 @@ fun AnimatedVisibilityScope.TvNavigationUi(
             .collect { (first, last) ->
                 val forward = lastFirst < 0 || first >= lastFirst
                 lastFirst = first
-                val range = prefetchRange(first, last, forward, channels.lastIndex, PREFETCH_AHEAD, PREFETCH_BEHIND)
+                val range = prefetchRange(first, last, forward, shownChannels.lastIndex, PREFETCH_AHEAD, PREFETCH_BEHIND)
                 if (range.isEmpty()) return@collect
-                val fresh = channels.subList(range.first, range.last + 1)
+                val fresh = shownChannels.subList(range.first, range.last + 1)
                     .filter { ch -> ch.logo?.let { prefetched.add(it) } == true }
                 if (fresh.isNotEmpty()) {
                     ChannelLogoPrefetcher.prefetch(prefetchCtx, fresh, limit = fresh.size)
@@ -551,12 +582,16 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                         modifier = Modifier
                             .fillMaxWidth()
                             .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_CHANNELS }
-                            .graphicsLayer { translationX = channelBounce.offset.value * density }
+                            .graphicsLayer {
+                                translationX = channelBounce.offset.value * density
+                                translationY = railRise.value * density
+                                alpha = railAlpha.value
+                            }
                             .onPreviewKeyEvent(
                                 railKeys(
                                     bounce = channelBounce,
                                     focused = focusedChannel,
-                                    lastIndex = { channels.lastIndex },
+                                    lastIndex = { shownChannels.lastIndex },
                                     accelerate = true,
                                     up = null,
                                     down = ::toCategory,
@@ -564,11 +599,11 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             ),
                     ) {
                         itemsIndexed(
-                            channels,
+                            shownChannels,
                             key = { _, ch -> ch.url },
                             contentType = { _, _ -> "channel" },
                         ) { index, channel ->
-                            val isLast = index == channels.lastIndex
+                            val isLast = index == shownChannels.lastIndex
                             ChannelCard(
                                 channel = channel,
                                 number = index + 1,
