@@ -59,6 +59,11 @@ fun PlayerScreen(
     var navOpen by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var exitConfirmOpen by remember { mutableStateOf(false) }
+    // External storage: the plugged-in drives, and the one whose files are open (id).
+    val usbVolumes = rememberUsbVolumes()
+    var usbOpenId by remember { mutableStateOf<String?>(null) }
+    val usbVolume = usbOpenId?.let { id -> usbVolumes.firstOrNull { it.id == id } }
+    val usbOpen = usbOpenId != null
     // Exit is opened from the nav rail; cancelling it returns there, on the Exit pill it was opened from.
     var navStartOnExit by remember { mutableStateOf(false) }
     var searchModeOpen by rememberSaveable { mutableStateOf(false) }
@@ -73,7 +78,7 @@ fun PlayerScreen(
     // Key presses only reach the handler below if something in this screen has focus. While no overlay is
     // open and the controls are hidden, nothing else does, so the screen keeps one focus target of its own.
     val root = remember { FocusRequester() }
-    val overlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen
+    val overlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen || usbOpen
     LaunchedEffect(overlayOpen, controlsVisible) {
         if (!overlayOpen && !controlsVisible) root.requestWhenReady()
     }
@@ -133,10 +138,10 @@ fun PlayerScreen(
     // The search and settings screens are opaque too, and going nav -> search/settings must not bring the video
     // back for a moment underneath them, so the layer stays hidden across those hand-overs.
     var videoHidden by remember { mutableStateOf(false) }
-    val coversVideo = navOpen || searchModeOpen || settingsOpen
+    val coversVideo = navOpen || searchModeOpen || settingsOpen || usbOpen
     LaunchedEffect(coversVideo) {
         if (coversVideo) {
-            delay(260)
+            if (!usbOpen) delay(260)
             videoHidden = true
         } else {
             videoHidden = false
@@ -145,12 +150,34 @@ fun PlayerScreen(
 
     HomeRowsEffect(channels, recent)
 
+    // The live stream stops while the USB player is up (no second stream, no mixed audio) and comes back after.
+    val usbWasOpen = remember { BooleanArray(1) }
+    LaunchedEffect(usbOpen) {
+        if (usbOpen) {
+            usbWasOpen[0] = true
+            player.stop()
+        } else if (usbWasOpen[0]) {
+            usbWasOpen[0] = false
+            player.prepare()
+            player.seekToDefaultPosition()
+            player.play()
+        }
+    }
+    // Drive pulled out while its files are open: leave them.
+    LaunchedEffect(usbVolumes, usbOpenId) {
+        if (usbOpenId != null && usbVolume == null) {
+            usbOpenId = null
+            android.widget.Toast.makeText(ctx, "USB drive removed", android.widget.Toast.LENGTH_SHORT).show()
+            navOpen = true
+        }
+    }
+
     LaunchedEffect(
-        controlsVisible, lastInteractionTime, navOpen, settingsOpen, searchModeOpen, exitConfirmOpen,
+        controlsVisible, lastInteractionTime, navOpen, settingsOpen, searchModeOpen, exitConfirmOpen, usbOpen,
         playerUi.playWhenReady,
     ) {
         // Paused: no countdown. It starts (again) the moment playback resumes.
-        if (controlsVisible && playerUi.playWhenReady && !navOpen && !settingsOpen && !searchModeOpen && !exitConfirmOpen) {
+        if (controlsVisible && playerUi.playWhenReady && !navOpen && !settingsOpen && !searchModeOpen && !exitConfirmOpen && !usbOpen) {
             delay(3000L)
             controlsVisible = false
         }
@@ -186,6 +213,7 @@ fun PlayerScreen(
 
     BackHandler(enabled = true) {
         when {
+            usbOpen -> { usbOpenId = null; navOpen = true }
             exitConfirmOpen -> {
                 exitConfirmOpen = false
                 navStartOnExit = true
@@ -219,7 +247,8 @@ fun PlayerScreen(
                         kc == KeyEvent.KEYCODE_MEDIA_PLAY ||
                         kc == KeyEvent.KEYCODE_MEDIA_PAUSE ||
                         kc == KeyEvent.KEYCODE_HEADSETHOOK
-                if (!isMediaKey) return@onPreviewKeyEvent false
+                // While the USB player is up these keys belong to it, not to the (stopped) live stream.
+                if (!isMediaKey || usbOpen) return@onPreviewKeyEvent false
                 if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
                     when (kc) {
                         KeyEvent.KEYCODE_MEDIA_PLAY -> setPlaying(true)
@@ -245,7 +274,7 @@ fun PlayerScreen(
                     }
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
-                    val anyOverlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen
+                    val anyOverlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen || usbOpen
                     if (anyOverlayOpen) return@onPreviewKeyEvent false
 
                     // Controls hidden: OK pauses/resumes straight away. This is decided here, ahead of whatever
@@ -357,6 +386,11 @@ fun PlayerScreen(
                 },
                 onDismiss = { navOpen = false },
                 startOnExit = navStartOnExit,
+                usbVolumes = usbVolumes,
+                onOpenUsb = { v ->
+                    navOpen = false
+                    usbOpenId = v.id
+                },
             )
         }
 
@@ -421,6 +455,18 @@ fun PlayerScreen(
                     prefs.edit().putString("recent_searches", updated.joinToString("\n")).apply()
                 },
                 onClose = { searchModeOpen = false }
+            )
+        }
+
+        // External storage: file browser + the offline player. Its own player and equalizer; IPTV is stopped meanwhile.
+        if (usbVolume != null) {
+            UsbMediaScreen(
+                volume = usbVolume,
+                prefs = prefs,
+                onClose = {
+                    usbOpenId = null
+                    navOpen = true
+                },
             )
         }
 
