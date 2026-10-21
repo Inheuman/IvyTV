@@ -3,9 +3,7 @@ package com.noircipher.ivytv
 import android.view.KeyEvent
 import android.view.View
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
@@ -15,9 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,10 +60,6 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 object Design {
     val Corner = 8.dp
@@ -83,12 +74,6 @@ private val FocusBg = Color(0xFF333333)
 private val SelectedBg = Color(0xFF1C1C1C)
 private val ChannelNumberColor = Color(0xFFAAAAAA)
 private val RowBorderStroke = BorderStroke(2.dp, Color.White)
-
-@OptIn(ExperimentalFoundationApi::class)
-val QuickScroll = object : BringIntoViewSpec {
-    override val scrollAnimationSpec: AnimationSpec<Float> =
-        tween(durationMillis = 80, easing = LinearEasing)
-}
 
 suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
     repeat(tries) {
@@ -214,24 +199,6 @@ fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
     ) {
         Text(label, maxLines = 1)
     }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-fun ClockText(modifier: Modifier = Modifier) {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(60_000L - now % 60_000L)
-        }
-    }
-    val fmt = remember { SimpleDateFormat("h:mm", Locale.getDefault()) }
-    Text(
-        fmt.format(Date(now)),
-        fontSize = 32.sp,
-        modifier = modifier
-    )
 }
 
 @Composable

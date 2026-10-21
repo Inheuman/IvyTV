@@ -174,20 +174,10 @@ fun rememberPlaybackProgress(player: ExoPlayer, active: Boolean): PlaybackProgre
  * Debounced: the effect is keyed on [recent], so a rapid channel sweep cancels
  * the previous pending write instead of queueing dozens of TvProvider calls.
  * Everything is wrapped in runCatching — a failed insert never crashes the app.
- *
- * The first effect removes the old "Favorites" row that earlier versions
- * created; that row no longer exists in the app so it shouldn't linger in the
- * user's TV launcher.
  */
 @Composable
 fun HomeRowsEffect(channels: List<Channel>, recent: List<String>) {
     val ctx = LocalContext.current
-
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            runCatching { HomeChannels.remove(ctx, "fav") }
-        }
-    }
 
     LaunchedEffect(recent) {
         delay(6000)

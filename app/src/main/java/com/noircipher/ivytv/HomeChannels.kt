@@ -75,23 +75,6 @@ object HomeChannels {
         }
     }
 
-    /**
-     * Deletes one of our rows from the TV home screen. Used to clean up the
-     * old "Favorites" row from earlier versions.
-     */
-    fun remove(ctx: Context, key: String) {
-        if (Build.VERSION.SDK_INT < 26) return
-        val prefs = ctx.getSharedPreferences("iptv", Context.MODE_PRIVATE)
-        val id = prefs.getLong("home_$key", -1L)
-        if (id == -1L) return
-        try {
-            ctx.contentResolver.delete(TvContractCompat.buildChannelUri(id), null, null)
-        } catch (_: Exception) {
-            // Row already gone; nothing to do.
-        }
-        prefs.edit().remove("home_$key").apply()
-    }
-
     /** Small placeholder logo for the row itself. */
     private fun logo(): Bitmap {
         val b = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888)

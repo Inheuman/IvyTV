@@ -1,6 +1,7 @@
 package com.noircipher.ivytv
 
 import android.content.Context
+import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.size.Scale
 import kotlin.math.roundToInt
@@ -25,7 +26,7 @@ object ChannelLogoPrefetcher {
         channels: List<Channel>,
         limit: Int = 60,
     ) {
-        val loader = AppImageLoader.instance
+        val loader = SingletonImageLoader.get(context)
         val px = logoPx(context)
         channels.asSequence()
             .mapNotNull { it.logo }

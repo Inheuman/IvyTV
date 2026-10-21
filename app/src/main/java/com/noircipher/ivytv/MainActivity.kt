@@ -11,7 +11,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.SingletonImageLoader
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
@@ -25,12 +24,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         read(intent)
-
-        try {
-            SingletonImageLoader.setSafe { buildImageLoader(it) }
-        } catch (t: Throwable) {
-            CrashLogger.report(this, "image_loader_init", t)
-        }
 
         val prefs = getSharedPreferences("iptv", Context.MODE_PRIVATE)
         try {

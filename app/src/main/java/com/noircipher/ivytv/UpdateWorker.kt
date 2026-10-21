@@ -17,7 +17,7 @@ class UpdateWorker(
         val lastNotifiedHash = prefs.getString("last_notified_apk_hash", null)
         if (lastNotifiedHash == info.apkHash) return Result.success()
 
-        UpdateNotification.show(applicationContext, info)
+        UpdateNotification.show(applicationContext)
         prefs.edit().putString("last_notified_apk_hash", info.apkHash).apply()
 
         return Result.success()

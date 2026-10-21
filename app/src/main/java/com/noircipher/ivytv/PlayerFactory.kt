@@ -7,12 +7,6 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import coil3.ImageLoader
-import coil3.disk.DiskCache
-import coil3.memory.MemoryCache
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import coil3.request.crossfade
-import okio.Path.Companion.toOkioPath
 
 /**
  * Tuned for live IPTV.
@@ -47,26 +41,6 @@ fun buildPlayer(ctx: Context): ExoPlayer {
         .setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(base))
         .build()
 }
-
-/**
- * Logos: 15% RAM cache + 64 MB disk cache, loaded through the shared OkHttp stack.
- *
- * Note: Coil 3 does not expose a builder-level `crossfade(...)` or
- * `allowHardware(...)` — those are per-request options. The ImageLoader here
- * only sets up caches and the network fetcher; the per-request options live in
- * [ChannelCard] (see TvNavigationUi.kt).
- */
-fun buildImageLoader(ctx: Context): ImageLoader = ImageLoader.Builder(ctx)
-    .memoryCache { MemoryCache.Builder().maxSizePercent(ctx, 0.15).build() }
-    .diskCache {
-        DiskCache.Builder()
-            .directory(ctx.cacheDir.resolve("logos").toOkioPath())
-            .maxSizeBytes(64L * 1024 * 1024)
-            .build()
-    }
-    .components { add(OkHttpNetworkFetcherFactory(callFactory = { Net.logoClient })) }
-    .build()
-
 
 /**
  * One spare, fully built ExoPlayer kept ready so the first channel never waits for player construction

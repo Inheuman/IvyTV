@@ -23,13 +23,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -95,8 +92,6 @@ fun PlayerControlsOverlay(
     onPlayPauseClick: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onGoLive: () -> Unit,
-    /** Extra controls for media played from external storage. null (IPTV) = none of them are shown. */
-    offline: OfflineControls? = null,
 ) {
     val playPauseFocus = remember { FocusRequester() }
 
@@ -153,7 +148,7 @@ fun PlayerControlsOverlay(
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(
-                        Icons.Default.ArrowBack,
+                        Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back to navigation",
                         tint = Color.White,
                         modifier = Modifier.size(22.dp),
@@ -161,57 +156,23 @@ fun PlayerControlsOverlay(
                 }
             }
 
-            if (offline == null) {
-                PlayPauseButton(
-                    paused = paused,
-                    onClick = onPlayPauseClick,
-                    focus = playPauseFocus,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            } else {
-                // Offline media: previous / back 10 s / play / forward 10 s / next around the play button.
-                Row(
-                    Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TransportButton("⏮", "Previous", offline.hasPrev, offline.onPrev)
-                    TransportButton("−10", "Back 10 seconds", true, offline.onRewind)
-                    PlayPauseButton(paused = paused, onClick = onPlayPauseClick, focus = playPauseFocus)
-                    TransportButton("+10", "Forward 10 seconds", true, offline.onForward)
-                    TransportButton("⏭", "Next", offline.hasNext, offline.onNext)
-                }
-                Text(
-                    offline.title,
-                    color = Color.White,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 34.dp, start = 96.dp, end = 96.dp),
-                )
-            }
+            PlayPauseButton(
+                paused = paused,
+                onClick = onPlayPauseClick,
+                focus = playPauseFocus,
+                modifier = Modifier.align(Alignment.Center),
+            )
 
-            Column(
-                Modifier
+            SeekSection(
+                progress = progress,
+                onSeekTo = onSeekTo,
+                onTogglePlay = onPlayPauseClick,
+                onGoLive = onGoLive,
+                modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(start = SAFE_H, end = SAFE_H, bottom = SAFE_BOTTOM),
-            ) {
-                if (offline != null) {
-                    OfflineOptionsRow(offline.options)
-                    Spacer(Modifier.height(10.dp))
-                }
-                SeekSection(
-                    progress = progress,
-                    onSeekTo = onSeekTo,
-                    onTogglePlay = onPlayPauseClick,
-                    onGoLive = onGoLive,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            )
         }
     }
 }
@@ -370,21 +331,6 @@ private fun LiveChip(atLive: Boolean, onClick: (() -> Unit)?) {
     }
 }
 
-/** One option chip in the offline controls (speed, audio, subtitles, ...). */
-class OfflineOption(val label: String, val value: String, val onClick: () -> Unit)
-
-/** Everything the offline (external storage) controls need. Passed only by the USB player. */
-class OfflineControls(
-    val title: String,
-    val hasPrev: Boolean,
-    val hasNext: Boolean,
-    val onPrev: () -> Unit,
-    val onNext: () -> Unit,
-    val onRewind: () -> Unit,
-    val onForward: () -> Unit,
-    val options: List<OfflineOption>,
-)
-
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun PlayPauseButton(
@@ -418,59 +364,6 @@ private fun PlayPauseButton(
                 ) {
                     Box(Modifier.width(8.dp).height(32.dp).background(Color.White, RoundedCornerShape(2.dp)))
                     Box(Modifier.width(8.dp).height(32.dp).background(Color.White, RoundedCornerShape(2.dp)))
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun TransportButton(glyph: String, description: String, enabled: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = { if (enabled) onClick() },
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = focusRingColors(container = Color(0xAA000000)),
-        border = focusRingBorder(RoundedCornerShape(50)),
-        modifier = Modifier.size(52.dp),
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                glyph,
-                color = if (enabled) Color.White else Color(0x66FFFFFF),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun OfflineOptionsRow(options: List<OfflineOption>) {
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        items(options) { o ->
-            val shape = RoundedCornerShape(50)
-            Surface(
-                onClick = o.onClick,
-                shape = ClickableSurfaceDefaults.shape(shape),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-                colors = focusRingColors(container = Color(0xAA000000)),
-                border = focusRingBorder(shape),
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(o.label, color = Color(0xFFCCCCCC), fontSize = 14.sp)
-                    if (o.value.isNotEmpty()) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(o.value, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    }
                 }
             }
         }

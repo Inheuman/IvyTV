@@ -32,13 +32,3 @@
 # ---- Coil 3 finds its network fetcher and decoders through ServiceLoader ---------------
 -keep class * implements coil3.util.FetcherServiceLoaderTarget { *; }
 -keep class * implements coil3.util.DecoderServiceLoaderTarget { *; }
-
-# =====================================================================================
-# FALLBACK - only if the RELEASE app crashes at start-up (or when playing, or when the
-# daily update check runs) while the debug build works: remove the "#" in front of the
-# three lines below, build again, and send me the crash file. They stop R8 from shrinking
-# those libraries, so the APK gets bigger.
-# =====================================================================================
-# -keep class androidx.media3.** { *; }
-# -keep class coil3.** { *; }
-# -keep class androidx.work.** { *; }

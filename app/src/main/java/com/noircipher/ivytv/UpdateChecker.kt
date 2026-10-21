@@ -100,15 +100,6 @@ object UpdateChecker {
         "unknown"
     }
 
-    /** Reads the installed versionCode (kept for callers that still need it). */
-    fun installedVersionCode(ctx: Context): Long = try {
-        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-        if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode
-        else @Suppress("DEPRECATION") pi.versionCode.toLong()
-    } catch (_: Exception) {
-        0L
-    }
-
     private fun File.sha256(): String {
         val digest = MessageDigest.getInstance("SHA-256")
         inputStream().use { input ->

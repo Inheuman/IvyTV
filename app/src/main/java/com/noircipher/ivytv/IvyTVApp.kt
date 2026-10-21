@@ -28,8 +28,6 @@ class IvyTVApp : Application(), Configuration.Provider {
         } catch (t: Throwable) {
             Log.e("IvyTVApp", "Failed to init image loader", t)
         }
-
-        // scheduleUpdateCheck is now called from AppRoot after the first frame.
     }
 
     override val workManagerConfiguration: Configuration

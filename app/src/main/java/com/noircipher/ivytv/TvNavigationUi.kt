@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -301,8 +300,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     onOpenSearchMode: () -> Unit,
     onDismiss: () -> Unit,
     startOnExit: Boolean = false,
-    usbVolumes: List<UsbVolume> = emptyList(),
-    onOpenUsb: (UsbVolume) -> Unit = {},
 ) {
     // Rows are created already scrolled to the selected item (one item of lead-in, which lands the
     // selection near the pivot), so the rail opens in its final position instead of jumping after a delay.
@@ -719,7 +716,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             railKeys(
                                 bounce = settingsBounce,
                                 focused = focusedSettings,
-                                lastIndex = { 1 + usbVolumes.size }, // Settings, USB drives..., Exit
+                                lastIndex = { 1 }, // Settings, Exit
                                 accelerate = false,
                                 up = ::toPlaylist,
                                 down = { true }, // last pane: swallow Down so focus can't leak out of the rail
@@ -737,24 +734,11 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             .focusProperties { down = FocusRequester.Cancel }
                             .then(edgeLock(first = true, last = false)),
                     )
-                    // One pill per plugged-in USB drive, right next to Settings.
-                    usbVolumes.forEachIndexed { i, v ->
-                        PillTile(
-                            label = v.label,
-                            isSelected = false,
-                            leadingIcon = UsbIcon,
-                            onFocused = { focusedSettings[0] = 1 + i },
-                            onClick = { onOpenUsb(v) },
-                            modifier = Modifier
-                                .widthIn(max = 260.dp)
-                                .focusProperties { down = FocusRequester.Cancel },
-                        )
-                    }
                     PillTile(
                         label = "Exit",
                         isSelected = false,
                         leadingIcon = Icons.AutoMirrored.Filled.ExitToApp,
-                        onFocused = { focusedSettings[0] = 1 + usbVolumes.size },
+                        onFocused = { focusedSettings[0] = 1 },
                         onClick = onOpenExit,
                         modifier = Modifier
                             .focusRequester(exitFocus)
@@ -894,7 +878,6 @@ private fun ChannelCard(
                 if (logoRequest != null) {
                     AsyncImage(
                         model = logoRequest,
-                        imageLoader = AppImageLoader.instance,
                         contentDescription = channel.name,
                         contentScale = ContentScale.Fit,
                         onSuccess = { logoLoaded = true },

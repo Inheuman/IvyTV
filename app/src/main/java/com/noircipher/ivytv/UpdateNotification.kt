@@ -14,7 +14,7 @@ object UpdateNotification {
     private const val CHANNEL_ID = "ivytv_updates"
     private const val NOTIFICATION_ID = 1001
 
-    fun show(ctx: Context, info: UpdateInfo) {
+    fun show(ctx: Context) {
         ensureChannel(ctx)
 
         val intent = Intent(ctx, MainActivity::class.java).apply {
