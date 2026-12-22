@@ -75,12 +75,14 @@ class Generator {
                 device.executeShellCommand("input keyevent 123 " + "67 ".repeat(140) + "112 ".repeat(40))
                 device.executeShellCommand("input text $url")
                 device.waitForIdle()
-                if (urlFieldHasText(url)) {
+                if (waitForUrlText(url)) {
                     typed = true
                     break
                 }
             }
-            check(typed) { "Could not type the playlist URL. On screen: " + visibleText() }
+            // Unverified typing is not fatal: exact-match queries can miss URL text
+            // that is demonstrably on screen (the 11:47 run threw here while the dump
+            // showed the URL inside the URL field), so let the submit gate decide.
 
             // Submit. ENTER on the focused field triggers its Done action, which adds
             // the playlist. Raw taps on the captured Connect coordinates and a fresh
@@ -93,7 +95,8 @@ class Generator {
                 device.findObject(By.text("Connect"))?.click()
             }
             check(device.wait(Until.gone(By.text("M3U URL")), 30_000)) {
-                "Playlist did not load. On screen: " + visibleText()
+                (if (typed) "Playlist did not load" else "Typing was never verified and the form did not close") +
+                    ". On screen: " + visibleText()
             }
         } finally {
             imes.forEach { device.executeShellCommand("ime enable $it") }
@@ -117,11 +120,28 @@ class Generator {
         return plans
     }
 
-    /** True when a node showing exactly [url] sits below the "M3U URL" label, i.e. inside the URL field. */
+    /** Briefly polls for the URL text: the accessibility tree lags a moment behind typing. */
+    private fun MacrobenchmarkScope.waitForUrlText(url: String): Boolean {
+        repeat(8) {
+            if (urlFieldHasText(url)) return true
+            Thread.sleep(500)
+        }
+        return urlFieldHasText(url)
+    }
+
+    /**
+     * True when a node showing exactly [url] sits below the "M3U URL" label, i.e. inside
+     * the URL field. Deliberately uses the one query mechanism that reliably exposes
+     * Compose text on this emulator — a textStartsWith("") scan compared client-side:
+     * the exact selector (By.text with the 120-char URL) returned no matches even while
+     * the very same scan showed the URL in the field (11:47 run).
+     */
     private fun MacrobenchmarkScope.urlFieldHasText(url: String): Boolean {
-        val label = device.findObject(By.text("M3U URL")) ?: return false
+        val label = device.findObjects(By.textStartsWith("")).firstOrNull { it.text == "M3U URL" }
+            ?: return false
         val labelTop = label.visibleBounds.top
-        return device.findObjects(By.text(url)).any { it.visibleBounds.top > labelTop }
+        return device.findObjects(By.textStartsWith(""))
+            .any { it.visibleBounds.top > labelTop && it.text?.trim() == url }
     }
 
     // On this screen UiAutomator only reliably surfaces the static texts ("Add Link",
