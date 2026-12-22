@@ -34,11 +34,29 @@ class Generator {
     private fun MacrobenchmarkScope.addPlaylistIfNeeded() {
         if (!device.wait(Until.hasObject(By.text("M3U URL")), 5_000)) return
         val url = requireNotNull(InstrumentationRegistry.getArguments().getString("playlist"))
-        device.findObjects(By.clazz("android.widget.EditText"))[1].text = url
-        device.waitForIdle()
-        device.findObject(By.text("Connect")).click()
-        check(device.wait(Until.gone(By.text("M3U URL")), 30_000)) { "Playlist did not load" }
+
+        // The on-screen keyboard covers the URL field, so switch it off while filling in the form.
+        device.executeShellCommand("ime list -s").lines().filter { it.isNotBlank() }
+            .forEach { device.executeShellCommand("ime disable ${it.trim()}") }
+        try {
+            val field = checkNotNull(device.wait(Until.findObject(By.text("https://...")), 10_000)) {
+                "URL field not visible. On screen: " + visibleText()
+            }
+            field.click()
+            device.waitForIdle()
+            device.executeShellCommand("input text $url")
+            check(device.wait(Until.hasObject(By.text(url)), 5_000)) { "URL not typed. On screen: " + visibleText() }
+            device.findObject(By.text("Connect")).click()
+            check(device.wait(Until.gone(By.text("M3U URL")), 30_000)) {
+                "Playlist did not load. On screen: " + visibleText()
+            }
+        } finally {
+            device.executeShellCommand("ime reset")
+        }
     }
+
+    private fun MacrobenchmarkScope.visibleText() =
+        device.findObjects(By.textStartsWith("")).joinToString(" | ") { it.text.orEmpty() }
 
     private fun MacrobenchmarkScope.press(vararg keys: Int) = keys.forEach {
         device.pressKeyCode(it)
