@@ -17,7 +17,7 @@ val appVersionName: String = run {
     }
 }
 
-val appVersionCode: Int = run {
+val fileVersionCode: Int = run {
     val propsFile = rootProject.file("version.properties")
     if (!propsFile.exists()) {
         1
@@ -28,9 +28,16 @@ val appVersionCode: Int = run {
     }
 }
 
+// Every GitHub build gets a higher number than the last, so it installs as an update.
+val appVersionCode: Int = maxOf(fileVersionCode, (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0) + 1)
+
 android {
     namespace = "com.noircipher.ivytv"
-    compileSdk = libs.versions.compileSdk.get().toInt()
+    // Compose 1.13 needs API 37.1.
+    compileSdk {
+        version = release(libs.versions.compileSdk.get().toInt()) { minorApiLevel = 1 }
+    }
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "com.noircipher.ivytv"

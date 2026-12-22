@@ -46,41 +46,26 @@ fun buildPlayer(ctx: Context): ExoPlayer {
  * One spare, fully built ExoPlayer kept ready so the first channel never waits for player construction
  * (renderers, audio sink, playback thread), plus a one-off codec-list query that otherwise lands on the
  * first zap. All access is on the main thread.
- *
- * The spare is only handed out if the settings that shape a player are unchanged since it was built;
- * otherwise it is released and a fresh one is built, so Settings changes still apply.
  */
 object PlayerPool {
     private var spare: ExoPlayer? = null
-    private var spareSignature = 0
     private var spareEq: EqualizerProcessor? = null
     private var warmQueued = false
 
-    private fun signature(): Int = AppAdvanced.effectiveDecoder
-
-    /** Returns a player built with the current settings — the spare when it is still valid. */
+    /** Returns the spare player if there is one, otherwise builds one. */
     fun take(ctx: Context): ExoPlayer {
         val app = ctx.applicationContext
         val s = spare
         spare = null
-        val player = if (s != null && spareSignature == signature()) {
+        val player = if (s != null) {
             // The spare's equalizer must be the one that receives live EQ changes from now on.
             AppEqualizer.setCurrent(spareEq)
             s
         } else {
-            s?.release()
             buildPlayer(app)
         }
         scheduleWarm(app)
         return player
-    }
-
-    /** Drops the spare (a setting that shapes the player changed). */
-    fun invalidate() {
-        if (AppEqualizer.processor() === spareEq) AppEqualizer.setCurrent(null)
-        spare?.release()
-        spare = null
-        spareEq = null
     }
 
     /** Builds the spare once the main thread is idle, so it never competes with the first frame. */
@@ -95,7 +80,6 @@ object PlayerPool {
                 val playing = AppEqualizer.processor()
                 runCatching {
                     spare = buildPlayer(app)
-                    spareSignature = signature()
                     spareEq = AppEqualizer.processor()
                 }
                 AppEqualizer.setCurrent(playing)

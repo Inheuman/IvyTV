@@ -90,6 +90,7 @@ fun PlayerControlsOverlay(
     progress: PlaybackProgress,
     onBackClick: () -> Unit,
     onPlayPauseClick: () -> Unit,
+    onTracksClick: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onGoLive: () -> Unit,
 ) {
@@ -154,6 +155,24 @@ fun PlayerControlsOverlay(
                         modifier = Modifier.size(22.dp),
                     )
                 }
+            }
+
+            Surface(
+                onClick = onTracksClick,
+                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                colors = focusRingColors(container = Color(0xCC1C1C1C)),
+                border = focusRingBorder(RoundedCornerShape(50)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(24.dp),
+            ) {
+                Text(
+                    "Audio & subtitles",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                )
             }
 
             PlayPauseButton(

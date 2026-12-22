@@ -272,7 +272,7 @@ fun EqualizerView(
             fontSize = 13.sp,
             modifier = Modifier.padding(start = 12.dp, bottom = 6.dp)
         )
-        Row2("Equalizer: ${if (eqOn) "ON" else "OFF"}", false, null, autoFocus = true) { onToggle() }
+        Row2("Equalizer: ${if (eqOn) "ON" else "OFF"}", false, autoFocus = true) { onToggle() }
         Spacer(Modifier.height(8.dp))
 
         // Single scrollable row of 20 bands, each 84dp wide. The trailing
@@ -310,11 +310,11 @@ fun EqualizerView(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             EQ_PRESETS.forEach { (name, values) ->
                 Box(Modifier.weight(1f)) {
-                    Row2(name, values.contentEquals(gains), null) { onGains(values.copyOf()) }
+                    Row2(name, values.contentEquals(gains)) { onGains(values.copyOf()) }
                 }
             }
         }
-        Row2("Back", false, null) { onBack() }
+        Row2("Back", false) { onBack() }
     }
 }
 

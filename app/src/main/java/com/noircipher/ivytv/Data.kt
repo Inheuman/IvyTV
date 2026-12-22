@@ -3,6 +3,7 @@ package com.noircipher.ivytv
 import android.content.SharedPreferences
 import androidx.compose.runtime.Immutable
 import java.io.File
+import java.io.IOException
 
 @Immutable
 data class Channel(val name: String, val url: String, val group: String, val logo: String?)
@@ -10,91 +11,38 @@ data class Channel(val name: String, val url: String, val group: String, val log
 @Immutable
 data class Playlist(val name: String, val url: String)
 
-/** Reads an M3U playlist into channels (duplicate stream links are dropped). */
+/** Reads an M3U playlist into channels (duplicate stream links are dropped). The reading is done in Rust. */
 object M3u {
 
-    private val attr = Regex("""([\w-]+)="([^"]*)"""")
+    init { System.loadLibrary("ivytv_core") }
 
-    /** URL schemes we consider valid stream URLs. */
-    private val URL_SCHEMES = listOf(
-        "http://", "https://",
-        "rtsp://", "rtmp://", "rtmps://",
-        "udp://", "rtp://", "rtp+udp://",
-        "mms://", "mmsh://",
-        "file://"
-    )
+    @JvmStatic private external fun nativeParse(path: ByteArray): ByteArray?
 
-    /** Streams the file line-by-line so a large playlist never loads fully into memory. */
-    fun parseFile(file: File): List<Channel> =
-        file.bufferedReader().use { reader -> parse(reader.lineSequence()) }
+    fun parseFile(file: File): List<Channel> {
+        val data = nativeParse(file.absolutePath.toByteArray())
+            ?: throw IOException("Could not read the playlist file")
 
-    /** Convenience for callers that already have the text in memory. */
-    fun parse(text: String): List<Channel> = parse(text.lineSequence())
-
-    /**
-     * Streams lines and yields one [Channel] per URL. Holds at most one pending
-     * [Channel]'s metadata in memory at a time, so it stays efficient on very
-     * large playlists.
-     */
-    private fun parse(lines: Sequence<String>): List<Channel> {
-        val out = ArrayList<Channel>(1024)
-
-        // Metadata collected from the most recent #EXTINF (and possibly a follow-up
-        // #EXTGRP), waiting for the URL line that will complete the entry.
-        var pendingName: String? = null
-        var pendingGroup: String? = null
-        var pendingLogo: String? = null
-        var pendingExtGrp: String? = null
-
-        for (raw in lines) {
-            val line = raw.trim()
-            if (line.isEmpty()) continue
-
-            when {
-                // File header — nothing to collect.
-                line.startsWith("#EXTM3U") -> Unit
-
-                // Main channel metadata line.
-                line.startsWith("#EXTINF") -> {
-                    val a = attr.findAll(line).associate {
-                        it.groupValues[1].lowercase() to it.groupValues[2]
-                    }
-                    pendingName = line.substringAfterLast(",").trim().ifEmpty { null }
-                    pendingGroup = a["group-title"]?.ifBlank { null }
-                    pendingLogo = a["tvg-logo"]?.ifBlank { null }
-                }
-
-                // Alternative group directive that appears on its own line.
-                line.startsWith("#EXTGRP:") -> {
-                    pendingExtGrp = line.substringAfter(":").trim().ifBlank { null }
-                }
-
-                // Any other directive — ignore.
-                line.startsWith("#") -> Unit
-
-                // Stream URL — completes the entry.
-                isStreamUrl(line) -> {
-                    if (pendingName != null) {
-                        out += Channel(
-                            name = pendingName,
-                            url = line,
-                            group = pendingGroup ?: pendingExtGrp ?: "Other",
-                            logo = pendingLogo
-                        )
-                    }
-                    pendingName = null
-                    pendingGroup = null
-                    pendingLogo = null
-                    pendingExtGrp = null
-                }
-            }
+        // The data is name, url, group, logo for every channel, each ending in a zero byte.
+        var start = 0
+        fun next(): String {
+            var end = start
+            while (data[end] != 0.toByte()) end++
+            val text = String(data, start, end - start)
+            start = end + 1
+            return text
         }
 
-        return out.distinctBy { it.url }
+        val groups = HashMap<String, String>() // one shared copy of each group name
+        val out = ArrayList<Channel>(1024)
+        while (start < data.size) {
+            val name = next()
+            val url = next()
+            val group = next().let { groups.getOrPut(it) { it } }
+            val logo = next().ifEmpty { null }
+            out += Channel(name, url, group, logo)
+        }
+        return out
     }
-
-    private fun isStreamUrl(line: String): Boolean =
-        URL_SCHEMES.any { line.startsWith(it, ignoreCase = true) }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -164,15 +112,13 @@ fun matchScore(name: String, query: String): Int {
 /**
  * The channels of a list.
  *
- * "All", "Favorites", "Recent" and "Search" are built in; any other name is a playlist group.
- * Search uses [matchScore] to rank results — the best match comes first.
+ * "All", "Favorites" and "Recent" are built in; any other name is a playlist group.
  * [favs] is the set of favourite channel URLs; it's used by the "Favorites" branch.
  */
 fun filterChannels(
     g: String,
     channels: List<Channel>,
     recent: List<String>,
-    q: String,
     favs: Set<String> = emptySet()
 ): List<Channel> = when (g) {
     "All" -> channels
@@ -180,20 +126,6 @@ fun filterChannels(
     "Recent" -> {
         val byUrl = channels.associateBy { it.url }
         recent.mapNotNull { byUrl[it] }
-    }
-    "Search" -> {
-        if (q.isBlank()) emptyList() else {
-            channels
-                .asSequence()
-                .mapNotNull { ch ->
-                    val s = matchScore(ch.name, q)
-                    if (s > 0) ch to s else null
-                }
-                .sortedByDescending { it.second }
-                .take(300)
-                .map { it.first }
-                .toList()
-        }
     }
     else -> channels.filter { it.group == g }
 }

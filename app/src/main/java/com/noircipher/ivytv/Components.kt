@@ -45,11 +45,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -58,21 +56,16 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
 
 object Design {
     val Corner = 8.dp
     val PadH = 12.dp
     val PadV = 8.dp
     val RowGap = 2.dp
-    val LogoSize = 36.dp
-    val ChannelNumberWidth = 48.dp
 }
 
 private val FocusBg = Color(0xFF333333)
 private val SelectedBg = Color(0xFF1C1C1C)
-private val ChannelNumberColor = Color(0xFFAAAAAA)
 private val RowBorderStroke = BorderStroke(2.dp, Color.White)
 
 suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
@@ -85,20 +78,11 @@ suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun Row2(
-    label: String, selected: Boolean, logo: String?, onLong: (() -> Unit)? = null,
-    autoFocus: Boolean = false, onFocus: (() -> Unit)? = null, focusRequester: FocusRequester? = null,
-    channelNumber: Int? = null,
+    label: String, selected: Boolean, autoFocus: Boolean = false,
     onClick: () -> Unit
 ) {
-    val own = remember { FocusRequester() }
-    val fr = focusRequester ?: own
+    val fr = remember { FocusRequester() }
     if (autoFocus) LaunchedEffect(Unit) { fr.requestWhenReady() }
-
-    var focused by remember { mutableStateOf(false) }
-
-    LaunchedEffect(focused) {
-        if (focused) onFocus?.invoke()
-    }
 
     val shape = remember { RoundedCornerShape(Design.Corner) }
     val colors = ClickableSurfaceDefaults.colors(
@@ -114,27 +98,13 @@ fun Row2(
         )
     )
 
-    val ctx = LocalContext.current
-    val density = LocalDensity.current
-    val logoSizePx = with(density) { Design.LogoSize.roundToPx() }
-    val logoRequest: ImageRequest? = if (logo == null) {
-        null
-    } else {
-        ImageRequest.Builder(ctx)
-            .data(logo)
-            .size(logoSizePx, logoSizePx)
-            .build()
-    }
-
     Surface(
         onClick = onClick,
-        onLongClick = onLong,
         colors = colors,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         border = border,
         modifier = Modifier
-            .onFocusChanged { focused = it.isFocused }
             .focusRequester(fr)
             .fillMaxWidth()
             .padding(vertical = Design.RowGap)
@@ -143,22 +113,6 @@ fun Row2(
             Modifier.padding(horizontal = Design.PadH, vertical = Design.PadV),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (channelNumber != null) {
-                Text(
-                    "$channelNumber",
-                    fontSize = 14.sp,
-                    color = ChannelNumberColor,
-                    maxLines = 1,
-                    modifier = Modifier.width(Design.ChannelNumberWidth)
-                )
-            }
-            if (logoRequest != null) {
-                AsyncImage(
-                    model = logoRequest,
-                    contentDescription = null,
-                    modifier = Modifier.size(Design.LogoSize).padding(end = 8.dp)
-                )
-            }
             Text(label, maxLines = 1)
         }
     }

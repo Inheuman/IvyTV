@@ -12,19 +12,19 @@ class FilterChannelsTest {
     private val all = listOf(a, b, c)
 
     @Test fun allReturnsEverything() =
-        assertEquals(all, filterChannels("All", all, emptyList(), ""))
+        assertEquals(all, filterChannels("All", all, emptyList()))
 
     @Test fun favoritesKeepsOnlyFavourites() =
-        assertEquals(listOf(b), filterChannels("Favorites", all, emptyList(), "", setOf("u/b")))
+        assertEquals(listOf(b), filterChannels("Favorites", all, emptyList(), setOf("u/b")))
 
     @Test fun recentFollowsRecentOrderAndSkipsMissing() =
-        assertEquals(listOf(c, a), filterChannels("Recent", all, listOf("u/c", "gone", "u/a"), ""))
+        assertEquals(listOf(c, a), filterChannels("Recent", all, listOf("u/c", "gone", "u/a")))
 
     @Test fun playlistGroupFiltersByGroup() =
-        assertEquals(listOf(a, c), filterChannels("News", all, emptyList(), ""))
+        assertEquals(listOf(a, c), filterChannels("News", all, emptyList()))
 
     @Test fun unknownGroupIsEmpty() =
-        assertTrue(filterChannels("Gone", all, emptyList(), "").isEmpty())
+        assertTrue(filterChannels("Gone", all, emptyList()).isEmpty())
 }
 
 class MatchScoreTest {

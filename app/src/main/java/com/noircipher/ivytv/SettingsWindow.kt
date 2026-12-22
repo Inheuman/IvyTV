@@ -56,15 +56,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val DECODER_NAMES = listOf("Automatic", "Hardware first", "Software first")
 private val SECTIONS = listOf("Playlist", "General", "Advanced", "About")
 
 @Composable
 fun SettingsWindow(
     prefs: SharedPreferences, playlists: List<Playlist>, active: Int, confirm: Int?,
     onRefresh: suspend () -> Boolean, onEdit: () -> Unit, onAskRemove: (Int) -> Unit,
-    onCancel: () -> Unit, onConfirm: (Int) -> Unit,
-    onPlayerSettingsChanged: () -> Unit
+    onCancel: () -> Unit, onConfirm: (Int) -> Unit
 ) {
     val ctx = LocalContext.current
     val target = confirm?.let { playlists.getOrNull(it) }
@@ -72,7 +70,6 @@ fun SettingsWindow(
     var advanced by remember { mutableStateOf(prefs.getBoolean("adv_features", false)) }
     var eqOn by remember { mutableStateOf(prefs.getBoolean("eq_on", false)) }
     var gains by remember { mutableStateOf(parseGains(prefs.getString("eq_gains2", null))) }
-    var decoder by remember { mutableIntStateOf(prefs.getInt("decoder_mode", 0).coerceIn(0, 2)) }
     var delayMs by remember { mutableIntStateOf(prefs.getInt("audio_delay_ms", 0).coerceIn(-500, 500)) }
     var bootOn by remember { mutableStateOf(prefs.getBoolean("start_on_boot", false)) }
     var overlayOk by remember { mutableStateOf(canOverlay(ctx)) }
@@ -84,14 +81,11 @@ fun SettingsWindow(
         prefs.edit()
             .putBoolean("adv_features", advanced).putBoolean("eq_on", eqOn)
             .putString("eq_gains2", formatGains(gains))
-            .putInt("decoder_mode", decoder).putInt("audio_delay_ms", delayMs)
+            .putInt("audio_delay_ms", delayMs)
             .apply()
         AppEqualizer.update(advanced && eqOn, gains)
-        val beforeDecoder = AppAdvanced.effectiveDecoder
         AppAdvanced.enabled = advanced
-        AppAdvanced.decoderMode = decoder
         AppAdvanced.audioDelayMs = delayMs
-        if (AppAdvanced.effectiveDecoder != beforeDecoder) onPlayerSettingsChanged()
     }
 
     DisposableEffect(ctx) {
@@ -200,7 +194,6 @@ fun SettingsWindow(
                         "Advanced" -> AdvancedSection(
                             advanced = advanced,
                             eqOn = eqOn,
-                            decoder = decoder,
                             delayMs = delayMs,
                             onToggleAdvanced = {
                                 advanced = !advanced
@@ -208,7 +201,6 @@ fun SettingsWindow(
                                 save()
                             },
                             onOpenEq = { page = "eq" },
-                            onDecoderCycle = { decoder = (decoder + 1) % 3; save() },
                             onDelayStep = { d -> delayMs = (delayMs + d * 10).coerceIn(-500, 500); save() },
                             onDelayReset = { delayMs = 0; save() }
                         )
@@ -300,14 +292,14 @@ private fun PlaylistSection(
     Text(name, fontSize = 16.sp, modifier = Modifier.padding(vertical = 4.dp), color = Color(0xFFCCCCCC))
     status?.let { Hint(it) }
     Spacer(Modifier.height(12.dp))
-    Row2("Refresh playlist now    ▶", false, null, autoFocus = focusFirst) {
+    Row2("Refresh playlist now    ▶", false, autoFocus = focusFirst) {
         scope.launch {
             status = "Refreshing…"
             status = if (onRefresh()) "Playlist updated" else "Couldn't refresh - using the saved copy"
         }
     }
-    Row2("Edit playlist link    ▶", false, null) { onEdit() }
-    Row2("Remove this playlist…    ▶", false, null) { onRemove() }
+    Row2("Edit playlist link    ▶", false) { onEdit() }
+    Row2("Remove this playlist…    ▶", false) { onRemove() }
 }
 
 @Composable
@@ -317,7 +309,7 @@ private fun GeneralSection(
     SectionTitle("Startup")
     Row2(
         "Start last channel when TV turns on    [ ${if (bootOn) "ON" else "OFF"} ]",
-        false, null, autoFocus = true
+        false, autoFocus = true
     ) { onToggleBoot() }
     if (bootOn) {
         Hint(
@@ -329,29 +321,28 @@ private fun GeneralSection(
 
 @Composable
 private fun AdvancedSection(
-    advanced: Boolean, eqOn: Boolean, decoder: Int, delayMs: Int,
+    advanced: Boolean, eqOn: Boolean, delayMs: Int,
     onToggleAdvanced: () -> Unit, onOpenEq: () -> Unit,
-    onDecoderCycle: () -> Unit, onDelayStep: (Int) -> Unit, onDelayReset: () -> Unit
+    onDelayStep: (Int) -> Unit, onDelayReset: () -> Unit
 ) {
     SectionTitle("Advanced")
     Row2(
         "Advanced features    [ ${if (advanced) "ON" else "OFF"} ]",
-        false, null, autoFocus = true
+        false, autoFocus = true
     ) { onToggleAdvanced() }
     if (advanced) {
         Spacer(Modifier.height(12.dp))
-        Row2("Equalizer (${if (eqOn) "on" else "off"})…    ▶", false, null) { onOpenEq() }
+        Row2("Equalizer (${if (eqOn) "on" else "off"})…    ▶", false) { onOpenEq() }
         AdjustRow(
             "◀  Audio sync delay: ${if (delayMs > 0) "+$delayMs" else "$delayMs"} ms  ▶",
             onStep = onDelayStep,
             onReset = onDelayReset
         )
-        Row2("Video decoder    < ${DECODER_NAMES[decoder]} >", false, null) { onDecoderCycle() }
         Spacer(Modifier.height(4.dp))
         Hint("Audio delay: ◀ ▶ changes it in 10 ms steps, OK resets.")
     } else {
         Spacer(Modifier.height(4.dp))
-        Hint("Turn on Advanced features to access the equalizer, audio sync delay and decoder options.")
+        Hint("Turn on Advanced features to access the equalizer, and audio sync delay.")
     }
 }
 
@@ -381,7 +372,7 @@ private fun AboutSection(autoFocusFirst: Boolean) {
     Spacer(Modifier.height(16.dp))
 
     if (pendingApk != null) {
-        Row2("Install update    ▶", false, null, autoFocus = autoFocusFirst) {
+        Row2("Install update    ▶", false, autoFocus = autoFocusFirst) {
             try {
                 UpdateChecker.installApk(ctx, pendingApk!!)
             } catch (t: Throwable) {
@@ -389,7 +380,7 @@ private fun AboutSection(autoFocusFirst: Boolean) {
             }
         }
     } else {
-        Row2("Check for updates    ▶", false, null, autoFocus = autoFocusFirst) {
+        Row2("Check for updates    ▶", false, autoFocus = autoFocusFirst) {
             scope.launch {
                 status = "Checking…"
                 val info = UpdateChecker.check(ctx)
@@ -424,8 +415,8 @@ private fun RemoveConfirm(name: String, onCancel: () -> Unit, onRemove: () -> Un
             Spacer(Modifier.height(8.dp))
             Text("Only the playlist link for \"$name\" is removed from the app.", color = Color(0xFFAAAAAA), fontSize = 15.sp)
             Spacer(Modifier.height(24.dp))
-            Row2("Cancel", false, null, autoFocus = true) { if (armed) onCancel() }
-            Row2("Remove", false, null) { if (armed) onRemove() }
+            Row2("Cancel", false, autoFocus = true) { if (armed) onCancel() }
+            Row2("Remove", false) { if (armed) onRemove() }
         }
     }
 }

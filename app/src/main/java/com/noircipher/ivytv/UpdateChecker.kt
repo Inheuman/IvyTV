@@ -17,10 +17,6 @@ import java.security.MessageDigest
  * the notification UI. The [downloadedApk] file is what gets installed.
  */
 data class UpdateInfo(
-    val version: String,
-    val tagName: String,
-    val changelog: String,
-    val downloadUrl: String,
     val downloadedApk: File,
     val apkHash: String,
 )
@@ -57,10 +53,6 @@ object UpdateChecker {
             }
 
             UpdateInfo(
-                version = "latest",
-                tagName = "latest",
-                changelog = "",
-                downloadUrl = apkUrl,
                 downloadedApk = apkFile,
                 apkHash = remoteHash,
             )

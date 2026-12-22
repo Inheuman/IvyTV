@@ -120,7 +120,14 @@ fun App(deepLink: String? = null) {
     }
 
     fun remove(i: Int) {
+        val gone = playlists[i].url
         val l = playlists.toMutableList().also { it.removeAt(i) }
+        // Delete its saved copy too, unless another playlist uses the same link.
+        if (l.none { it.url == gone }) {
+            File(ctx.filesDir, "pl_${gone.hashCode()}.m3u").delete()
+            PlaylistDb.get(ctx).delete(gone)
+            cache.remove(gone)
+        }
         commit(l, if (active > i) active - 1 else if (active == i) 0 else active)
     }
 
@@ -134,6 +141,7 @@ fun App(deepLink: String? = null) {
             prefs.getString("ctx_$oh", null)?.let { e.putString("ctx_$nh", it) }
             e.remove("lasturl_$oh").remove("ctx_$oh").remove("fetched_$oh").apply()
             File(ctx.filesDir, "pl_$oh.m3u").delete()
+            PlaylistDb.get(ctx).delete(old.url)
             cache.remove(old.url)
         }
         commit(playlists.toMutableList().also { it[i] = Playlist(newName.ifBlank { old.name }, newUrl) }, active)
@@ -161,7 +169,7 @@ fun App(deepLink: String? = null) {
             val list = loadChannels(ctx, prefs, url, force = reload > 0)
             if (list.isEmpty()) error = "No channels found in playlist" else { cache[url] = list; channels = list }
         } catch (e: Exception) {
-            error = e.message ?: "Could not load playlist"
+            error = certificateMessage(e) ?: e.message ?: "Could not load playlist"
         }
         loading = false
     }
@@ -471,10 +479,10 @@ fun StatusScreen(
                 Text(error ?: "Nothing to show", fontSize = 20.sp, color = Color.White)
                 Spacer(Modifier.height(24.dp))
                 Column(Modifier.width(320.dp)) {
-                    Row2("Retry", false, null) { onRetry() }
-                    Row2("Add playlist", false, null) { onAdd() }
-                    Row2("Edit playlist link", false, null) { onEdit() }
-                    Row2("Remove this playlist", false, null) { onRemove() }
+                    Row2("Retry", false) { onRetry() }
+                    Row2("Add playlist", false) { onAdd() }
+                    Row2("Edit playlist link", false) { onEdit() }
+                    Row2("Remove this playlist", false) { onRemove() }
                 }
             }
         }

@@ -34,6 +34,11 @@ object Net {
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        .addInterceptor { chain ->
+            val request = chain.request().newBuilder()
+            StreamHeaders.current.forEach { (name, value) -> request.header(name, value) }
+            chain.proceed(request.build())
+        }
         .build()
 
     /** Logos are cached for a week even when the host sends no-cache headers. */
@@ -64,6 +69,12 @@ object Net {
     }
 }
 
+/** The saved channels from the database, or read from [file] and then saved. */
+private fun savedChannels(db: PlaylistDb, url: String, file: File): List<Channel> {
+    db.await()
+    return db.read(url) ?: M3u.parseFile(file).also { db.save(url, it) }
+}
+
 /**
  * Uses the saved copy while it is under 6 hours old; otherwise downloads again
  * (falls back to the saved copy offline).
@@ -78,8 +89,10 @@ suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, fo
         val key = "fetched_${url.hashCode()}"
         val fresh = file.exists() && System.currentTimeMillis() - prefs.getLong(key, 0L) < SIX_HOURS
 
+        val db = PlaylistDb.get(ctx)
+
         if (!force && fresh) {
-            return@withContext M3u.parseFile(file)
+            return@withContext savedChannels(db, url, file)
         }
 
         try {
@@ -91,14 +104,18 @@ suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, fo
 
             val parsed = M3u.parseFile(temp)
             if (parsed.isNotEmpty()) {
+                // Clear the old rows first, so they can never be shown in place of the new file.
+                db.delete(url)
+                db.await()
                 if (file.exists()) file.delete()
                 temp.renameTo(file)
+                db.save(url, parsed)
                 prefs.edit().putLong(key, System.currentTimeMillis()).apply()
             } else {
                 temp.delete()
             }
             parsed
         } catch (e: Exception) {
-            if (file.exists()) M3u.parseFile(file) else throw e
+            if (file.exists()) savedChannels(db, url, file) else throw e
         }
     }

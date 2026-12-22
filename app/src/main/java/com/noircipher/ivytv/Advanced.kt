@@ -16,28 +16,20 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 
 object AppAdvanced {
     @Volatile var enabled = false
-    @Volatile var decoderMode = 0        // 0 = automatic, 1 = hardware first, 2 = software first
     @Volatile var audioDelayMs = 0       // -500..+500 ms; positive = sound later, negative = sound earlier
 
-    val effectiveDecoder: Int get() = if (enabled) decoderMode else 0
     val effectiveDelayUs: Long get() = if (enabled) audioDelayMs * 1000L else 0L
 
     fun load(p: SharedPreferences) {
         enabled = p.getBoolean("adv_features", false)
-        decoderMode = p.getInt("decoder_mode", 0).coerceIn(0, 2)
         audioDelayMs = p.getInt("audio_delay_ms", 0).coerceIn(-500, 500)
     }
 }
 
-/** Orders the video decoders the player may use. Takes effect whenever a new player is built. */
+/** Always tries the TV's hardware video decoders first. Software ones are only a fallback if hardware fails. */
 val AppDecoderSelector = MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
     val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
-    if (!mimeType.startsWith("video/")) all
-    else when (AppAdvanced.effectiveDecoder) {
-        1 -> all.sortedByDescending { it.hardwareAccelerated }
-        2 -> all.sortedByDescending { it.softwareOnly }
-        else -> all
-    }
+    if (mimeType.startsWith("video/")) all.sortedByDescending { it.hardwareAccelerated } else all
 }
 
 /**

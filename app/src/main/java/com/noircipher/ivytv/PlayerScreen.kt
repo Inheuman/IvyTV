@@ -60,7 +60,7 @@ fun PlayerScreen(
     var navStartOnExit by remember { mutableStateOf(false) }
     var searchModeOpen by rememberSaveable { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
-    var epoch by remember { mutableStateOf(0) }
+    var tracksOpen by remember { mutableStateOf(false) }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var lastInteractionTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -80,7 +80,7 @@ fun PlayerScreen(
     // Key presses only reach the handler below if something in this screen has focus. While no overlay is
     // open and the controls are hidden, nothing else does, so the screen keeps one focus target of its own.
     val root = remember { FocusRequester() }
-    val overlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen
+    val overlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen || tracksOpen
     LaunchedEffect(overlayOpen, controlsVisible) {
         if (!overlayOpen && !controlsVisible) root.requestWhenReady()
     }
@@ -102,7 +102,7 @@ fun PlayerScreen(
         }
     }
 
-    val (player, retries) = rememberAppPlayer(epoch)
+    val (player, retries) = rememberAppPlayer()
     val playerUi = rememberPlayerUiState(player)
     val progress = rememberPlaybackProgress(player, active = showControls)
 
@@ -128,7 +128,7 @@ fun PlayerScreen(
     LaunchedEffect(currentChannel, player) {
         val ch = currentChannel ?: return@LaunchedEffect
         retries[0] = 0
-        val mediaItem = androidx.media3.common.MediaItem.fromUri(ch.url)
+        val mediaItem = androidx.media3.common.MediaItem.fromUri(StreamHeaders.apply(ch.url))
         player.setMediaItem(mediaItem)
         player.prepare()
         player.playWhenReady = true
@@ -175,7 +175,7 @@ fun PlayerScreen(
     val activeGroup = if (group in groupNames) group else "All"
 
     val filteredChannels = remember(activeGroup, channels, recent, favs) {
-        filterChannels(activeGroup, channels, recent, "", favs)
+        filterChannels(activeGroup, channels, recent, favs)
     }
 
     // Built in the background whenever the channel list changes, so opening search never waits on it.
@@ -302,6 +302,10 @@ fun PlayerScreen(
                     navOpen = true
                 },
                 onPlayPauseClick = { togglePlayback() },
+                onTracksClick = {
+                    controlsVisible = false
+                    tracksOpen = true
+                },
                 onSeekTo = { ms ->
                     player.seekTo(ms)
                     lastInteractionTime = System.currentTimeMillis()
@@ -313,6 +317,8 @@ fun PlayerScreen(
                 },
             )
         }
+
+        if (tracksOpen) TrackPicker(player, onClose = { tracksOpen = false })
 
         // Stays composed for the duration of the exit animation; TvNavigationUi animates its own children.
         AnimatedVisibility(
@@ -388,10 +394,6 @@ fun PlayerScreen(
                     confirmRemove = null
                     settingsOpen = false
                     onRemovePlaylist(i)
-                },
-                onPlayerSettingsChanged = {
-                    PlayerPool.invalidate()
-                    epoch++
                 }
             )
         }

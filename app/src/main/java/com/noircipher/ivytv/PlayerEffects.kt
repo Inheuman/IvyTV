@@ -1,5 +1,7 @@
 package com.noircipher.ivytv
 
+import android.widget.Toast
+
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -28,13 +30,12 @@ import kotlinx.coroutines.withContext
  * The player and everything that keeps it healthy: released when replaced,
  * paused while the app is in the background (jumps to live on return), and a
  * dropped stream — or no network yet right after start-up — is retried every
- * 3 s for a minute. [epoch] changes only when a setting needs a fresh player
- * (decoder choice, stream cache) — never on a channel switch, which just swaps the media item.
+ * 3 s, up to 20 times.
  */
 @Composable
-fun rememberAppPlayer(epoch: Int): Pair<ExoPlayer, IntArray> {
+fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
     val ctx = LocalContext.current
-    val player = remember(epoch) { PlayerPool.take(ctx) }
+    val player = remember { PlayerPool.take(ctx) }
     val retries = remember { intArrayOf(0) }
 
     DisposableEffect(player) { onDispose { player.release() } }
@@ -43,9 +44,15 @@ fun rememberAppPlayer(epoch: Int): Pair<ExoPlayer, IntArray> {
         val handler = Handler(Looper.getMainLooper())
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                // A bad certificate will not fix itself, so say why instead of retrying.
+                val certificate = certificateMessage(error)
+                if (certificate != null) {
+                    Toast.makeText(ctx, certificate, Toast.LENGTH_LONG).show()
+                    return
+                }
                 if (retries[0] < 20) {
                     retries[0]++
-                    handler.postDelayed({ player.prepare(); player.play() }, 3000)
+                    handler.postDelayed({ player.prepare() }, 3000)
                 }
             }
 
@@ -68,11 +75,14 @@ fun rememberAppPlayer(epoch: Int): Pair<ExoPlayer, IntArray> {
 
     DisposableEffect(ctx, player) {
         val lifecycle = (ctx as? ComponentActivity)?.lifecycle
+        var resume = true
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                resume = player.playWhenReady
                 player.pause()
-            } else if (event == Lifecycle.Event.ON_START) {
-                player.seekToDefaultPosition()
+            } else if (event == Lifecycle.Event.ON_START && resume) {
+                // Live jumps to the live edge; a movie carries on where it was.
+                if (player.isCurrentMediaItemLive) player.seekToDefaultPosition()
                 player.play()
             }
         }
