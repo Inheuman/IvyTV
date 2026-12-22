@@ -6,6 +6,7 @@ import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Rect
 import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
@@ -20,7 +21,7 @@ class Generator {
         pressHome()
         startActivityAndWait()
         addPlaylistIfNeeded()
-        Thread.sleep(5_000)
+        waitForPlayer()
 
         // Player controls: reveal, move along the buttons, switch channel.
         press(KEYCODE_DPAD_UP, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_LEFT)
@@ -31,42 +32,96 @@ class Generator {
         press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER)
     }
 
+    /** Soft-waits for the channel grid (the built-in "All" chip) after the playlist was added. */
+    private fun MacrobenchmarkScope.waitForPlayer() {
+        device.wait(Until.hasObject(By.text("All")), 45_000)
+        Thread.sleep(2_000)
+    }
+
     private fun MacrobenchmarkScope.addPlaylistIfNeeded() {
         if (!device.wait(Until.hasObject(By.text("M3U URL")), 5_000)) return
         val url = requireNotNull(InstrumentationRegistry.getArguments().getString("playlist"))
 
-        // The on-screen keyboard covers the form, so switch it off while filling it in.
+        // Capture everything the typing and the submit need while the accessibility
+        // tree is still pristine. Once a text field gains input focus, Compose can
+        // drop nodes from the tree on this emulator — that is what silently swallowed
+        // the "Connect" click before (findObject returned null and ?.click() no-oped).
+        val labelBounds = device.findObject(By.text("M3U URL"))?.visibleBounds
+        val urlFieldBounds = device.findObjects(By.clazz("android.widget.EditText"))
+            .maxByOrNull { it.visibleBounds.bottom }?.visibleBounds
+        val connectBounds = device.findObject(By.text("Connect"))?.visibleBounds
+
+        // The on-screen keyboard covers the lower half of the form, so switch every
+        // IME off before typing, and wait until none is left: a lingering keyboard
+        // window eats the injected keys.
         val imes = device.executeShellCommand("ime list -s").lines().map { it.trim() }.filter { it.isNotBlank() }
         imes.forEach { device.executeShellCommand("ime disable $it") }
         try {
-            // The form opens with the Name field focused, so one DPAD_DOWN moves focus to the
-            // URL field. Typing and activating Connect are done with injected key events on
-            // purpose: they do not depend on how the Compose text fields are exposed to
-            // accessibility. The placeholders ("https://...") and the editable texts of these
-            // fields never appeared in the UiAutomator tree on this emulator, which is what
-            // broke the previous By.text("https://...") and By.clazz(EditText) selectors.
-            press(KEYCODE_DPAD_DOWN)
-            device.executeShellCommand("input text $url")
-            device.waitForIdle()
-            press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
-            if (device.wait(Until.gone(By.text("M3U URL")), 30_000)) return
+            for (attempt in 1..5) {
+                if (device.executeShellCommand("ime list -s").lines().none { it.isNotBlank() }) break
+                Thread.sleep(1_000)
+            }
 
-            // Fallback: tap the URL field by geometry (it sits right below the label),
-            // clear whatever was typed, retype, then activate the Connect button.
-            val label = device.findObject(By.text("M3U URL")) ?: return
-            val bounds = label.visibleBounds
-            device.click(bounds.centerX(), bounds.bottom + 40)
-            device.waitForIdle()
-            repeat(30) { device.pressKeyCode(KEYCODE_DEL) }
-            device.executeShellCommand("input text $url")
-            device.waitForIdle()
-            device.findObject(By.text("Connect"))?.click()
+            // Fill the URL field. Typing always lands in the focused field, so never
+            // rely on DPAD navigation here: on this emulator the initial focus does
+            // not reliably leave the Name field, which once typed the URL into the
+            // playlist name. Every plan is followed by a verification that the text
+            // really arrived in the field below the "M3U URL" label.
+            var typed = false
+            for (tap in tapPlans(labelBounds, urlFieldBounds)) {
+                tap()
+                device.waitForIdle()
+                // Park the cursor at the end and wipe any leftovers, then type the link.
+                device.executeShellCommand("input keyevent 123 " + "67 ".repeat(140) + "112 ".repeat(40))
+                device.executeShellCommand("input text $url")
+                device.waitForIdle()
+                if (urlFieldHasText(url)) {
+                    typed = true
+                    break
+                }
+            }
+            check(typed) { "Could not type the playlist URL. On screen: " + visibleText() }
+
+            // Submit. ENTER on the focused field triggers its Done action, which adds
+            // the playlist. Raw taps on the captured Connect coordinates and a fresh
+            // accessibility click are the fallbacks.
+            device.pressKeyCode(KEYCODE_ENTER)
+            if (!device.wait(Until.gone(By.text("M3U URL")), 10_000) && connectBounds != null) {
+                device.executeShellCommand("input tap ${connectBounds.centerX()} ${connectBounds.centerY()}")
+            }
+            if (!device.wait(Until.gone(By.text("M3U URL")), 10_000)) {
+                device.findObject(By.text("Connect"))?.click()
+            }
             check(device.wait(Until.gone(By.text("M3U URL")), 30_000)) {
                 "Playlist did not load. On screen: " + visibleText()
             }
         } finally {
             imes.forEach { device.executeShellCommand("ime enable $it") }
         }
+    }
+
+    /**
+     * Ways to put input focus on the URL field, most reliable first: a raw tap on
+     * the captured field bounds, a fixed offset below the label (proven to land on
+     * the field), then an accessibility click on whatever editable node the tree
+     * still exposes.
+     */
+    private fun MacrobenchmarkScope.tapPlans(labelBounds: Rect?, urlFieldBounds: Rect?): List<() -> Unit> {
+        val plans = mutableListOf<() -> Unit>()
+        urlFieldBounds?.let { b -> plans += { device.executeShellCommand("input tap ${b.centerX()} ${b.centerY()}") } }
+        labelBounds?.let { b -> plans += { device.executeShellCommand("input tap ${b.centerX()} ${b.bottom + 40}") } }
+        plans += {
+            device.findObjects(By.clazz("android.widget.EditText"))
+                .maxByOrNull { it.visibleBounds.bottom }?.click()
+        }
+        return plans
+    }
+
+    /** True when a node showing exactly [url] sits below the "M3U URL" label, i.e. inside the URL field. */
+    private fun MacrobenchmarkScope.urlFieldHasText(url: String): Boolean {
+        val label = device.findObject(By.text("M3U URL")) ?: return false
+        val labelTop = label.visibleBounds.top
+        return device.findObjects(By.text(url)).any { it.visibleBounds.top > labelTop }
     }
 
     // On this screen UiAutomator only reliably surfaces the static texts ("Add Link",
