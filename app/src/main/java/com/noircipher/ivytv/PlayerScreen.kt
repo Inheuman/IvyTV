@@ -191,6 +191,20 @@ fun PlayerScreen(
         )
     }
 
+    fun toggleFavorite(url: String) {
+        favs = if (url in favs) favs - url else favs + url
+        prefs.edit().putStringSet("favs", favs).apply()
+    }
+
+    // Previous / next walk the selected category, or every channel if the current one isn't in it.
+    fun zap(step: Int) {
+        val list = filteredChannels.takeIf { l -> l.any { it.url == currentChannel?.url } } ?: channels
+        if (list.isEmpty()) return
+        val i = list.indexOfFirst { it.url == currentChannel?.url }
+        currentUrl = list[(i + step).mod(list.size)].url
+        lastInteractionTime = System.currentTimeMillis()
+    }
+
     BackHandler(enabled = true) {
         when {
             exitConfirmOpen -> {
@@ -256,8 +270,8 @@ fun PlayerScreen(
                     if (anyOverlayOpen) return@onPreviewKeyEvent false
 
                     // Controls hidden: OK pauses/resumes straight away. This is decided here, ahead of whatever
-                    // still holds focus below (e.g. the overlay's Back button while it fades out), so a stale
-                    // focus can never turn OK into "go back to the rail".
+                    // still holds focus below (e.g. an overlay button while it fades out), so a stale
+                    // focus can never turn OK into a button press.
                     if (isOk && (!controlsVisible || rootFocused[0])) {
                         if (event.nativeKeyEvent.repeatCount == 0) togglePlayback()
                         okSwallowed[0] = true
@@ -296,10 +310,14 @@ fun PlayerScreen(
                 visible = showControls,
                 paused = !playerUi.playWhenReady,
                 progress = progress,
-                onBackClick = {
-                    controlsVisible = false
-                    navStartOnExit = false
-                    navOpen = true
+                channelName = currentChannel?.name.orEmpty(),
+                channelGroup = currentChannel?.group.orEmpty(),
+                favorite = currentChannel?.url in favs,
+                onPrevious = { zap(-1) },
+                onNext = { zap(1) },
+                onFavoriteClick = {
+                    currentChannel?.let { toggleFavorite(it.url) }
+                    lastInteractionTime = System.currentTimeMillis()
                 },
                 onPlayPauseClick = { togglePlayback() },
                 onTracksClick = {
@@ -344,10 +362,7 @@ fun PlayerScreen(
                     controlsVisible = false
                     player.playWhenReady = true // picking a channel always starts it, even from a paused state
                 },
-                onFavToggle = { ch ->
-                    favs = if (ch.url in favs) favs - ch.url else favs + ch.url
-                    prefs.edit().putStringSet("favs", favs).apply()
-                },
+                onFavToggle = { ch -> toggleFavorite(ch.url) },
                 onPlaylistSelected = { i ->
                     onSelectPlaylist(i)
                     navOpen = false

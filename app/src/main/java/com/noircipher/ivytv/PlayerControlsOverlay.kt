@@ -5,6 +5,12 @@ import android.view.KeyEvent.KEYCODE_DPAD_LEFT
 import android.view.KeyEvent.KEYCODE_DPAD_RIGHT
 import android.view.KeyEvent.KEYCODE_ENTER
 import android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+import kotlinx.coroutines.flow.collectLatest
+import androidx.tv.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -13,7 +19,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,11 +30,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,7 +53,15 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import kotlin.math.abs
@@ -88,7 +96,12 @@ fun PlayerControlsOverlay(
     visible: Boolean,
     paused: Boolean,
     progress: PlaybackProgress,
-    onBackClick: () -> Unit,
+    channelName: String,
+    channelGroup: String,
+    favorite: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onFavoriteClick: () -> Unit,
     onPlayPauseClick: () -> Unit,
     onTracksClick: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -96,13 +109,9 @@ fun PlayerControlsOverlay(
 ) {
     val playPauseFocus = remember { FocusRequester() }
 
-    // Delay matches the enter animation so the Surface is laid out
-    // and focusable before we try to grab focus.
+    // Focus play/pause as soon as it is attached, without waiting for the fade to finish.
     LaunchedEffect(visible) {
-        if (visible) {
-            delay(250)
-            runCatching { playPauseFocus.requestFocus() }
-        }
+        if (visible) playPauseFocus.requestWhenReady()
     }
 
     AnimatedVisibility(
@@ -127,74 +136,139 @@ fun PlayerControlsOverlay(
                     .focusable()
             )
 
-            // Darkens the bottom so the seek bar and times stay readable over any picture.
+            // YouTube-style vignettes, top and bottom. They fade in and out with the controls.
             Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(200.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(0.35f)
+                    .background(TopVignette)
+            )
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.55f)
+                    .background(BottomVignette)
             )
 
-            Surface(
-                onClick = onBackClick,
-                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-                colors = focusRingColors(container = Color(0xCC1C1C1C)),
-                border = focusRingBorder(RoundedCornerShape(50)),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(24.dp)
-                    .size(48.dp),
+            Column(Modifier.align(Alignment.TopStart).padding(horizontal = SAFE_H, vertical = 32.dp)) {
+                Text(channelName, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(channelGroup, color = Color(0xFFCCCCCC), fontSize = 14.sp, maxLines = 1)
+            }
+
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(start = SAFE_H, end = SAFE_H, bottom = SAFE_BOTTOM)
             ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back to navigation",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp),
-                    )
+                SeekSection(
+                    progress = progress,
+                    onSeekTo = onSeekTo,
+                    onTogglePlay = onPlayPauseClick,
+                    onGoLive = onGoLive,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.fillMaxWidth().height(60.dp)) {
+                    Row(
+                        Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        GlassButton(onPrevious, Modifier.size(48.dp)) {
+                            ControlIcon(R.drawable.ic_previous, "Previous channel")
+                        }
+                        GlassButton(onPlayPauseClick, Modifier.size(60.dp).focusRequester(playPauseFocus)) {
+                            ControlIcon(if (paused) R.drawable.ic_play else R.drawable.ic_pause,
+                                if (paused) "Play" else "Pause", 30)
+                        }
+                        GlassButton(onNext, Modifier.size(48.dp)) {
+                            ControlIcon(R.drawable.ic_next, "Next channel")
+                        }
+                    }
+                    // Grouped pill: its own translucent backing, with transparent buttons inside.
+                    Row(
+                        Modifier.align(Alignment.CenterEnd)
+                            .background(GlassFill, RoundedCornerShape(50))
+                            .background(GlassShine, RoundedCornerShape(50))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        GlassButton(onFavoriteClick, Modifier.size(40.dp), grouped = true) {
+                            ControlIcon(if (favorite) R.drawable.ic_heart_filled else R.drawable.ic_heart,
+                                if (favorite) "Remove from favorites" else "Add to favorites", 22)
+                        }
+                        GlassButton(onTracksClick, Modifier.size(40.dp), grouped = true) {
+                            ControlIcon(R.drawable.ic_subtitles, "Audio and subtitles", 22)
+                        }
+                    }
                 }
             }
-
-            Surface(
-                onClick = onTracksClick,
-                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-                colors = focusRingColors(container = Color(0xCC1C1C1C)),
-                border = focusRingBorder(RoundedCornerShape(50)),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(24.dp),
-            ) {
-                Text(
-                    "Audio & subtitles",
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                )
-            }
-
-            PlayPauseButton(
-                paused = paused,
-                onClick = onPlayPauseClick,
-                focus = playPauseFocus,
-                modifier = Modifier.align(Alignment.Center),
-            )
-
-            SeekSection(
-                progress = progress,
-                onSeekTo = onSeekTo,
-                onTogglePlay = onPlayPauseClick,
-                onGoLive = onGoLive,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(start = SAFE_H, end = SAFE_H, bottom = SAFE_BOTTOM),
-            )
         }
     }
 }
+
+// Several stops give a soft falloff with no visible edge. Tune the darkness here.
+private val TopVignette = Brush.verticalGradient(
+    0f to Color.Black.copy(alpha = 0.60f),
+    0.35f to Color.Black.copy(alpha = 0.41f),
+    0.65f to Color.Black.copy(alpha = 0.19f),
+    1f to Color.Transparent,
+)
+private val BottomVignette = Brush.verticalGradient(
+    0f to Color.Transparent,
+    0.30f to Color.Black.copy(alpha = 0.19f),
+    0.60f to Color.Black.copy(alpha = 0.45f),
+    1f to Color.Black.copy(alpha = 0.68f),
+)
+
+// Player glass style. Tune the transparency here.
+private val GlassFill = Color.White.copy(alpha = 0.15f)
+private val GlassShine = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.20f), 0.5f to Color.Transparent, 1f to Color.Transparent)
+private val GlassEdge = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.05f)))
+private val SelectedContent = Color(0xFF0F0F0F)
+
+/** Translucent with a top shine at rest; solid white with dark content when selected. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun GlassButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    grouped: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(50)
+    val fill by animateColorAsState(
+        if (focused) Color.White else if (grouped) Color.Transparent else GlassFill, tween(100), label = "fill")
+    val tint by animateColorAsState(
+        if (focused) SelectedContent else Color.White, tween(100), label = "tint")
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        colors = ClickableSurfaceDefaults.colors(
+            // The Box below paints the fill, so it can be animated.
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = Color.Transparent,
+            focusedContentColor = Color.White,
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = if (grouped) Border.None else Border(BorderStroke(1.dp, GlassEdge), shape = shape),
+            focusedBorder = Border.None,
+        ),
+        modifier = modifier.onFocusChanged { focused = it.isFocused },
+    ) {
+        Box(
+            Modifier.fillMaxSize().background(fill).then(
+                if (!focused && !grouped) Modifier.background(GlassShine) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) { CompositionLocalProvider(LocalContentColor provides tint, content = content) }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun ControlIcon(id: Int, label: String, size: Int = 24) =
+    Icon(painterResource(id), contentDescription = label, modifier = Modifier.size(size.dp))
 
 /** The seek bar with its time labels (and, on a live stream you can rewind, a LIVE chip that jumps back to the edge). */
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -221,43 +295,62 @@ private fun SeekSection(
 
     val duration = progress.durationMs
     val canSeek = progress.seekable && duration > 0
-    val shownPos = scrubMs ?: progress.positionMs
-    val fraction = when {
-        duration > 0 -> (shownPos.toFloat() / duration).coerceIn(0f, 1f)
-        else -> 1f // live without a rewind buffer: the bar is just "you are here, at the edge"
-    }
-    val bufferedFraction = if (duration > 0) (progress.bufferedMs.toFloat() / duration).coerceIn(0f, 1f) else 1f
 
+    // The bar's position, eased between the player's 4-per-second samples. Scrubbing and seeks snap.
+    val played = remember { Animatable(0f) }
+    LaunchedEffect(progress) {
+        snapshotFlow {
+            val d = progress.durationMs
+            val target = if (d > 0) ((scrubMs ?: progress.positionMs).toFloat() / d).coerceIn(0f, 1f) else 1f
+            target to (scrubMs != null)
+        }.collectLatest { (target, scrubbing) ->
+            if (scrubbing || abs(target - played.value) > 0.05f) played.snapTo(target)
+            else played.animateTo(target, tween(250, easing = LinearEasing))
+        }
+    }
+
+    Column(modifier) {
+        TimeRow(progress, { scrubMs }, onGoLive)
+        SeekBar(
+            fraction = { played.value },
+            bufferedFraction = {
+                val d = progress.durationMs
+                if (d > 0) (progress.bufferedMs.toFloat() / d).coerceIn(0f, 1f) else 1f
+            },
+            enabled = canSeek,
+            onScrub = { dir, repeatCount ->
+                val base = scrubMs ?: progress.positionMs
+                scrubMs = (base + dir * seekStepMs(repeatCount)).coerceIn(0L, progress.durationMs)
+            },
+            onTogglePlay = onTogglePlay,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/** The time labels are the only part that recomposes on each progress sample. */
+@Composable
+private fun TimeRow(progress: PlaybackProgress, scrub: () -> Long?, onGoLive: () -> Unit) {
+    val duration = progress.durationMs
+    val canSeek = progress.seekable && duration > 0
+    val scrubMs = scrub()
+    val shownPos = scrubMs ?: progress.positionMs
     // While scrubbing, "how far behind live" follows the thumb instead of the player.
     val behind = if (scrubMs != null) (progress.behindLiveMs + (progress.positionMs - shownPos)).coerceAtLeast(0L)
     else progress.behindLiveMs
     val atLive = progress.live && behind < AT_LIVE_MS
 
-    Column(modifier) {
-        SeekBar(
-            fraction = fraction,
-            bufferedFraction = bufferedFraction,
-            enabled = canSeek,
-            onScrub = { dir, repeatCount ->
-                val base = scrubMs ?: progress.positionMs
-                scrubMs = (base + dir * seekStepMs(repeatCount)).coerceIn(0L, duration)
-            },
-            onTogglePlay = onTogglePlay,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(4.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val left = when {
-                progress.live -> if (!atLive && canSeek) "-" + formatTime(behind) else ""
-                else -> formatTime(shownPos)
-            }
-            Text(left, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.weight(1f))
-            if (progress.live) {
-                LiveChip(atLive = atLive, onClick = if (canSeek) onGoLive else null)
-            } else if (duration > 0) {
-                Text(formatTime(duration), color = Color(0xFFCCCCCC), fontSize = 15.sp)
-            }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val left = when {
+            progress.live -> if (!atLive && canSeek) "-" + formatTime(behind) else ""
+            else -> formatTime(shownPos)
+        }
+        Text(left, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.weight(1f))
+        if (progress.live) {
+            LiveChip(atLive = atLive, onClick = if (canSeek) onGoLive else null)
+        } else if (duration > 0) {
+            Text(formatTime(duration), color = Color(0xFFCCCCCC), fontSize = 15.sp)
         }
     }
 }
@@ -268,8 +361,8 @@ private fun SeekSection(
  */
 @Composable
 private fun SeekBar(
-    fraction: Float,
-    bufferedFraction: Float,
+    fraction: () -> Float,
+    bufferedFraction: () -> Float,
     enabled: Boolean,
     onScrub: (direction: Int, repeatCount: Int) -> Unit,
     onTogglePlay: () -> Unit,
@@ -302,21 +395,24 @@ private fun SeekBar(
             .onFocusChanged { focused = it.isFocused }
             .focusable(enabled = enabled)
     ) {
+        // Read while drawing, so a new position repaints the bar without recomposing it.
+        val played = fraction()
+        val buffered = bufferedFraction()
         val h = trackHeight.toPx()
         val cy = size.height / 2f
         val top = cy - h / 2f
         val corner = CornerRadius(h / 2f, h / 2f)
 
         drawRoundRect(Color(0x40FFFFFF), Offset(0f, top), Size(size.width, h), corner)
-        if (bufferedFraction > 0f) {
-            drawRoundRect(Color(0x66FFFFFF), Offset(0f, top), Size(size.width * bufferedFraction, h), corner)
+        if (buffered > 0f) {
+            drawRoundRect(Color(0x66FFFFFF), Offset(0f, top), Size(size.width * buffered, h), corner)
         }
-        if (fraction > 0f) {
-            drawRoundRect(Color.White, Offset(0f, top), Size(size.width * fraction, h), corner)
+        if (played > 0f) {
+            drawRoundRect(Color.White, Offset(0f, top), Size(size.width * played, h), corner)
         }
         val r = thumbRadius.toPx()
         if (r > 0f) {
-            drawCircle(Color.White, radius = r, center = Offset(size.width * fraction, cy))
+            drawCircle(Color.White, radius = r, center = Offset(size.width * played, cy))
         }
     }
 }
@@ -334,57 +430,19 @@ private fun LiveChip(atLive: Boolean, onClick: (() -> Unit)?) {
         ) {
             Box(Modifier.size(8.dp).background(dot, RoundedCornerShape(50)))
             Spacer(Modifier.width(8.dp))
-            Text("LIVE", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
     }
     if (onClick == null) {
-        Box(Modifier.background(Color(0x66000000), shape)) { content() }
+        Box(Modifier.background(GlassFill, shape)) { content() }
     } else {
         Surface(
             onClick = onClick,
             shape = ClickableSurfaceDefaults.shape(shape),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-            colors = focusRingColors(container = Color(0x66000000)),
-            border = focusRingBorder(shape),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = GlassFill, contentColor = Color.White,
+                focusedContainerColor = Color.White, focusedContentColor = SelectedContent),
         ) { content() }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun PlayPauseButton(
-    paused: Boolean,
-    onClick: () -> Unit,
-    focus: FocusRequester,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = focusRingColors(container = Color(0xAA000000)),
-        border = focusRingBorder(RoundedCornerShape(50)),
-        modifier = modifier
-            .size(72.dp)
-            .focusRequester(focus),
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (paused) {
-                Icon(
-                    Icons.Default.PlayArrow,
-                    contentDescription = "Play",
-                    tint = Color.White,
-                    modifier = Modifier.size(36.dp),
-                )
-            } else {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.width(8.dp).height(32.dp).background(Color.White, RoundedCornerShape(2.dp)))
-                    Box(Modifier.width(8.dp).height(32.dp).background(Color.White, RoundedCornerShape(2.dp)))
-                }
-            }
-        }
     }
 }
