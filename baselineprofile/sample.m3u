@@ -1,0 +1,25 @@
+#EXTM3U
+#EXTINF:-1 group-title="Group 2",Test 1
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?c=1
+#EXTINF:-1 group-title="Group 3",Test 2
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?c=2
+#EXTINF:-1 group-title="Group 1",Test 3
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?c=3
+#EXTINF:-1 group-title="Group 2",Test 4
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?c=4
+#EXTINF:-1 group-title="Group 3",Test 5
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?c=5
+#EXTINF:-1 group-title="Group 1",Test 6
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?c=6
+#EXTINF:-1 group-title="Group 2",Test 7
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?c=7
+#EXTINF:-1 group-title="Group 3",Test 8
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?c=8
+#EXTINF:-1 group-title="Group 1",Test 9
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?c=9
+#EXTINF:-1 group-title="Group 2",Test 10
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?c=10
+#EXTINF:-1 group-title="Group 3",Test 11
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?c=11
+#EXTINF:-1 group-title="Group 1",Test 12
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8?c=12

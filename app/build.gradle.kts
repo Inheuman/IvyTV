@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.baselineprofile)
 }
 
 // Read version name and code from version.properties at the repo root.
@@ -79,6 +80,11 @@ android {
         }
     }
 
+    // The profile build needs a signature, and CI has no release keystore for it.
+    buildTypes.configureEach {
+        if (name == "nonMinifiedRelease") signingConfig = signingConfigs.getByName("debug")
+    }
+
     buildFeatures { compose = true }
 
     compileOptions {
@@ -88,6 +94,7 @@ android {
 }
 
 dependencies {
+    baselineProfile(project(":baselineprofile"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.foundation)
