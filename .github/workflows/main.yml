@@ -67,12 +67,6 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Upload APK as artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: ivytv-apk
-          path: app/build/outputs/apk/release/app-release.apk
-
       - name: Delete existing release with same tag
         run: |
           gh release delete "${{ steps.version.outputs.tag }}" --yes --cleanup-tag 2>/dev/null || true
