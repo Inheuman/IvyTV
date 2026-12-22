@@ -41,7 +41,18 @@ jobs:
           arch: x86_64
           profile: tv_720p
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
-          script: gradle :app:generateReleaseBaselineProfile --no-daemon -Pandroid.testInstrumentationRunnerArguments.playlist=https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/baselineprofile/sample.m3u
+          # One line on purpose: the action runs each script line in its own shell.
+          script: gradle :app:generateReleaseBaselineProfile --no-daemon -Pandroid.testInstrumentationRunnerArguments.playlist=https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/baselineprofile/sample.m3u || { find baselineprofile/build/outputs -name '*.xml' -path '*androidTest-results*' -exec grep -h -A40 '<failure' {} + ; adb logcat -d -t 2000 > logcat.txt; exit 1; }
+
+      - name: Save test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: profile-failure
+          path: |
+            baselineprofile/build/reports/
+            baselineprofile/build/outputs/
+            logcat.txt
 
       - uses: actions/upload-artifact@v7
         with:
