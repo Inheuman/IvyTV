@@ -55,7 +55,7 @@ class Generator {
             // clear whatever was typed, retype, then activate the Connect button.
             val label = device.findObject(By.text("M3U URL")) ?: return
             val bounds = label.visibleBounds
-            device.click(bounds.centerX, bounds.bottom + 40)
+            device.click(bounds.centerX(), bounds.bottom + 40)
             device.waitForIdle()
             repeat(30) { device.pressKeyCode(KEYCODE_DEL) }
             device.executeShellCommand("input text $url")
