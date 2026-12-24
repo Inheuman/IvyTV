@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -115,8 +116,8 @@ private const val HELD_STEP_VERTICAL_MS = 160L
 
 // Holding left/right on the channel row speeds up: one extra card per step after the first threshold, two
 // after the second.
-private const val ACCEL_FIRST_MS = 900L
-private const val ACCEL_SECOND_MS = 2200L
+private const val ACCEL_FIRST_MS = 1200L
+private const val ACCEL_SECOND_MS = 3000L
 
 // Predictive prefetch window, in cards, ahead of / behind the direction of travel.
 private const val PREFETCH_AHEAD = 14
@@ -137,7 +138,7 @@ private class GoogleTvPivotSpec(private val fast: BooleanArray) : BringIntoViewS
     private val parentFraction: Float = 0.3f
     private val childFraction: Float = 0f
 
-    private val tap = tween<Float>(durationMillis = 240, easing = Motion.Standard)
+    private val tap = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
     private val held = tween<Float>(durationMillis = HELD_STEP_MS.toInt(), easing = LinearEasing)
 
     override val scrollAnimationSpec: AnimationSpec<Float>
@@ -226,11 +227,15 @@ private fun PaneStackLayout(
         content = content,
         modifier = modifier
             .clipToBounds()
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .graphicsLayer {
+                // An offscreen buffer costs memory, so it is only used while the fade is showing.
+                compositingStrategy =
+                    if (stack.offset.value > 0.5f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+            }
             .drawWithContent {
                 drawContent()
                 val f = (stack.offset.value / fadePx).coerceIn(0f, 1f)
-                if (f > 0f) {
+                if (stack.offset.value > 0.5f) {
                     drawRect(
                         brush = Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 1f - f),
@@ -333,6 +338,11 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val playlistBounce = remember { EdgeBounce() }
     val settingsBounce = remember { EdgeBounce() }
     val holdStartAt = remember { LongArray(1) }
+    val holdSteps = remember { IntArray(1) }
+
+    var targetUrl by remember { mutableStateOf(openFocusUrl) } // the card that takes focus when asked
+    val lastByGroup = remember { HashMap<String, String>() }
+    var typedNumber by remember { mutableStateOf("") }
 
     // Once, when the rail opens: focus the playing channel (or the first card if it isn't in this list).
     // If the list is empty (e.g. an empty Favorites), land on the selected category instead. Never on the
@@ -446,8 +456,46 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     // selected category, down from categories → the selected playlist, and the mirror image going up.
     fun toCategory() = jumpTo(categoryRowState, groupNames.indexOf(group), currentCategoryFocus)
     fun toPlaylist() = jumpTo(playlistRowState, active, currentPlaylistFocus)
-    fun toPlayingChannel() =
-        jumpTo(channelRowState, channels.indexOfFirst { it.url == openFocusUrl }, currentChannelFocus)
+    /** Scrolls to the card at [index] of the current list and focuses it. */
+    fun focusChannel(index: Int) {
+        val url = shownChannels.getOrNull(index)?.url ?: return
+        targetUrl = url
+        scope.launch {
+            if (channelRowState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                channelRowState.scrollToItem((index - 1).coerceAtLeast(0))
+            }
+            // Give the focus target time to move to the new card.
+            repeat(2) { androidx.compose.runtime.withFrameNanos { } }
+            currentChannelFocus.requestFocusWhenAttached()
+        }
+    }
+
+    // Up from the categories: the playing channel, else the last one focused here, else the first.
+    fun toChannel(): Boolean {
+        if (shownGroup != group) return true // the list is still changing
+        if (shownChannels.isEmpty()) return true
+        var index = shownChannels.indexOfFirst { it.url == latestCurrentUrl }
+        if (index < 0) index = shownChannels.indexOfFirst { it.url == lastByGroup[group] }
+        focusChannel(index.coerceAtLeast(0))
+        return true
+    }
+
+    // Typing a number on the remote jumps to that card once the typing stops.
+    LaunchedEffect(typedNumber) {
+        if (typedNumber.isEmpty()) return@LaunchedEffect
+        delay(1500)
+        val number = typedNumber.toInt()
+        if (number > 0) focusChannel(minOf(number, shownChannels.size) - 1)
+        typedNumber = ""
+    }
+
+    // Removing the last favorite empties the row, so move focus somewhere visible.
+    LaunchedEffect(shownChannels.isEmpty()) {
+        if (shownChannels.isEmpty() && paneState.intValue == PANE_CHANNELS) {
+            currentCategoryFocus.requestFocusWhenAttached()
+        }
+    }
+
     fun toSettings(): Boolean {
         scope.launch { settingsFocus.requestFocusWhenAttached() }
         return true
@@ -480,6 +528,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                 val now = System.currentTimeMillis()
                 if (repeatCount == 0) {
                     holdStartAt[0] = now
+                    holdSteps[0] = 0
                     val i = focused[0]
                     if (i >= 0 && ((dir > 0 && i >= lastIndex()) || (dir < 0 && i <= 0))) {
                         scope.launch { bounce.play(dir) }
@@ -487,12 +536,10 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                 } else if (accelerate) {
                     if (holdStartAt[0] == 0L) holdStartAt[0] = now
                     val held = now - holdStartAt[0]
-                    val extra = when {
-                        held > ACCEL_SECOND_MS -> 2
-                        held > ACCEL_FIRST_MS -> 1
-                        else -> 0
-                    }
-                    repeat(extra) {
+                    // At most one extra card per step: every other step at first, then every step.
+                    holdSteps[0]++
+                    val extra = held > ACCEL_SECOND_MS || (held > ACCEL_FIRST_MS && holdSteps[0] % 2 == 0)
+                    if (extra) {
                         focusManager.moveFocus(if (dir > 0) FocusDirection.Right else FocusDirection.Left)
                     }
                 }
@@ -513,6 +560,18 @@ fun AnimatedVisibilityScope.TvNavigationUi(
 
                 // A held key switches scrolling to the short linear glide; a fresh press to the soft tap curve.
                 fastScroll[0] = e.nativeKeyEvent.repeatCount > 0
+                val code = e.nativeKeyEvent.keyCode
+                val digit = when (code) {
+                    in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9 ->
+                        code - android.view.KeyEvent.KEYCODE_0
+                    in android.view.KeyEvent.KEYCODE_NUMPAD_0..android.view.KeyEvent.KEYCODE_NUMPAD_9 ->
+                        code - android.view.KeyEvent.KEYCODE_NUMPAD_0
+                    else -> -1
+                }
+                if (digit >= 0) {
+                    if (e.nativeKeyEvent.repeatCount == 0 && typedNumber.length < 6) typedNumber += digit
+                    return@onPreviewKeyEvent true
+                }
 
                 if (e.nativeKeyEvent.repeatCount > 0) {
                     val now = System.currentTimeMillis()
@@ -571,54 +630,72 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     ),
             ) {
                 // ── Pane 0: Channels ──────────────────────────────────────────────────────
-                CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
-                    LazyRow(
-                        state = channelRowState,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_CHANNELS }
-                            .graphicsLayer {
-                                translationX = channelBounce.offset.value * density
-                                translationY = railRise.value * density
-                                alpha = railAlpha.value
-                            }
-                            .onPreviewKeyEvent(
-                                railKeys(
-                                    bounce = channelBounce,
-                                    focused = focusedChannel,
-                                    lastIndex = { shownChannels.lastIndex },
-                                    accelerate = true,
-                                    up = null,
-                                    down = ::toCategory,
+                Box {
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+                        LazyRow(
+                            state = channelRowState,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 210.dp) // keeps the panes still when the list is empty
+                                .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_CHANNELS }
+                                .graphicsLayer {
+                                    translationX = channelBounce.offset.value * density
+                                    translationY = railRise.value * density
+                                    alpha = railAlpha.value
+                                }
+                                .onPreviewKeyEvent(
+                                    railKeys(
+                                        bounce = channelBounce,
+                                        focused = focusedChannel,
+                                        lastIndex = { shownChannels.lastIndex },
+                                        accelerate = true,
+                                        up = null,
+                                        down = ::toCategory,
+                                    )
+                                ),
+                        ) {
+                            itemsIndexed(
+                                shownChannels,
+                                key = { _, ch -> ch.url },
+                                contentType = { _, _ -> "channel" },
+                            ) { index, channel ->
+                                val isLast = index == shownChannels.lastIndex
+                                ChannelCard(
+                                    channel = channel,
+                                    number = index + 1,
+                                    isCurrent = channel.url == currentUrl,
+                                    isFav = channel.url in favs,
+                                    onFocused = {
+                                        focusedChannel[0] = index
+                                        lastByGroup[shownGroup] = channel.url
+                                    },
+                                    onClick = { onChannelSelected(channel) },
+                                    onLong = { onFavToggle(channel) },
+                                    modifier = (
+                                        if (channel.url == targetUrl) Modifier.focusRequester(currentChannelFocus)
+                                        else Modifier
+                                        ).then(edgeLock(first = index == 0, last = isLast)),
                                 )
-                            ),
-                    ) {
-                        itemsIndexed(
-                            shownChannels,
-                            key = { _, ch -> ch.url },
-                            contentType = { _, _ -> "channel" },
-                        ) { index, channel ->
-                            val isLast = index == shownChannels.lastIndex
-                            ChannelCard(
-                                channel = channel,
-                                number = index + 1,
-                                isCurrent = channel.url == currentUrl,
-                                isFav = channel.url in favs,
-                                onFocused = { focusedChannel[0] = index },
-                                onClick = { onChannelSelected(channel) },
-                                onLong = { onFavToggle(channel) },
-                                modifier = (
-                                    if (channel.url == openFocusUrl) Modifier.focusRequester(currentChannelFocus)
-                                    else Modifier
-                                    ).then(edgeLock(first = index == 0, last = isLast)),
-                            )
+                            }
                         }
                     }
-                }
 
-                // ── Pane 1: Categories ────────────────────────────────────────────────────
+                    // ── Pane 1: Categories ────────────────────────────────────────────────────
+                    if (shownChannels.isEmpty()) {
+                        Text(
+                            when (shownGroup) {
+                                "Favorites" -> "No favourites yet: hold OK on a channel to add to favourites"
+                                "Recent" -> "Nothing watched yet"
+                                else -> "No channels here"
+                            },
+                            fontSize = 20.sp,
+                            color = Color(0xFFCCCCCC),
+                            modifier = Modifier.align(Alignment.Center).padding(horizontal = SAFE_H),
+                        )
+                    }
+                }
                 CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
                     LazyRow(
                         state = categoryRowState,
@@ -633,8 +710,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                     bounce = categoryBounce,
                                     focused = focusedCategory,
                                     lastIndex = { groupNames.lastIndex },
-                                    accelerate = false,
-                                    up = ::toPlayingChannel,
+                                    accelerate = true,
+                                    up = ::toChannel,
                                     down = ::toPlaylist,
                                 )
                             ),
@@ -749,6 +826,14 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     )
                 }
             }
+        }
+        if (typedNumber.isNotEmpty()) {
+            Text(
+                typedNumber,
+                fontSize = 48.sp,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = SAFE_H, vertical = 24.dp),
+            )
         }
     }
 
@@ -893,7 +978,7 @@ private fun ChannelCard(
                             .background(Color(0xFFE53935), RoundedCornerShape(4.dp))
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
-                        Text("LIVE", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Watching", fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
                 if (isFav) {
@@ -913,19 +998,19 @@ private fun ChannelCard(
         // wraps to two lines used to make the whole rail grow and shrink while scrolling, shifting it up and down.
         Text(
             channel.name,
-            fontSize = 16.sp,
+            fontSize = 18.sp,
             fontWeight = FontWeight.Medium,
             color = Color.White,
             minLines = 2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 20.sp,
+            lineHeight = 22.sp,
             modifier = Modifier.padding(horizontal = 2.dp),
         )
         Spacer(Modifier.height(2.dp))
         Text(
             "#$number",
-            fontSize = 13.sp,
+            fontSize = 15.sp,
             color = Color(0xFFAAAAAA),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -980,7 +1065,7 @@ private fun PillTile(
             }
             Text(
                 label,
-                fontSize = 15.sp,
+                fontSize = 17.sp,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (isSelected) Color.White else Color(0xFFDDDDDD),
                 maxLines = 1,
