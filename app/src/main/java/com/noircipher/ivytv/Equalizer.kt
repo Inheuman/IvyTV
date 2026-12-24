@@ -58,12 +58,18 @@ import kotlin.math.tanh
 import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
-// 20-band equalizer for everything the app plays.
+// 31-band equalizer for everything the app plays.
 // ---------------------------------------------------------------------------------------------
 
-val EQ_FREQS: IntArray = IntArray(20) { i ->
-    (20.0 * 1000.0.pow(i / 19.0)).roundToInt().coerceIn(20, 20000)
-}
+// ISO 1/3-octave center frequencies, the standard 31-band graphic-EQ grid (20 Hz - 20 kHz).
+// 31.5 Hz is rounded to 32 Hz because band centers are stored as whole Hz; every other
+// center lands on an integer already.
+val EQ_FREQS: IntArray = intArrayOf(
+    20, 25, 32, 40, 50, 63, 80, 100, 125, 160,
+    200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600,
+    2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000,
+    20000
+)
 
 val EQ_LABELS: List<String> = EQ_FREQS.map { hz ->
     when {
@@ -76,27 +82,35 @@ val EQ_LABELS: List<String> = EQ_FREQS.map { hz ->
     }
 }
 
-const val EQ_RANGE = 12f
+const val EQ_RANGE = 15f
 const val EQ_STEP = 0.5f
 private const val EQ_Q = 2.0
 
 val EQ_PRESETS: List<Pair<String, FloatArray>> = listOf(
-    "Flat" to FloatArray(20) { 0f },
+    "Flat" to FloatArray(31) { 0f },
     "Bass" to floatArrayOf(
-        2f, 3f, 4f, 5f, 5f, 4f, 3f, 2f, 1f, 0f,
-        0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f
+        2f, 3f, 4f, 5f, 5f, 5f, 4f, 4f, 3f, 2f,
+        1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
+        0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
+        0f
     ),
     "Treble" to floatArrayOf(
         0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
-        0f, 0f, 0f, 1f, 1.5f, 2f, 3f, 4f, 5f, 4f
+        0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
+        1f, 1.5f, 2f, 2.5f, 3f, 3.5f, 4f, 4.5f, 5f, 5f,
+        4f
     ),
     "Vocal" to floatArrayOf(
-        -3f, -2.5f, -2f, -1.5f, -1f, 0f, 1f, 2f, 3f, 3f,
-        3f, 2.5f, 2f, 1f, 0f, -1f, -1.5f, -1f, -0.5f, 0f
+        -3f, -2.5f, -2.5f, -2f, -2f, -1.5f, -1f, -1f, -0.5f, 0f,
+        0.5f, 1f, 1.5f, 2f, 2.5f, 3f, 3f, 3f, 3f, 2.5f,
+        2f, 1.5f, 1f, 0.5f, 0f, -0.5f, -1f, -1f, -1f, -0.5f,
+        0f
     ),
     "Loud" to floatArrayOf(
-        4f, 4.5f, 5f, 4.5f, 3f, 1f, 0f, -1f, -1f, -1f,
-        -1f, 0f, 0f, 1f, 2f, 3f, 4f, 4f, 3f, 2f
+        4f, 4.5f, 5f, 4.5f, 4f, 3f, 2f, 1f, 0f, -0.5f,
+        -1f, -1f, -1f, -1f, -1f, -1f, -0.5f, 0f, 0.5f, 1f,
+        1.5f, 2f, 2.5f, 3f, 3.5f, 4f, 4f, 4f, 3.5f, 3f,
+        2.5f
     )
 )
 
@@ -275,9 +289,9 @@ fun EqualizerView(
         Row2("Equalizer: ${if (eqOn) "ON" else "OFF"}", false, autoFocus = true) { onToggle() }
         Spacer(Modifier.height(8.dp))
 
-        // Single scrollable row of 20 bands, each 84dp wide. The trailing
-        // inset (end = 120.dp) guarantees the 11th band peeks in on the right
-        // edge of the screen so the user knows there's more content.
+        // Single scrollable row of 31 bands, each 84dp wide. The trailing
+        // inset (end = 120.dp) guarantees the next unseen band peeks in on
+        // the right edge of the screen so the user knows there's more content.
         LazyRow(
             state = bandRowState,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -301,7 +315,7 @@ fun EqualizerView(
         }
 
         Text(
-            if (eqOn) "OK on a band, then ▲▼ to adjust it in 0.5 dB steps. OK again when done."
+            if (eqOn) "OK on a band, then ▲▼ to adjust it in 0.5 dB steps between ±15 dB. OK again when done."
             else "The equalizer is off. Turn it on above to hear your changes.",
             color = Color.Gray,
             fontSize = 12.sp,
