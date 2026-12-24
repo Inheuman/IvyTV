@@ -205,16 +205,16 @@ fun PlayerControlsOverlay(
 
 // Several stops give a soft falloff with no visible edge. Tune the darkness here.
 private val TopVignette = Brush.verticalGradient(
-    0f to Color.Black.copy(alpha = 0.60f),
-    0.35f to Color.Black.copy(alpha = 0.41f),
-    0.65f to Color.Black.copy(alpha = 0.19f),
+    0f to Color.Black.copy(alpha = 0.80f),
+    0.35f to Color.Black.copy(alpha = 0.55f),
+    0.65f to Color.Black.copy(alpha = 0.25f),
     1f to Color.Transparent,
 )
 private val BottomVignette = Brush.verticalGradient(
     0f to Color.Transparent,
-    0.30f to Color.Black.copy(alpha = 0.19f),
-    0.60f to Color.Black.copy(alpha = 0.45f),
-    1f to Color.Black.copy(alpha = 0.68f),
+    0.30f to Color.Black.copy(alpha = 0.25f),
+    0.60f to Color.Black.copy(alpha = 0.60f),
+    1f to Color.Black.copy(alpha = 0.90f),
 )
 
 // Player glass style. Tune the transparency here.
