@@ -125,7 +125,6 @@ fun App(deepLink: String? = null) {
         // Delete its saved copy too, unless another playlist uses the same link.
         if (l.none { it.url == gone }) {
             File(ctx.filesDir, "pl_${gone.hashCode()}.m3u").delete()
-            PlaylistDb.get(ctx).delete(gone)
             cache.remove(gone)
         }
         commit(l, if (active > i) active - 1 else if (active == i) 0 else active)
@@ -141,7 +140,6 @@ fun App(deepLink: String? = null) {
             prefs.getString("ctx_$oh", null)?.let { e.putString("ctx_$nh", it) }
             e.remove("lasturl_$oh").remove("ctx_$oh").remove("fetched_$oh").apply()
             File(ctx.filesDir, "pl_$oh.m3u").delete()
-            PlaylistDb.get(ctx).delete(old.url)
             cache.remove(old.url)
         }
         commit(playlists.toMutableList().also { it[i] = Playlist(newName.ifBlank { old.name }, newUrl) }, active)

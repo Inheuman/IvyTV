@@ -228,7 +228,7 @@ private val SelectedContent = Color(0xFF0F0F0F)
 /** Translucent with a top shine at rest; solid white with dark content when selected. */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun GlassButton(
+internal fun GlassButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     grouped: Boolean = false,

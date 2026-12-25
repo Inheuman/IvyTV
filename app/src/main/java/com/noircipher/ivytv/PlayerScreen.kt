@@ -425,6 +425,12 @@ fun PlayerScreen(
                 index = searchIndex,
                 currentUrl = currentUrl ?: "",
                 recentSearches = recentSearches,
+                favs = favs,
+                onFavToggle = { ch -> toggleFavorite(ch.url) },
+                onClearRecent = {
+                    recentSearches = emptyList()
+                    prefs.edit().remove("recent_searches").apply()
+                },
                 onChannelPicked = { ch ->
                     currentUrl = ch.url
                     searchModeOpen = false

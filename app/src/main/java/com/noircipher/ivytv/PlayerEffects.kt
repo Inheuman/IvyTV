@@ -1,6 +1,8 @@
 package com.noircipher.ivytv
 
 import android.widget.Toast
+import android.os.SystemClock
+import android.content.Context
 
 import android.os.Handler
 import android.os.Looper
@@ -42,6 +44,44 @@ fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
 
     DisposableEffect(player) {
         val handler = Handler(Looper.getMainLooper())
+        val lifecycle = (ctx as? ComponentActivity)?.lifecycle
+        var played = false      // this channel has shown video at least once
+        var liveStream = false
+        var seeking = false
+        var stalledAt = 0L
+
+        val reconnect = object : Runnable {
+            override fun run() {
+                // Don't use the network while the app is in the background.
+                if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == false) {
+                    handler.postDelayed(this, 3000)
+                    return
+                }
+                when (player.playbackState) {
+                    Player.STATE_IDLE -> player.prepare()
+                    Player.STATE_ENDED -> {
+                        player.stop()
+                        player.seekToDefaultPosition()
+                        player.prepare()
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        // Keeps trying until the channel is changed: often at first, then less often.
+        fun scheduleReconnect() {
+            handler.removeCallbacks(reconnect)
+            retries[0]++
+            if (retries[0] == 4) Toast.makeText(ctx, "Reconnecting\u2026", Toast.LENGTH_SHORT).show()
+            val wait = when {
+                retries[0] <= 10 -> 3_000L
+                retries[0] <= 20 -> 10_000L
+                else -> 30_000L
+            }
+            handler.postDelayed(reconnect, wait)
+        }
+
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 // A bad certificate will not fix itself, so say why instead of retrying.
@@ -50,20 +90,55 @@ fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
                     Toast.makeText(ctx, certificate, Toast.LENGTH_LONG).show()
                     return
                 }
-                if (retries[0] < 20) {
+                // The old position no longer exists on the server: only the live point can play.
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && retries[0] < 3) {
                     retries[0]++
-                    handler.postDelayed({ player.prepare() }, 3000)
+                    player.seekToDefaultPosition()
+                    player.prepare()
+                    return
                 }
+                if (stayAtLive(ctx) && player.isCurrentMediaItemLive) player.seekToDefaultPosition()
+                scheduleReconnect()
             }
 
-            // A pending retry belongs to the previous channel; drop it on a switch.
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 handler.removeCallbacksAndMessages(null)
                 retries[0] = 0
+                played = false
+                liveStream = false
+                stalledAt = 0L
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    seeking = true
+                    stalledAt = 0L
+                }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) retries[0] = 0
+                when (state) {
+                    Player.STATE_BUFFERING ->
+                        if (played && !seeking && player.playWhenReady) stalledAt = SystemClock.elapsedRealtime()
+                    Player.STATE_READY -> {
+                        retries[0] = 0
+                        if (!played) {
+                            liveStream = player.isCurrentMediaItemLive || player.duration == C.TIME_UNSET
+                        } else if (stalledAt > 0L && SystemClock.elapsedRealtime() - stalledAt > 10_000L &&
+                            stayAtLive(ctx) && player.isCurrentMediaItemLive
+                        ) {
+                            player.seekToDefaultPosition()
+                        }
+                        played = true
+                        seeking = false
+                        stalledAt = 0L
+                    }
+                    // A live stream should never finish, so the server dropped it.
+                    Player.STATE_ENDED -> if (liveStream) scheduleReconnect()
+                    else -> Unit
+                }
             }
         }
         player.addListener(listener)
@@ -73,6 +148,7 @@ fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
         }
     }
 
+    // Leaving the app pauses; returning carries on unless the viewer had paused.
     DisposableEffect(ctx, player) {
         val lifecycle = (ctx as? ComponentActivity)?.lifecycle
         var resume = true
@@ -82,7 +158,7 @@ fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
                 player.pause()
             } else if (event == Lifecycle.Event.ON_START && resume) {
                 // Live jumps to the live edge; a movie carries on where it was.
-                if (player.isCurrentMediaItemLive) player.seekToDefaultPosition()
+                if (stayAtLive(ctx) && player.isCurrentMediaItemLive) player.seekToDefaultPosition()
                 player.play()
             }
         }
@@ -91,6 +167,10 @@ fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
     }
     return player to retries
 }
+
+/** The "Stay at live" setting. */
+private fun stayAtLive(ctx: Context): Boolean =
+    ctx.getSharedPreferences("iptv", Context.MODE_PRIVATE).getBoolean("stay_live", true)
 
 /** Playback flags the UI reads. Backed by Compose state, so a change repaints the spinner and pause icon. */
 @Stable

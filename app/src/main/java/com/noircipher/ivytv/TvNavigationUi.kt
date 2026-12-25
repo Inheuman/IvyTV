@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -717,12 +718,12 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             ),
                     ) {
                         itemsIndexed(groupNames, key = { _, g -> g }, contentType = { _, _ -> "pill" }) { index, g ->
-                            val label = if (g == "Favorites") "★ Favorites (${favs.size})" else g
+                            val label = if (g == "Favorites") "Favorites (${favs.size})" else g
                             val isLast = index == groupNames.lastIndex
                             PillTile(
                                 label = label,
                                 isSelected = g == group,
-                                leadingIcon = null,
+                                leadingIcon = if (g == "Favorites") Icons.Filled.Favorite else null,
                                 onFocused = { focusedCategory[0] = index },
                                 onClick = { onGroupSelect(g) },
                                 modifier = (if (g == group) Modifier.focusRequester(currentCategoryFocus) else Modifier)
@@ -982,13 +983,14 @@ private fun ChannelCard(
                     }
                 }
                 if (isFav) {
-                    Text(
-                        "★",
-                        fontSize = 16.sp,
-                        color = Color.White,
+                    Icon(
+                        Icons.Filled.Favorite,
+                        contentDescription = "Favourite",
+                        tint = Color.White,
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(8.dp),
+                            .padding(8.dp)
+                            .size(18.dp),
                     )
                 }
             }

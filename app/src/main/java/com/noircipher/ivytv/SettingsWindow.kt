@@ -71,6 +71,7 @@ fun SettingsWindow(
     var eqOn by remember { mutableStateOf(prefs.getBoolean("eq_on", false)) }
     var gains by remember { mutableStateOf(parseGains(prefs.getString("eq_gains2", null))) }
     var delayMs by remember { mutableIntStateOf(prefs.getInt("audio_delay_ms", 0).coerceIn(-500, 500)) }
+    var stayLive by remember { mutableStateOf(prefs.getBoolean("stay_live", true)) }
     var bootOn by remember { mutableStateOf(prefs.getBoolean("start_on_boot", false)) }
     var overlayOk by remember { mutableStateOf(canOverlay(ctx)) }
     var section by remember { mutableStateOf("Playlist") }
@@ -176,6 +177,11 @@ fun SettingsWindow(
                             bootOn = bootOn,
                             overlayOk = overlayOk,
                             ctx = ctx,
+                            stayLive = stayLive,
+                            onToggleStayLive = {
+                                stayLive = !stayLive
+                                prefs.edit().putBoolean("stay_live", stayLive).apply()
+                            },
                             onToggleBoot = {
                                 bootOn = !bootOn
                                 prefs.edit().putBoolean("start_on_boot", bootOn).apply()
@@ -304,7 +310,8 @@ private fun PlaylistSection(
 
 @Composable
 private fun GeneralSection(
-    bootOn: Boolean, overlayOk: Boolean, ctx: android.content.Context, onToggleBoot: () -> Unit
+    bootOn: Boolean, overlayOk: Boolean, ctx: android.content.Context,
+    stayLive: Boolean, onToggleStayLive: () -> Unit, onToggleBoot: () -> Unit
 ) {
     SectionTitle("Startup")
     Row2(
@@ -317,6 +324,13 @@ private fun GeneralSection(
             else "Allow \"Display over other apps\" for Ivy TV in the TV's Settings > Apps > Special app access."
         )
     }
+    Spacer(Modifier.height(20.dp))
+    SectionTitle("Live TV")
+    Row2("Stay at live    [ ${if (stayLive) "ON" else "OFF"} ]", false) { onToggleStayLive() }
+    Hint(
+        if (stayLive) "After a long stall, a reconnect or returning to the app, playback jumps to live."
+        else "Playback carries on where it stopped, when the stream allows it."
+    )
 }
 
 @Composable
