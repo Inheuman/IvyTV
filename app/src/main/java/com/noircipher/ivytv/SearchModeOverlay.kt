@@ -238,10 +238,6 @@ fun SearchModeOverlay(
                                         Modifier.fillMaxWidth(),
                                     )
                                 }
-                                        },
-                                        modifier = Modifier.fillMaxWidth().height(44.dp),
-                                    ) { Text("Clear recent", fontSize = 15.sp, color = LocalContentColor.current) }
-                                }
                             }
                         }
                     }
