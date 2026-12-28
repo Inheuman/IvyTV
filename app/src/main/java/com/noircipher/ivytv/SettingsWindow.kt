@@ -54,7 +54,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val SECTIONS = listOf("Playlist", "General", "Equalizer", "About")
+private val SECTIONS = listOf("Playlist", "General", "Audio", "About")
 
 @Composable
 fun SettingsWindow(
@@ -65,10 +65,6 @@ fun SettingsWindow(
     val ctx = LocalContext.current
     val target = confirm?.let { playlists.getOrNull(it) }
 
-    // "adv_features" is the old master switch: honour it once so nobody's equaliser turns itself on.
-    var eqOn by remember {
-        mutableStateOf(prefs.getBoolean("eq_on", false) && prefs.getBoolean("adv_features", true))
-    }
     var gains by remember { mutableStateOf(parseGains(prefs.getString("eq_gains2", null))) }
     var stayLive by remember { mutableStateOf(prefs.getBoolean("stay_live", true)) }
     var bootOn by remember { mutableStateOf(prefs.getBoolean("start_on_boot", false)) }
@@ -79,11 +75,10 @@ fun SettingsWindow(
 
     fun save() {
         prefs.edit()
-            .remove("adv_features").remove("audio_delay_ms")
-            .putBoolean("eq_on", eqOn)
+            .remove("audio_delay_ms")
             .putString("eq_gains2", formatGains(gains))
             .apply()
-        AppEqualizer.update(eqOn, gains)
+        AppEqualizer.update(gains)
     }
 
     DisposableEffect(ctx) {
@@ -106,11 +101,10 @@ fun SettingsWindow(
 
     if (page == "eq") {
         Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
-            Text("Equalizer", fontSize = 40.sp, modifier = Modifier.padding(bottom = 24.dp))
+            Text("Equalizer", fontSize = 40.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 24.dp))
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 EqualizerView(
-                    eqOn, gains,
-                    onToggle = { eqOn = !eqOn; save() },
+                    gains,
                     onGains = { gains = it; save() },
                     onBack = { page = "main"; returned = true }
                 )
@@ -194,9 +188,9 @@ fun SettingsWindow(
                                 }
                             }
                         )
-                        "Equalizer" -> {
-                            SectionTitle("Equalizer")
-                            Row2("Equalizer (${if (eqOn) "on" else "off"})…    ▶", false, autoFocus = returned) {
+                        "Audio" -> {
+                            SectionTitle("Audio")
+                            Row2("Equalizer    ▶", false, autoFocus = returned) {
                                 page = "eq"
                             }
                         }
@@ -301,10 +295,7 @@ private fun GeneralSection(
     stayLive: Boolean, onToggleStayLive: () -> Unit, onToggleBoot: () -> Unit
 ) {
     SectionTitle("Startup")
-    Row2(
-        "Start last channel when TV turns on    [ ${if (bootOn) "ON" else "OFF"} ]",
-        false, autoFocus = true
-    ) { onToggleBoot() }
+    ToggleRow("Start last channel when TV turns on", bootOn, autoFocus = true) { onToggleBoot() }
     if (bootOn) {
         Hint(
             if (overlayOk) "Ivy TV opens by itself when the TV starts up and plays your last channel. Works after a full start-up, not after a wake from standby."
@@ -313,7 +304,7 @@ private fun GeneralSection(
     }
     Spacer(Modifier.height(20.dp))
     SectionTitle("Live TV")
-    Row2("Stay at live    [ ${if (stayLive) "ON" else "OFF"} ]", false) { onToggleStayLive() }
+    ToggleRow("Stay at live", stayLive) { onToggleStayLive() }
     Hint(
         if (stayLive) "After a long stall, a reconnect or returning to the app, playback jumps to live."
         else "Playback carries on where it stopped, when the stream allows it."

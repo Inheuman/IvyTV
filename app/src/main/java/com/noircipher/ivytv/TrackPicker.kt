@@ -76,7 +76,7 @@ fun TrackPicker(player: Player, onClose: () -> Unit) {
                 if (type == C.TRACK_TYPE_TEXT) {
                     val first = !focusGiven
                     focusGiven = true
-                    Row2("Off", textOff, autoFocus = first) { subtitlesOff() }
+                    Row2("Off", textOff, autoFocus = first, fillWidth = true) { subtitlesOff() }
                 }
                 var number = 0
                 for (group in tracks.groups.filter { it.type == type }) {
@@ -92,7 +92,7 @@ fun TrackPicker(player: Player, onClose: () -> Unit) {
                         val selected = group.isTrackSelected(i) && !(type == C.TRACK_TYPE_TEXT && textOff)
                         val first = !focusGiven
                         focusGiven = true
-                        Row2(if (selected) "✓  $name" else name, selected, autoFocus = first) {
+                        Row2(if (selected) "✓  $name" else name, selected, autoFocus = first, fillWidth = true) {
                             choose(group, i)
                         }
                     }

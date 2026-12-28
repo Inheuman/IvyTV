@@ -117,12 +117,12 @@ private fun DialogButton(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = focusRingColors(container = container),
+        colors = pillColors(container),
         border = focusRingBorder(shape),
         modifier = modifier.height(48.dp),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color.White)
+            Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = androidx.tv.material3.LocalContentColor.current)
         }
     }
 }

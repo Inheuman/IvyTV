@@ -197,7 +197,7 @@ fun SearchModeOverlay(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             item(key = "__header__") {
                                 Text(
@@ -235,7 +235,7 @@ fun SearchModeOverlay(
                                                 onClearRecent()
                                             }
                                         },
-                                        Modifier.fillMaxWidth(),
+                                        Modifier.width(160.dp),
                                     )
                                 }
                             }
@@ -286,15 +286,13 @@ private fun SearchOverlayItem(
         onLongClick = onLongClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = focusRingColors(
-            container = Color.Transparent,
-            focusedContainer = Color(0xFF1A1A1A),
-        ),
+        colors = pillColors(Color.Transparent),
         border = focusRingBorder(RoundedCornerShape(10.dp)),
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(if (showGroup) 56.dp else 40.dp)
     ) {
+        val tint = androidx.tv.material3.LocalContentColor.current
         Row(
             Modifier
                 .fillMaxSize()
@@ -306,7 +304,7 @@ private fun SearchOverlayItem(
                     channel.name,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color.White,
+                    color = tint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -314,7 +312,7 @@ private fun SearchOverlayItem(
                     Text(
                         channel.group,
                         fontSize = 13.sp,
-                        color = Color.White.copy(alpha = 0.55f),
+                        color = tint.copy(alpha = 0.6f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -324,7 +322,7 @@ private fun SearchOverlayItem(
                 Icon(
                     painterResource(R.drawable.ic_heart_filled),
                     contentDescription = "Favourite",
-                    tint = Color.White,
+                    tint = tint,
                     modifier = Modifier.padding(horizontal = 8.dp).size(18.dp),
                 )
             }
@@ -332,7 +330,7 @@ private fun SearchOverlayItem(
                 Box(
                     Modifier
                         .size(8.dp)
-                        .background(Color.White, RoundedCornerShape(50))
+                        .background(tint, RoundedCornerShape(50))
                 )
             }
         }
@@ -391,7 +389,7 @@ private fun KeyboardKey(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = focusRingColors(container = Color(0xFF1A1A1A), focusedContainer = Color(0xFF2A2A2A)),
+        colors = pillColors(Color(0xFF1A1A1A)),
         border = focusRingBorder(shape),
         modifier = modifier.height(50.dp),
     ) {
@@ -400,7 +398,7 @@ private fun KeyboardKey(
                 text = label,
                 fontSize = if (label.length > 1) 14.sp else 18.sp,
                 fontWeight = FontWeight.Medium,
-                color = Color.White,
+                color = androidx.tv.material3.LocalContentColor.current,
                 maxLines = 1,
             )
         }

@@ -195,11 +195,6 @@ fun PlayerScreen(
         filterChannels(activeGroup, channels, recent, favs)
     }
 
-    val groupCounts = remember(channels, recent, favs) {
-        channels.groupingBy { it.group }.eachCount() + listOf("All", "Favorites", "Recent").associateWith {
-            filterChannels(it, channels, recent, favs).size
-        }
-    }
 
     // Built in the background whenever the channel list changes, so opening search never waits on it.
     val searchIndex by produceState<SearchIndex?>(null, channels) {
@@ -378,7 +373,6 @@ fun PlayerScreen(
                 onTogglePin = { g -> saveCategories(if (g in pinned) pinned - g else pinned + g, hidden) },
                 onHide = { g -> saveCategories(pinned - g, hidden + g) },
                 onUnhide = { g -> saveCategories(pinned, hidden - g) },
-                groupCounts = groupCounts,
                 group = activeGroup,
                 playlists = playlists,
                 active = plIndex,

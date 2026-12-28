@@ -1,5 +1,13 @@
 package com.noircipher.ivytv
 
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Rect
 import android.content.Context
 import android.content.SharedPreferences
 import android.view.KeyEvent
@@ -130,7 +138,6 @@ fun parseGains(s: String?): FloatArray {
 fun formatGains(g: FloatArray): String = g.joinToString(",")
 
 class EqualizerProcessor : BaseAudioProcessor() {
-    @Volatile private var enabled = false
     @Volatile private var gainsDb = FloatArray(EQ_FREQS.size)
     private var applied: FloatArray? = null
     private var channels = 0
@@ -139,9 +146,8 @@ class EqualizerProcessor : BaseAudioProcessor() {
     private val active = BooleanArray(EQ_FREQS.size)
     private var state = DoubleArray(0)
 
-    fun update(on: Boolean, gains: FloatArray) {
+    fun update(gains: FloatArray) {
         gainsDb = gains.copyOf()
-        enabled = on
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -161,7 +167,7 @@ class EqualizerProcessor : BaseAudioProcessor() {
         if (size == 0) return
         val out = replaceOutputBuffer(size)
         val g = gainsDb
-        if (!enabled || g.all { it == 0f }) {
+        if (g.all { it == 0f }) {
             out.put(inputBuffer)
             out.flip()
             return
@@ -219,13 +225,12 @@ class EqualizerProcessor : BaseAudioProcessor() {
 }
 
 object AppEqualizer {
-    @Volatile private var on = false
     @Volatile private var gains = FloatArray(EQ_FREQS.size)
     @Volatile private var current: EqualizerProcessor? = null
 
     fun attach(p: EqualizerProcessor) {
         current = p
-        p.update(on, gains)
+        p.update(gains)
     }
 
     fun processor(): EqualizerProcessor? = current
@@ -233,20 +238,22 @@ object AppEqualizer {
     /** Makes [p] the processor that receives live EQ changes (used when a pre-built player is handed out). */
     fun setCurrent(p: EqualizerProcessor?) {
         current = p
-        p?.update(on, gains)
+        p?.update(gains)
     }
 
-    fun update(enabled: Boolean, g: FloatArray) {
-        on = enabled
+    fun update(g: FloatArray) {
         gains = g.copyOf()
-        current?.update(on, gains)
+        current?.update(gains)
     }
 
-    fun load(p: SharedPreferences) =
-        update(
-            p.getBoolean("eq_on", false) && p.getBoolean("adv_features", true),
-            parseGains(p.getString("eq_gains2", null))
-        )
+    fun load(p: SharedPreferences) {
+        // Earlier versions had an on/off switch. If it was off, start flat so the sound does not change.
+        if (!p.getBoolean("eq_on", true) || !p.getBoolean("adv_features", true)) {
+            p.edit().remove("eq_gains2").apply()
+        }
+        p.edit().remove("eq_on").remove("adv_features").apply()
+        update(parseGains(p.getString("eq_gains2", null)))
+    }
 }
 
 class EqRenderersFactory(ctx: Context) : DefaultRenderersFactory(ctx) {
@@ -267,28 +274,21 @@ class EqRenderersFactory(ctx: Context) : DefaultRenderersFactory(ctx) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Screen (shown from Settings, only when "Advanced features" is on)
+// Screen (shown from Settings > Audio)
 // ---------------------------------------------------------------------------------------------
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EqualizerView(
-    eqOn: Boolean, gains: FloatArray,
-    onToggle: () -> Unit, onGains: (FloatArray) -> Unit, onBack: () -> Unit
+    gains: FloatArray,
+    onGains: (FloatArray) -> Unit, onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val bandRowState = rememberLazyListState()
+    val firstBand = remember { FocusRequester() }
+    LaunchedEffect(Unit) { firstBand.requestWhenReady() }
 
     Column {
-        Text(
-            "Equalizer",
-            color = Color.Gray,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(start = 12.dp, bottom = 6.dp)
-        )
-        Row2("Equalizer: ${if (eqOn) "ON" else "OFF"}", false, autoFocus = true) { onToggle() }
-        Spacer(Modifier.height(8.dp))
-
         // Single scrollable row of 31 bands, each 84dp wide. The trailing
         // inset (end = 120.dp) guarantees the next unseen band peeks in on
         // the right edge of the screen so the user knows there's more content.
@@ -302,8 +302,8 @@ fun EqualizerView(
                 EqBand(
                     label = label,
                     gain = gains[i],
-                    on = eqOn,
-                    modifier = Modifier.width(84.dp),
+                    modifier = Modifier.width(84.dp)
+                        .then(if (i == 0) Modifier.focusRequester(firstBand) else Modifier),
                     onFocused = {
                         scope.launch {
                             bandRowState.animateScrollToItem((i - 1).coerceAtLeast(0))
@@ -314,17 +314,11 @@ fun EqualizerView(
             }
         }
 
-        Text(
-            if (eqOn) "OK on a band, then ▲▼ to adjust it in 0.5 dB steps between ±15 dB. OK again when done."
-            else "The equalizer is off. Turn it on above to hear your changes.",
-            color = Color.Gray,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(12.dp)
-        )
+        Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             EQ_PRESETS.forEach { (name, values) ->
                 Box(Modifier.weight(1f)) {
-                    Row2(name, values.contentEquals(gains)) { onGains(values.copyOf()) }
+                    Row2(name, values.contentEquals(gains), fillWidth = true) { onGains(values.copyOf()) }
                 }
             }
         }
@@ -343,7 +337,6 @@ fun EqualizerView(
 private fun EqBand(
     label: String,
     gain: Float,
-    on: Boolean,
     modifier: Modifier,
     onFocused: () -> Unit,
     onChange: (Float) -> Unit,
@@ -351,28 +344,12 @@ private fun EqBand(
     var focused by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
 
-    val density = LocalDensity.current
-    val focusRadiusPx = with(density) { 8.dp.toPx() }
-    val ringWidthPx = with(density) { FocusRingWidth.toPx() }
-    val barRadiusPx = with(density) { 3.dp.toPx() }
-    val centerLineLeftPx = with(density) { (-4).dp.toPx() }
-    val centerLineWidthPx = with(density) { 8.dp.toPx() }
-    val focusColor = if (editing) Color(0xFF4A4A4A) else Color(0xFF333333)
-    val barColor = Color(0xFF2A2A2A)
-    val fillColor = if (on) Color.White else Color(0xFF777777)
-    val centerLineColor = Color(0xFF9E9E9E)
+    val content = if (focused) Color.Black else Color.White
 
     Column(
         modifier.height(190.dp)
             .drawBehind {
-                if (focused) {
-                    drawRoundRect(focusColor, cornerRadius = CornerRadius(focusRadiusPx))
-                    drawRoundRect(
-                        FocusRingColor,
-                        cornerRadius = CornerRadius(focusRadiusPx),
-                        style = Stroke(width = ringWidthPx)
-                    )
-                }
+                if (focused) drawRoundRect(Color.White, cornerRadius = CornerRadius(12.dp.toPx()))
             }
             .onFocusChanged {
                 focused = it.isFocused
@@ -400,32 +377,61 @@ private fun EqBand(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            formatDb(gain),
+            if (editing) "\u2195 ${formatDb(gain)}" else formatDb(gain),
             fontSize = 11.sp,
-            color = if (editing) Color.White else Color.Gray,
+            fontWeight = if (editing) FontWeight.Bold else FontWeight.Normal,
+            color = content,
             modifier = Modifier.padding(top = 4.dp)
         )
-        Canvas(Modifier.weight(1f).width(14.dp).padding(vertical = 6.dp)) {
-            val mid = size.height / 2f
-            val per = mid / EQ_RANGE
-            drawRoundRect(barColor, cornerRadius = CornerRadius(barRadiusPx))
-            val y = mid - gain * per
-            drawRect(
-                fillColor,
-                topLeft = Offset(0f, minOf(y, mid)),
-                size = Size(size.width, abs(y - mid))
-            )
-            drawRect(
-                centerLineColor,
-                topLeft = Offset(centerLineLeftPx, mid - 1f),
-                size = Size(size.width + centerLineWidthPx, 2f)
-            )
-        }
+        BandSlider(gain, content, editing, Modifier.weight(1f).width(40.dp).padding(vertical = 6.dp))
         Text(
             label,
             fontSize = 11.sp,
-            color = Color.White,
+            color = content,
             modifier = Modifier.padding(bottom = 4.dp)
+        )
+    }
+}
+
+/** Android 17 style vertical slider: thick track, bar handle with a gap around it, filled from the middle. */
+@Composable
+private fun BandSlider(gain: Float, color: Color, editing: Boolean, modifier: Modifier) {
+    Canvas(modifier) {
+        val track = 16.dp.toPx()
+        val handle = 4.dp.toPx()
+        val gap = 4.dp.toPx()
+        val handleWidth = if (editing) size.width else size.width * 0.8f
+        val inset = handle / 2f + gap
+        val mid = size.height / 2f
+        val y = mid - gain / EQ_RANGE * (mid - inset)
+        val left = (size.width - track) / 2f
+        val outer = CornerRadius(track / 2f)
+        val inner = CornerRadius(2.dp.toPx())
+
+        fun part(top: Float, bottom: Float, topCorner: CornerRadius, bottomCorner: CornerRadius) {
+            if (bottom <= top) return
+            val path = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        Rect(left, top, left + track, bottom),
+                        topLeft = topCorner, topRight = topCorner,
+                        bottomRight = bottomCorner, bottomLeft = bottomCorner
+                    )
+                )
+            }
+            drawPath(path, color.copy(alpha = 0.25f))
+            // The stretch between the middle (0 dB) and the handle is solid.
+            clipRect(top = minOf(mid, y), bottom = maxOf(mid, y)) { drawPath(path, color) }
+        }
+
+        part(0f, y - inset, outer, inner)
+        part(y + inset, size.height, inner, outer)
+        drawCircle(color.copy(alpha = 0.6f), 2.dp.toPx(), Offset(size.width / 2f + track, mid))
+        drawRoundRect(
+            color,
+            topLeft = Offset((size.width - handleWidth) / 2f, y - handle / 2f),
+            size = Size(handleWidth, handle),
+            cornerRadius = CornerRadius(handle / 2f)
         )
     }
 }

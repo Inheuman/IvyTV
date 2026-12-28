@@ -187,11 +187,11 @@ private const val PANE_RECENTS = 0
 private const val PANE_CHANNELS = 1
 private const val PANE_CATEGORIES = 2
 private const val PANE_PLAYLISTS = 3
-private const val PANE_SETTINGS = 4
-private const val PANE_COUNT = 5
+private const val PANE_COUNT = 4
 private const val MAX_RECENTS = 10
 
 private val PANE_GAP = 6.dp
+private val RAIL_END_FADE = 48.dp
 
 /** How much of the next pane shows below the last fully visible one. */
 private val PANE_PEEK = 30.dp
@@ -321,7 +321,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     onTogglePin: (String) -> Unit,
     onHide: (String) -> Unit,
     onUnhide: (String) -> Unit,
-    groupCounts: Map<String, Int>,
     group: String,
     playlists: List<Playlist>,
     active: Int,
@@ -371,11 +370,10 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val focusedChannel = remember { intArrayOf(-1) }
     val focusedCategory = remember { intArrayOf(-1) }
     val focusedPlaylist = remember { intArrayOf(-1) }
-    val focusedSettings = remember { intArrayOf(-1) }
     val channelBounce = remember { EdgeBounce() }
     val categoryBounce = remember { EdgeBounce() }
     val playlistBounce = remember { EdgeBounce() }
-    val settingsBounce = remember { EdgeBounce() }
+    val addPlaylistFocus = remember { FocusRequester() }
     val holdStartAt = remember { LongArray(1) }
     val holdSteps = remember { IntArray(1) }
 
@@ -409,7 +407,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val paneState = remember {
         mutableIntStateOf(
             when {
-                startOnExit -> PANE_SETTINGS
+                startOnExit -> PANE_PLAYLISTS
                 openFocusUrl != null -> PANE_CHANNELS
                 else -> PANE_CATEGORIES
             }
@@ -740,7 +738,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 210.dp) // keeps the panes still when the list is empty
+                                .heightIn(min = 190.dp) // keeps the panes still when the list is empty
                                 .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_CHANNELS }
                                 .graphicsLayer {
                                     translationX = channelBounce.offset.value * density
@@ -766,7 +764,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                 val isLast = index == shownChannels.lastIndex
                                 ChannelCard(
                                     channel = channel,
-                                    number = index + 1,
                                     isCurrent = channel.url == currentUrl,
                                     isFav = channel.url in favs,
                                     onFocused = {
@@ -819,7 +816,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             ),
                     ) {
                         itemsIndexed(groupNames, key = { _, g -> g }, contentType = { _, _ -> "pill" }) { index, g ->
-                            val label = if (g == "Favorites") g else "$g · ${groupCounts[g] ?: 0}"
+                            val label = g
                             val isLast = index == groupNames.lastIndex
                             val manageable = g != "All" && g != "Favorites"
                             Row(
@@ -845,7 +842,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                         if (hiddenGroups.isNotEmpty()) {
                             item(key = "__hidden__") {
                                 PillTile(
-                                    label = "Hidden · ${hiddenGroups.size}",
+                                    label = "Hidden",
                                     isSelected = false,
                                     leadingIcon = null,
                                     onFocused = { focusedCategory[0] = groupNames.size },
@@ -857,98 +854,113 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     }
                 }
 
-                // ── Pane 2: Playlists (peeks until focused) ───────────────────────────────
-                CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
-                    LazyRow(
-                        state = playlistRowState,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_PLAYLISTS }
-                            .graphicsLayer { translationX = playlistBounce.offset.value * density }
-                            .onPreviewKeyEvent(
-                                railKeys(
-                                    bounce = playlistBounce,
-                                    focused = focusedPlaylist,
-                                    lastIndex = { playlists.size }, // playlists + the "Add playlist" pill
-                                    accelerate = false,
-                                    up = ::toCategory,
-                                    down = ::toSettings,
+                // ── Pane 3: Playlists, with Settings and Exit fixed on the right ───────────
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_PLAYLISTS },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+                        LazyRow(
+                            state = playlistRowState,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(start = SAFE_H, end = RAIL_END_FADE, top = 6.dp, bottom = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                // Pills fade out as they reach the fixed buttons.
+                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .drawWithContent {
+                                    drawContent()
+                                    if (playlistRowState.canScrollForward) {
+                                        drawRect(
+                                            brush = Brush.horizontalGradient(
+                                                listOf(Color.Black, Color.Transparent),
+                                                startX = size.width - RAIL_END_FADE.toPx(),
+                                                endX = size.width,
+                                            ),
+                                            blendMode = BlendMode.DstIn,
+                                        )
+                                    }
+                                }
+                                .graphicsLayer { translationX = playlistBounce.offset.value * density }
+                                .onPreviewKeyEvent(
+                                    railKeys(
+                                        bounce = playlistBounce,
+                                        focused = focusedPlaylist,
+                                        lastIndex = { playlists.size + 1 }, // Settings follows "Add playlist"
+                                        accelerate = false,
+                                        up = ::toCategory,
+                                        down = ::toSettings,
+                                    )
+                                ),
+                        ) {
+                            itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
+                                PillTile(
+                                    label = pl.name,
+                                    isSelected = index == active,
+                                    leadingIcon = null,
+                                    onFocused = { focusedPlaylist[0] = index },
+                                    onClick = { onPlaylistSelected(index) },
+                                    modifier = (
+                                        if (index == active) Modifier.focusRequester(currentPlaylistFocus)
+                                        else Modifier
+                                        ).then(edgeLock(first = index == 0, last = false)),
                                 )
-                            ),
-                    ) {
-                        itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
-                            PillTile(
-                                label = pl.name,
-                                isSelected = index == active,
-                                leadingIcon = null,
-                                onFocused = { focusedPlaylist[0] = index },
-                                onClick = { onPlaylistSelected(index) },
-                                modifier = (
-                                    if (index == active) Modifier.focusRequester(currentPlaylistFocus)
-                                    else Modifier
-                                    ).then(edgeLock(first = index == 0, last = false)),
-                            )
-                        }
-                        item(key = "__add__") {
-                            PillTile(
-                                label = "Add playlist",
-                                isSelected = false,
-                                leadingIcon = Icons.Default.Add,
-                                onFocused = { focusedPlaylist[0] = playlists.size },
-                                onClick = onAddPlaylist,
-                                // Last pill of the rail (and the first too while there are no playlists).
-                                modifier = edgeLock(first = playlists.isEmpty(), last = true),
-                            )
+                            }
+                            item(key = "__add__") {
+                                PillTile(
+                                    label = "Add playlist",
+                                    isSelected = false,
+                                    leadingIcon = Icons.Default.Add,
+                                    onFocused = { focusedPlaylist[0] = playlists.size },
+                                    onClick = onAddPlaylist,
+                                    modifier = Modifier
+                                        .focusRequester(addPlaylistFocus)
+                                        .focusProperties { right = settingsFocus }
+                                        .then(edgeLock(first = playlists.isEmpty(), last = false)),
+                                )
+                            }
                         }
                     }
-                }
 
-                // ── Pane 3: Settings + Exit ───────────────────────────────────────────────
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_SETTINGS }
-                        .graphicsLayer { translationX = settingsBounce.offset.value * density }
-                        .padding(horizontal = SAFE_H, vertical = 6.dp)
-                        .onPreviewKeyEvent(
-                            railKeys(
-                                bounce = settingsBounce,
-                                focused = focusedSettings,
-                                lastIndex = { 1 }, // Settings, Exit
-                                accelerate = false,
-                                up = ::toPlaylist,
-                                down = { true }, // last pane: swallow Down so focus can't leak out of the rail
-                            )
-                        ),
-                ) {
-                    PillTile(
-                        label = "Settings",
-                        isSelected = false,
-                        leadingIcon = Icons.Default.Settings,
-                        onFocused = { focusedSettings[0] = 0 },
-                        onClick = onOpenSettings,
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .focusRequester(settingsFocus)
-                            .focusProperties { down = FocusRequester.Cancel }
-                            .then(edgeLock(first = true, last = false)),
-                    )
-                    PillTile(
-                        label = "Exit",
-                        isSelected = false,
-                        leadingIcon = Icons.AutoMirrored.Filled.ExitToApp,
-                        onFocused = { focusedSettings[0] = 1 },
-                        onClick = onOpenExit,
-                        modifier = Modifier
-                            .focusRequester(exitFocus)
-                            .focusProperties {
-                                right = FocusRequester.Cancel
-                                down = FocusRequester.Cancel
+                            .padding(start = 8.dp, end = SAFE_H)
+                            .onPreviewKeyEvent { e ->
+                                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (e.nativeKeyEvent.keyCode) {
+                                    KEYCODE_DPAD_UP -> toCategory()
+                                    KEYCODE_DPAD_LEFT ->
+                                        if (playlistRowState.layoutInfo.visibleItemsInfo.none { it.index == playlists.size }) {
+                                            jumpTo(playlistRowState, playlists.size, addPlaylistFocus)
+                                        } else false
+                                    KEYCODE_DPAD_DOWN -> true // nothing below
+                                    else -> false
+                                }
                             },
-                    )
+                    ) {
+                        IconPill(
+                            icon = Icons.Default.Settings,
+                            description = "Settings",
+                            tint = null,
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .focusRequester(settingsFocus)
+                                .focusProperties { left = addPlaylistFocus },
+                        )
+                        IconPill(
+                            icon = Icons.AutoMirrored.Filled.ExitToApp,
+                            description = "Exit",
+                            tint = Color(0xFFFF3B30),
+                            onClick = onOpenExit,
+                            modifier = Modifier
+                                .focusRequester(exitFocus)
+                                .focusProperties { right = FocusRequester.Cancel },
+                        )
+                    }
                 }
             }
         }
@@ -1068,7 +1080,6 @@ private fun LogoPlaceholder(name: String, size: androidx.compose.ui.unit.Dp) {
 @Composable
 private fun ChannelCard(
     channel: Channel,
-    number: Int,
     isCurrent: Boolean,
     isFav: Boolean,
     onFocused: () -> Unit,
@@ -1133,7 +1144,7 @@ private fun ChannelCard(
                     )
                 }
                 if (isCurrent) {
-                    NowPlayingBars(Modifier.align(Alignment.BottomStart).padding(8.dp))
+                    StreamBadge(Modifier.align(Alignment.BottomStart).padding(8.dp))
                 }
                 if (isFav) {
                     Icon(
@@ -1141,7 +1152,7 @@ private fun ChannelCard(
                         contentDescription = "Favourite",
                         tint = Color.White,
                         modifier = Modifier
-                            .align(Alignment.TopStart)
+                            .align(Alignment.TopEnd)
                             .padding(8.dp)
                             .size(18.dp),
                     )
@@ -1162,35 +1173,32 @@ private fun ChannelCard(
             lineHeight = 22.sp,
             modifier = Modifier.padding(horizontal = 2.dp),
         )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            "#$number",
-            fontSize = 15.sp,
-            color = Color(0xFFAAAAAA),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp),
-        )
+
     }
 }
 
-/** Three bouncing equaliser bars on the playing channel. Animates in the draw phase only. */
+/** A still, red "streaming" symbol on the channel that is playing. */
 @Composable
-private fun NowPlayingBars(modifier: Modifier = Modifier) {
-    val move = rememberInfiniteTransition(label = "playing")
-    val bars = listOf(420, 300, 520).map { ms ->
-        move.animateFloat(0.25f, 1f, infiniteRepeatable(tween(ms), RepeatMode.Reverse), label = "bar")
-    }
+private fun StreamBadge(modifier: Modifier = Modifier) {
     Canvas(
         modifier
             .background(Color(0xCC000000), RoundedCornerShape(6.dp))
-            .padding(6.dp)
-            .size(18.dp, 16.dp)
+            .padding(5.dp)
+            .size(24.dp, 20.dp)
     ) {
-        val w = size.width / 5
-        bars.forEachIndexed { i, level ->
-            val h = size.height * level.value
-            drawRect(Color.White, Offset(i * 2 * w, size.height - h), Size(w, h))
+        val red = Color(0xFFFF3B30)
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 2.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+        drawCircle(red, 3.dp.toPx(), center)
+        for (radius in listOf(6.5.dp.toPx(), 10.5.dp.toPx())) {
+            for (start in listOf(-45f, 135f)) {
+                drawArc(
+                    red, start, 90f, useCenter = false,
+                    topLeft = Offset(center.x - radius, center.y - radius),
+                    size = Size(radius * 2, radius * 2), style = stroke
+                )
+            }
         }
     }
 }
@@ -1261,7 +1269,7 @@ private fun PillTile(
         onLongClick = onLongClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = focusRingColors(container = CardColor),
+        colors = pillColors(CardColor, if (isSelected) Color.White else Color(0xFFDDDDDD)),
         border = focusRingBorder(shape),
         modifier = Modifier
             .height(44.dp)
@@ -1273,19 +1281,49 @@ private fun PillTile(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (leadingIcon != null) {
-                Icon(leadingIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(leadingIcon, contentDescription = null, tint = androidx.tv.material3.LocalContentColor.current, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
             } else if (isSelected) {
-                Box(Modifier.size(7.dp).background(Color.White, RoundedCornerShape(50)))
+                Box(Modifier.size(7.dp).background(androidx.tv.material3.LocalContentColor.current, RoundedCornerShape(50)))
                 Spacer(Modifier.width(10.dp))
             }
             Text(
                 label,
                 fontSize = 17.sp,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isSelected) Color.White else Color(0xFFDDDDDD),
+                color = androidx.tv.material3.LocalContentColor.current,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** A round button with only an icon. [tint] keeps its own colour; null follows the selection colour. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun IconPill(
+    icon: ImageVector,
+    description: String,
+    tint: Color?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(50)
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        colors = pillColors(CardColor),
+        border = focusRingBorder(shape),
+        modifier = modifier.size(44.dp),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                icon,
+                contentDescription = description,
+                tint = tint ?: androidx.tv.material3.LocalContentColor.current,
+                modifier = Modifier.size(22.dp),
             )
         }
     }

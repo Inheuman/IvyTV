@@ -62,12 +62,13 @@ fun SearchBar(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = focusRingColors(container = Color(0xFF0D0D0D)),
+        colors = pillColors(Color(0xFF0D0D0D)),
         border = focusRingBorder(shape),
         modifier = modifier
             .width(SearchBarSpec.Width)
             .height(SearchBarSpec.Height),
     ) {
+        val tint = androidx.tv.material3.LocalContentColor.current
         Row(
             Modifier
                 .fillMaxSize()
@@ -77,13 +78,13 @@ fun SearchBar(
             Icon(
                 Icons.Default.Search,
                 contentDescription = "Search",
-                tint = Color.White.copy(alpha = 0.6f),
+                tint = tint.copy(alpha = 0.6f),
                 modifier = Modifier.size(SearchBarSpec.IconSize),
             )
             Spacer(Modifier.width(SearchBarSpec.IconGap))
             Text(
                 text = if (text.isEmpty()) placeholder else text,
-                color = if (text.isEmpty()) Color.White.copy(alpha = 0.5f) else Color.White,
+                color = if (text.isEmpty()) tint.copy(alpha = 0.6f) else tint,
                 fontSize = SearchBarSpec.FontSize,
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,

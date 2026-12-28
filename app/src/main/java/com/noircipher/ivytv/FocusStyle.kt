@@ -45,3 +45,13 @@ fun focusRingColors(
     focusedContainerColor = focusedContainer,
     focusedContentColor = content,
 )
+
+/** Pills, keys and list rows: filled white with black content while selected. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+fun pillColors(container: Color, content: Color = Color.White) = ClickableSurfaceDefaults.colors(
+    containerColor = container,
+    contentColor = content,
+    focusedContainerColor = Color.White,
+    focusedContentColor = Color.Black,
+)

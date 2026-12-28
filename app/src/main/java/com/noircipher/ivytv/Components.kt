@@ -1,5 +1,7 @@
 package com.noircipher.ivytv
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.animation.core.animateFloatAsState
 import android.view.KeyEvent
 import android.view.View
 import androidx.compose.animation.AnimatedVisibility
@@ -78,7 +80,7 @@ suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun Row2(
-    label: String, selected: Boolean, autoFocus: Boolean = false,
+    label: String, selected: Boolean, autoFocus: Boolean = false, fillWidth: Boolean = false,
     onClick: () -> Unit
 ) {
     val fr = remember { FocusRequester() }
@@ -100,7 +102,7 @@ fun Row2(
         modifier = Modifier
             .focusRequester(fr)
             .onFocusChanged { focused = it.isFocused }
-            .fillMaxWidth()
+            .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
             .padding(vertical = Design.RowGap)
     ) {
         Row(
@@ -220,5 +222,58 @@ fun BufferingOverlay(visible: Boolean) {
         ) {
             BufferingBar()
         }
+    }
+}
+
+/** A setting that is on or off, shown with a slider-style switch. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+fun ToggleRow(label: String, checked: Boolean, autoFocus: Boolean = false, onClick: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    if (autoFocus) LaunchedEffect(Unit) { focus.requestWhenReady() }
+    val shape = RoundedCornerShape(50)
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        colors = pillColors(Color.Transparent),
+        modifier = Modifier.focusRequester(focus).padding(vertical = Design.RowGap),
+    ) {
+        val tint = androidx.tv.material3.LocalContentColor.current
+        Row(
+            Modifier.padding(horizontal = Design.PadH, vertical = Design.PadV),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, maxLines = 1, color = tint)
+            Spacer(Modifier.width(20.dp))
+            SliderSwitch(checked, tint)
+        }
+    }
+}
+
+/** A thick track with a bar handle: filled and to the right when on, faint and to the left when off. */
+@Composable
+private fun SliderSwitch(checked: Boolean, color: Color) {
+    val position by animateFloatAsState(if (checked) 1f else 0f, tween(150), label = "switch")
+    Canvas(Modifier.size(56.dp, 28.dp)) {
+        val handle = 4.dp.toPx()
+        val gap = 4.dp.toPx()
+        val track = 16.dp.toPx()
+        val edge = 10.dp.toPx()
+        val x = edge + (size.width - 2 * edge) * position
+        val top = (size.height - track) / 2f
+        val radius = CornerRadius(track / 2f)
+        val leftEnd = x - handle / 2f - gap
+        if (leftEnd > 0f) {
+            drawRoundRect(
+                if (checked) color else color.copy(alpha = 0.3f),
+                Offset(0f, top), Size(leftEnd, track), radius
+            )
+        }
+        val rightStart = x + handle / 2f + gap
+        if (rightStart < size.width) {
+            drawRoundRect(color.copy(alpha = 0.3f), Offset(rightStart, top), Size(size.width - rightStart, track), radius)
+        }
+        drawRoundRect(color, Offset(x - handle / 2f, 0f), Size(handle, size.height), CornerRadius(handle / 2f))
     }
 }

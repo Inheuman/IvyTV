@@ -75,7 +75,7 @@ internal fun CategoryMenu(title: String, options: List<Pair<String, () -> Unit>>
                     onClick = action,
                     shape = ClickableSurfaceDefaults.shape(shape),
                     scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-                    colors = focusRingColors(container = Color(0xFF2E2E2E)),
+                    colors = pillColors(Color(0xFF2E2E2E)),
                     border = focusRingBorder(shape),
                     modifier = Modifier
                         .fillMaxWidth()

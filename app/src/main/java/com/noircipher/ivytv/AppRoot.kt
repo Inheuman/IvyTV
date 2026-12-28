@@ -425,15 +425,15 @@ private fun TvPrimaryButton(
         onClick = { if (enabled) onClick() },
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = focusRingColors(
-            container = if (enabled) Color(0xFF3A3A3A) else Color(0xFF2A2A2A),
-            content = if (enabled) Color.White else Color(0xFF777777),
+        colors = pillColors(
+            if (enabled) Color(0xFF3A3A3A) else Color(0xFF2A2A2A),
+            if (enabled) Color.White else Color(0xFF777777),
         ),
         border = focusRingBorder(shape),
         modifier = Modifier.fillMaxWidth().height(52.dp)
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = androidx.tv.material3.LocalContentColor.current)
         }
     }
 }
@@ -446,16 +446,12 @@ private fun TvSecondaryButton(label: String, onClick: () -> Unit) {
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = focusRingColors(
-            container = Color.Transparent,
-            content = Color(0xFFBBBBBB),
-            focusedContainer = Color(0xFF2A2A2A),
-        ),
+        colors = pillColors(Color.Transparent, Color(0xFFBBBBBB)),
         border = focusRingBorder(shape),
         modifier = Modifier.fillMaxWidth().height(44.dp)
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(label, fontSize = 13.sp)
+            Text(label, fontSize = 13.sp, color = androidx.tv.material3.LocalContentColor.current)
         }
     }
 }
@@ -477,10 +473,10 @@ fun StatusScreen(
                 Text(error ?: "Nothing to show", fontSize = 20.sp, color = Color.White)
                 Spacer(Modifier.height(24.dp))
                 Column(Modifier.width(320.dp)) {
-                    Row2("Retry", false) { onRetry() }
-                    Row2("Add playlist", false) { onAdd() }
-                    Row2("Edit playlist link", false) { onEdit() }
-                    Row2("Remove this playlist", false) { onRemove() }
+                    Row2("Retry", false, fillWidth = true) { onRetry() }
+                    Row2("Add playlist", false, fillWidth = true) { onAdd() }
+                    Row2("Edit playlist link", false, fillWidth = true) { onEdit() }
+                    Row2("Remove this playlist", false, fillWidth = true) { onRemove() }
                 }
             }
         }
