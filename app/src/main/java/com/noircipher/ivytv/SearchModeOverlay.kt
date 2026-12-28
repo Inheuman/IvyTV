@@ -1,9 +1,9 @@
 package com.noircipher.ivytv
 
+import androidx.compose.runtime.DisposableEffect
 import android.view.KeyEvent
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Icon
 import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.rememberCoroutineScope
@@ -86,6 +86,7 @@ fun SearchModeOverlay(
     onClearRecent: () -> Unit,
     onChannelPicked: (Channel) -> Unit,
     onClose: () -> Unit,
+    onListening: (Boolean) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val listState: LazyListState = rememberLazyListState()
@@ -100,6 +101,11 @@ fun SearchModeOverlay(
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { queryBarFocus.requestWhenReady() }
     val voice = rememberVoiceSearch { spoken -> query = spoken.take(MAX_QUERY) }
+    // Mute playback while the microphone is open, and restore it when listening ends or search closes.
+    DisposableEffect(voice.listening) {
+        onListening(voice.listening)
+        onDispose { onListening(false) }
+    }
     LaunchedEffect(query) { listState.scrollToItem(0) }
 
     // The query that was searched last, with its results.
@@ -116,7 +122,7 @@ fun SearchModeOverlay(
     val searching = query.isNotBlank() && found.first != query
     val recents = remember(recentSearches, channels) {
         val byUrl = channels.associateBy { it.url }
-        recentSearches.mapNotNull { byUrl[it] }
+        recentSearches.mapNotNull { byUrl[it] }.take(6)
     }
 
     fun typeText(s: String) { if (query.length < MAX_QUERY) query += s }
@@ -212,6 +218,7 @@ fun SearchModeOverlay(
                                 SearchOverlayItem(
                                     channel = ch,
                                     isSelected = ch.url == currentUrl,
+                                    showGroup = !showingRecents,
                                     isFavorite = ch.url in favs,
                                     onClick = { onChannelPicked(ch) },
                                     onLongClick = { onFavToggle(ch) },
@@ -219,13 +226,18 @@ fun SearchModeOverlay(
                             }
                             if (showingRecents) {
                                 item(key = "__clear__") {
-                                    GlassButton(
-                                        onClick = {
+                                    KeyboardKey(
+                                        "Clear recent",
+                                        {
                                             // The list goes away, so move focus somewhere that stays.
                                             scope.launch {
                                                 keyboardFocus.requestWhenReady()
                                                 onClearRecent()
                                             }
+                                        },
+                                        Modifier.fillMaxWidth(),
+                                    )
+                                }
                                         },
                                         modifier = Modifier.fillMaxWidth().height(44.dp),
                                     ) { Text("Clear recent", fontSize = 15.sp, color = LocalContentColor.current) }
@@ -269,6 +281,7 @@ private fun SearchOverlayItem(
     channel: Channel,
     isSelected: Boolean,
     isFavorite: Boolean,
+    showGroup: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -301,13 +314,15 @@ private fun SearchOverlayItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    channel.group,
-                    fontSize = 13.sp,
-                    color = Color.White.copy(alpha = 0.55f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (showGroup) {
+                    Text(
+                        channel.group,
+                        fontSize = 13.sp,
+                        color = Color.White.copy(alpha = 0.55f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             if (isFavorite) {
                 Icon(
@@ -375,13 +390,23 @@ private fun KeyboardKey(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    GlassButton(onClick, modifier.height(50.dp)) {
-        Text(
-            text = label,
-            fontSize = if (label.length > 1) 14.sp else 18.sp,
-            fontWeight = FontWeight.Medium,
-            color = LocalContentColor.current,
-            maxLines = 1
-        )
+    val shape = RoundedCornerShape(10.dp)
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        colors = focusRingColors(container = Color(0xFF1A1A1A), focusedContainer = Color(0xFF2A2A2A)),
+        border = focusRingBorder(shape),
+        modifier = modifier.height(50.dp),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                fontSize = if (label.length > 1) 14.sp else 18.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                maxLines = 1,
+            )
+        }
     }
 }

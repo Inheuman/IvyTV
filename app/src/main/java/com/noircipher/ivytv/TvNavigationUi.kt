@@ -1,5 +1,12 @@
 package com.noircipher.ivytv
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.RepeatMode
 import android.view.KeyEvent.KEYCODE_DPAD_DOWN
 import android.view.KeyEvent.KEYCODE_DPAD_LEFT
 import android.view.KeyEvent.KEYCODE_DPAD_RIGHT
@@ -276,8 +283,11 @@ private fun PaneStackLayout(
         stack.gap = gap
         stack.peek = PANE_PEEK.roundToPx()
         stack.bottomPad = SAFE_BOTTOM.roundToPx()
-        val viewport = (stack.tops[PANE_CATEGORIES] + stack.heights[PANE_CATEGORIES] + gap + stack.peek -
-            stack.restOffset()).coerceAtMost(constraints.maxHeight)
+        val base = (stack.tops[PANE_CATEGORIES] + stack.heights[PANE_CATEGORIES] + gap + stack.peek -
+            stack.restOffset())
+        // Take up half of the spare height too, which lifts the whole stack off the bottom edge.
+        val viewport = if (constraints.hasBoundedHeight && constraints.maxHeight > base)
+            base + (constraints.maxHeight - base) / 2 else base.coerceAtMost(constraints.maxHeight)
         stack.viewportHeight = viewport
 
         layout(w, viewport) {
@@ -564,8 +574,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
             KEYCODE_DPAD_UP, KEYCODE_DPAD_DOWN -> {
                 val action = if (kc == KEYCODE_DPAD_DOWN) down else up
                 when {
-                    action == null -> false
-                    repeatCount > 0 -> true
+                    // A held key stops at the top rail instead of running on into search.
+                    action == null -> repeatCount > 0
                     else -> action()
                 }
             }
@@ -679,6 +689,14 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                 if (recents.isEmpty()) {
                     Spacer(Modifier)
                 } else {
+                    Column {
+                        Text(
+                            "Recent",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            modifier = Modifier.padding(start = SAFE_H),
+                        )
                     CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
                         LazyRow(
                             state = recentRowState,
@@ -709,6 +727,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                 )
                             }
                         }
+                    }
                     }
                 }
 
@@ -1114,15 +1133,7 @@ private fun ChannelCard(
                     )
                 }
                 if (isCurrent) {
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(6.dp)
-                            .background(Color(0xFFE53935), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Text("Watching", fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Bold)
-                    }
+                    NowPlayingBars(Modifier.align(Alignment.BottomStart).padding(8.dp))
                 }
                 if (isFav) {
                     Icon(
@@ -1160,6 +1171,27 @@ private fun ChannelCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 2.dp),
         )
+    }
+}
+
+/** Three bouncing equaliser bars on the playing channel. Animates in the draw phase only. */
+@Composable
+private fun NowPlayingBars(modifier: Modifier = Modifier) {
+    val move = rememberInfiniteTransition(label = "playing")
+    val bars = listOf(420, 300, 520).map { ms ->
+        move.animateFloat(0.25f, 1f, infiniteRepeatable(tween(ms), RepeatMode.Reverse), label = "bar")
+    }
+    Canvas(
+        modifier
+            .background(Color(0xCC000000), RoundedCornerShape(6.dp))
+            .padding(6.dp)
+            .size(18.dp, 16.dp)
+    ) {
+        val w = size.width / 5
+        bars.forEachIndexed { i, level ->
+            val h = size.height * level.value
+            drawRect(Color.White, Offset(i * 2 * w, size.height - h), Size(w, h))
+        }
     }
 }
 
@@ -1224,51 +1256,34 @@ private fun PillTile(
     onLongClick: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(50)
-    var focused by remember { mutableStateOf(false) }
-    val fill by animateColorAsState(if (focused) Color.White else GlassFill, tween(100), label = "fill")
-    val tint by animateColorAsState(if (focused) SelectedContent else Color.White, tween(100), label = "tint")
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        // The Row below paints the fill, so it can be animated.
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            focusedContainerColor = Color.Transparent,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, GlassEdge), shape = shape),
-            focusedBorder = Border.None,
-        ),
+        colors = focusRingColors(container = CardColor),
+        border = focusRingBorder(shape),
         modifier = Modifier
             .height(44.dp)
-            .onFocusChanged {
-                focused = it.hasFocus
-                if (it.hasFocus) onFocused()
-            }
+            .onFocusChanged { if (it.hasFocus) onFocused() }
             .then(modifier),
     ) {
         Row(
-            Modifier
-                .fillMaxHeight()
-                .background(fill, shape)
-                .then(if (focused) Modifier else Modifier.background(GlassShine, shape))
-                .padding(horizontal = 18.dp),
+            Modifier.fillMaxHeight().padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (leadingIcon != null) {
-                Icon(leadingIcon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+                Icon(leadingIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
             } else if (isSelected) {
-                Box(Modifier.size(7.dp).background(tint, shape))
+                Box(Modifier.size(7.dp).background(Color.White, RoundedCornerShape(50)))
                 Spacer(Modifier.width(10.dp))
             }
             Text(
                 label,
                 fontSize = 17.sp,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                color = tint,
+                color = if (isSelected) Color.White else Color(0xFFDDDDDD),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

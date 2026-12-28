@@ -455,6 +455,7 @@ fun PlayerScreen(
                 index = searchIndex,
                 currentUrl = currentUrl ?: "",
                 recentSearches = recentSearches,
+                onListening = { listening -> player.volume = if (listening) 0f else 1f },
                 favs = favs,
                 onFavToggle = { ch -> toggleFavorite(ch.url) },
                 onClearRecent = {
@@ -476,7 +477,7 @@ fun PlayerScreen(
                         prefs.edit().putString("ctx_$plIndex", "All").apply()
                     }
 
-                    val updated = (listOf(ch.url) + recentSearches).distinct().take(10)
+                    val updated = (listOf(ch.url) + recentSearches).distinct().take(6)
                     recentSearches = updated
                     prefs.edit().putString("recent_searches", updated.joinToString("\n")).apply()
                 },

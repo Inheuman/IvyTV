@@ -244,7 +244,7 @@ object AppEqualizer {
 
     fun load(p: SharedPreferences) =
         update(
-            p.getBoolean("adv_features", false) && p.getBoolean("eq_on", false),
+            p.getBoolean("eq_on", false) && p.getBoolean("adv_features", true),
             parseGains(p.getString("eq_gains2", null))
         )
 }
@@ -262,7 +262,7 @@ class EqRenderersFactory(ctx: Context) : DefaultRenderersFactory(ctx) {
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .setAudioProcessors(arrayOf<AudioProcessor>(eq))
             .build()
-        return DelayedAudioSink(sink)
+        return sink
     }
 }
 

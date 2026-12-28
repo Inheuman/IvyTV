@@ -84,28 +84,22 @@ fun Row2(
     val fr = remember { FocusRequester() }
     if (autoFocus) LaunchedEffect(Unit) { fr.requestWhenReady() }
 
-    val shape = remember { RoundedCornerShape(Design.Corner) }
-    val colors = ClickableSurfaceDefaults.colors(
-        containerColor = if (selected) SelectedBg else Color.Transparent,
-        contentColor = Color.White,
-        focusedContainerColor = FocusBg,
-        focusedContentColor = Color.White,
-    )
-    val border = ClickableSurfaceDefaults.border(
-        focusedBorder = Border(
-            border = RowBorderStroke,
-            shape = shape
-        )
-    )
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(50)
 
     Surface(
         onClick = onClick,
-        colors = colors,
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) SelectedBg else Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = Color.White,
+            focusedContentColor = Color.Black,
+        ),
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        border = border,
         modifier = Modifier
             .focusRequester(fr)
+            .onFocusChanged { focused = it.isFocused }
             .fillMaxWidth()
             .padding(vertical = Design.RowGap)
     ) {
@@ -113,45 +107,8 @@ fun Row2(
             Modifier.padding(horizontal = Design.PadH, vertical = Design.PadV),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, maxLines = 1)
+            Text(label, maxLines = 1, color = if (focused) Color.Black else Color.White)
         }
-    }
-}
-
-@OptIn(ExperimentalComposeUiApi::class)
-@Composable
-fun AdjustRow(label: String, onStep: (Int) -> Unit, onReset: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = Design.RowGap)
-            .drawBehind {
-                if (focused) {
-                    drawRoundRect(FocusBg, cornerRadius = CornerRadius(Design.Corner.toPx()))
-                    drawRoundRect(
-                        FocusRingColor,
-                        cornerRadius = CornerRadius(Design.Corner.toPx()),
-                        style = Stroke(width = FocusRingWidth.toPx())
-                    )
-                }
-            }
-            .onFocusChanged { focused = it.isFocused }
-            .onPreviewKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (e.nativeKeyEvent.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> { onStep(-1); true }
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> { onStep(1); true }
-                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        if (e.nativeKeyEvent.repeatCount == 0) onReset()
-                        true
-                    }
-                    else -> false
-                }
-            }
-            .focusable()
-            .padding(horizontal = Design.PadH, vertical = Design.PadV),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, maxLines = 1)
     }
 }
 

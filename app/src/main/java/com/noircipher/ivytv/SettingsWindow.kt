@@ -31,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,7 +45,6 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,7 +54,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val SECTIONS = listOf("Playlist", "General", "Advanced", "About")
+private val SECTIONS = listOf("Playlist", "General", "Equalizer", "About")
 
 @Composable
 fun SettingsWindow(
@@ -67,10 +65,11 @@ fun SettingsWindow(
     val ctx = LocalContext.current
     val target = confirm?.let { playlists.getOrNull(it) }
 
-    var advanced by remember { mutableStateOf(prefs.getBoolean("adv_features", false)) }
-    var eqOn by remember { mutableStateOf(prefs.getBoolean("eq_on", false)) }
+    // "adv_features" is the old master switch: honour it once so nobody's equaliser turns itself on.
+    var eqOn by remember {
+        mutableStateOf(prefs.getBoolean("eq_on", false) && prefs.getBoolean("adv_features", true))
+    }
     var gains by remember { mutableStateOf(parseGains(prefs.getString("eq_gains2", null))) }
-    var delayMs by remember { mutableIntStateOf(prefs.getInt("audio_delay_ms", 0).coerceIn(-500, 500)) }
     var stayLive by remember { mutableStateOf(prefs.getBoolean("stay_live", true)) }
     var bootOn by remember { mutableStateOf(prefs.getBoolean("start_on_boot", false)) }
     var overlayOk by remember { mutableStateOf(canOverlay(ctx)) }
@@ -80,13 +79,11 @@ fun SettingsWindow(
 
     fun save() {
         prefs.edit()
-            .putBoolean("adv_features", advanced).putBoolean("eq_on", eqOn)
+            .remove("adv_features").remove("audio_delay_ms")
+            .putBoolean("eq_on", eqOn)
             .putString("eq_gains2", formatGains(gains))
-            .putInt("audio_delay_ms", delayMs)
             .apply()
-        AppEqualizer.update(advanced && eqOn, gains)
-        AppAdvanced.enabled = advanced
-        AppAdvanced.audioDelayMs = delayMs
+        AppEqualizer.update(eqOn, gains)
     }
 
     DisposableEffect(ctx) {
@@ -107,7 +104,7 @@ fun SettingsWindow(
         return
     }
 
-    if (page == "eq" && advanced) {
+    if (page == "eq") {
         Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
             Text("Equalizer", fontSize = 40.sp, modifier = Modifier.padding(bottom = 24.dp))
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -197,19 +194,12 @@ fun SettingsWindow(
                                 }
                             }
                         )
-                        "Advanced" -> AdvancedSection(
-                            advanced = advanced,
-                            eqOn = eqOn,
-                            delayMs = delayMs,
-                            onToggleAdvanced = {
-                                advanced = !advanced
-                                if (!advanced) page = "main"
-                                save()
-                            },
-                            onOpenEq = { page = "eq" },
-                            onDelayStep = { d -> delayMs = (delayMs + d * 10).coerceIn(-500, 500); save() },
-                            onDelayReset = { delayMs = 0; save() }
-                        )
+                        "Equalizer" -> {
+                            SectionTitle("Equalizer")
+                            Row2("Equalizer (${if (eqOn) "on" else "off"})…    ▶", false, autoFocus = returned) {
+                                page = "eq"
+                            }
+                        }
                         "About" -> AboutSection(autoFocusFirst = !returned)
                     }
                 }
@@ -244,18 +234,11 @@ private fun SettingsSectionTab(
             .padding(vertical = 4.dp)
             .drawBehind {
                 val fill = when {
-                    focused -> Color(0xFF3A3A3A)
+                    focused -> Color.White
                     isSelected -> Color(0xFF2A2A2A)
                     else -> Color.Transparent
                 }
-                drawRoundRect(fill, cornerRadius = CornerRadius(8.dp.toPx()))
-                if (focused) {
-                    drawRoundRect(
-                        Color.White,
-                        cornerRadius = CornerRadius(8.dp.toPx()),
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-                }
+                drawRoundRect(fill, cornerRadius = CornerRadius(size.height / 2f))
             }
             .onFocusChanged { focused = it.isFocused }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
@@ -274,13 +257,17 @@ private fun SettingsSectionTab(
                 label,
                 fontSize = 14.sp,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isSelected) Color.White else Color(0xFFAAAAAA)
+                color = when {
+                    focused -> Color.Black
+                    isSelected -> Color.White
+                    else -> Color(0xFFAAAAAA)
+                }
             )
             if (isSelected) {
                 Box(
                     Modifier
                         .size(4.dp)
-                        .background(Color.White, RoundedCornerShape(50))
+                        .background(if (focused) Color.Black else Color.White, RoundedCornerShape(50))
                 )
             }
         }
@@ -331,33 +318,6 @@ private fun GeneralSection(
         if (stayLive) "After a long stall, a reconnect or returning to the app, playback jumps to live."
         else "Playback carries on where it stopped, when the stream allows it."
     )
-}
-
-@Composable
-private fun AdvancedSection(
-    advanced: Boolean, eqOn: Boolean, delayMs: Int,
-    onToggleAdvanced: () -> Unit, onOpenEq: () -> Unit,
-    onDelayStep: (Int) -> Unit, onDelayReset: () -> Unit
-) {
-    SectionTitle("Advanced")
-    Row2(
-        "Advanced features    [ ${if (advanced) "ON" else "OFF"} ]",
-        false, autoFocus = true
-    ) { onToggleAdvanced() }
-    if (advanced) {
-        Spacer(Modifier.height(12.dp))
-        Row2("Equalizer (${if (eqOn) "on" else "off"})…    ▶", false) { onOpenEq() }
-        AdjustRow(
-            "◀  Audio sync delay: ${if (delayMs > 0) "+$delayMs" else "$delayMs"} ms  ▶",
-            onStep = onDelayStep,
-            onReset = onDelayReset
-        )
-        Spacer(Modifier.height(4.dp))
-        Hint("Audio delay: ◀ ▶ changes it in 10 ms steps, OK resets.")
-    } else {
-        Spacer(Modifier.height(4.dp))
-        Hint("Turn on Advanced features to access the equalizer, and audio sync delay.")
-    }
 }
 
 @Composable

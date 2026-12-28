@@ -1,5 +1,8 @@
 package com.noircipher.ivytv
 
+import androidx.tv.material3.Surface
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,7 +30,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.LocalContentColor
 import kotlinx.coroutines.launch
 
 
@@ -55,14 +57,17 @@ fun SearchBar(
     onClick: () -> Unit = {},
     placeholder: String = "Search channels…",
 ) {
-    GlassButton(
+    val shape = RoundedCornerShape(50)
+    Surface(
         onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        colors = focusRingColors(container = Color(0xFF0D0D0D)),
+        border = focusRingBorder(shape),
         modifier = modifier
             .width(SearchBarSpec.Width)
             .height(SearchBarSpec.Height),
     ) {
-        // White on glass, dark once focused turns the bar white - the same as the player buttons.
-        val tint = LocalContentColor.current
         Row(
             Modifier
                 .fillMaxSize()
@@ -72,13 +77,13 @@ fun SearchBar(
             Icon(
                 Icons.Default.Search,
                 contentDescription = "Search",
-                tint = tint.copy(alpha = 0.7f),
+                tint = Color.White.copy(alpha = 0.6f),
                 modifier = Modifier.size(SearchBarSpec.IconSize),
             )
             Spacer(Modifier.width(SearchBarSpec.IconGap))
             Text(
                 text = if (text.isEmpty()) placeholder else text,
-                color = if (text.isEmpty()) tint.copy(alpha = 0.7f) else tint,
+                color = if (text.isEmpty()) Color.White.copy(alpha = 0.5f) else Color.White,
                 fontSize = SearchBarSpec.FontSize,
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,

@@ -28,7 +28,6 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("iptv", Context.MODE_PRIVATE)
         try {
             AppEqualizer.load(prefs)
-            AppAdvanced.load(prefs)
         } catch (t: Throwable) {
             CrashLogger.report(this, "settings_load", t)
         }
