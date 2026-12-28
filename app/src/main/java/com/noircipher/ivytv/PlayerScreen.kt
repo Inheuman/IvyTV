@@ -167,15 +167,38 @@ fun PlayerScreen(
         if (controlsVisible) lastInteractionTime = System.currentTimeMillis()
     }
 
-    val groupNames = remember(channels) {
-        listOf("All", "Favorites", "Recent") + channels.map { it.group }.distinct().sorted()
+    // Pinned and hidden categories are saved per playlist.
+    val categoryKey = playlists.getOrNull(plIndex)?.url.orEmpty()
+    var pinned by remember(categoryKey) {
+        mutableStateOf(prefs.getStringSet("pinned_$categoryKey", null).orEmpty().toSet())
     }
+    var hidden by remember(categoryKey) {
+        mutableStateOf(prefs.getStringSet("hidden_$categoryKey", null).orEmpty().toSet())
+    }
+    fun saveCategories(newPinned: Set<String>, newHidden: Set<String>) {
+        pinned = newPinned
+        hidden = newHidden
+        prefs.edit().putStringSet("pinned_$categoryKey", newPinned)
+            .putStringSet("hidden_$categoryKey", newHidden).apply()
+    }
+
+    val builtIn = listOf("All", "Favorites", "Recent")
+    val allGroups = remember(channels) { channels.map { it.group }.distinct().sorted() - builtIn.toSet() }
+    val pinnedGroups = allGroups.filter { it in pinned && it !in hidden }
+    val hiddenGroups = allGroups.filter { it in hidden }
+    val groupNames = listOf("Favorites") + pinnedGroups + "All" + allGroups.filter { it !in pinned && it !in hidden }
 
     // A saved category can vanish when the playlist is refreshed; fall back to "All" instead of an empty list.
     val activeGroup = if (group in groupNames) group else "All"
 
     val filteredChannels = remember(activeGroup, channels, recent, favs) {
         filterChannels(activeGroup, channels, recent, favs)
+    }
+
+    val groupCounts = remember(channels, recent, favs) {
+        channels.groupingBy { it.group }.eachCount() + listOf("All", "Favorites", "Recent").associateWith {
+            filterChannels(it, channels, recent, favs).size
+        }
     }
 
     // Built in the background whenever the channel list changes, so opening search never waits on it.
@@ -349,6 +372,13 @@ fun PlayerScreen(
                 currentUrl = currentUrl ?: "",
                 favs = favs,
                 groupNames = groupNames,
+                recentChannels = filterChannels("Recent", channels, recent, favs),
+                pinnedGroups = pinnedGroups,
+                hiddenGroups = hiddenGroups,
+                onTogglePin = { g -> saveCategories(if (g in pinned) pinned - g else pinned + g, hidden) },
+                onHide = { g -> saveCategories(pinned - g, hidden + g) },
+                onUnhide = { g -> saveCategories(pinned, hidden - g) },
+                groupCounts = groupCounts,
                 group = activeGroup,
                 playlists = playlists,
                 active = plIndex,

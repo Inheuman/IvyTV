@@ -53,6 +53,7 @@ fun SearchBar(
     text: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
+    placeholder: String = "Search channels…",
 ) {
     GlassButton(
         onClick = onClick,
@@ -76,7 +77,7 @@ fun SearchBar(
             )
             Spacer(Modifier.width(SearchBarSpec.IconGap))
             Text(
-                text = if (text.isEmpty()) "Search channels…" else text,
+                text = if (text.isEmpty()) placeholder else text,
                 color = if (text.isEmpty()) tint.copy(alpha = 0.7f) else tint,
                 fontSize = SearchBarSpec.FontSize,
                 fontWeight = FontWeight.Normal,

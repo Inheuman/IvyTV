@@ -218,12 +218,12 @@ private val BottomVignette = Brush.verticalGradient(
 )
 
 // Player glass style. Tune the transparency here.
-private val GlassFill = Color.White.copy(alpha = 0.15f)
-private val GlassShine = Brush.verticalGradient(
+internal val GlassFill = Color.White.copy(alpha = 0.15f)
+internal val GlassShine = Brush.verticalGradient(
     0f to Color.White.copy(alpha = 0.20f), 0.5f to Color.Transparent, 1f to Color.Transparent)
-private val GlassEdge = Brush.verticalGradient(
+internal val GlassEdge = Brush.verticalGradient(
     listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.05f)))
-private val SelectedContent = Color(0xFF0F0F0F)
+internal val SelectedContent = Color(0xFF0F0F0F)
 
 /** Translucent with a top shine at rest; solid white with dark content when selected. */
 @OptIn(ExperimentalTvMaterial3Api::class)

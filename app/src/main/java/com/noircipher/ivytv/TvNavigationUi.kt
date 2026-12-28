@@ -5,6 +5,10 @@ import android.view.KeyEvent.KEYCODE_DPAD_LEFT
 import android.view.KeyEvent.KEYCODE_DPAD_RIGHT
 import android.view.KeyEvent.KEYCODE_DPAD_UP
 import androidx.activity.compose.BackHandler
+import androidx.tv.material3.Border
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
@@ -172,11 +176,13 @@ private class GoogleTvPivotSpec(private val fast: BooleanArray) : BringIntoViewS
 // with the playlists pane peeking in from the bottom edge; focus on playlists slides everything up so playlists
 // are in view and settings peeks; focus on settings slides to the end of the stack. Same vertical paging as
 // Google TV's home screen, where the focused row decides how far the page has scrolled.
-private const val PANE_CHANNELS = 0
-private const val PANE_CATEGORIES = 1
-private const val PANE_PLAYLISTS = 2
-private const val PANE_SETTINGS = 3
-private const val PANE_COUNT = 4
+private const val PANE_RECENTS = 0
+private const val PANE_CHANNELS = 1
+private const val PANE_CATEGORIES = 2
+private const val PANE_PLAYLISTS = 3
+private const val PANE_SETTINGS = 4
+private const val PANE_COUNT = 5
+private const val MAX_RECENTS = 10
 
 private val PANE_GAP = 6.dp
 
@@ -204,12 +210,18 @@ private class PaneStack {
      * offset 0: the viewport is exactly as tall as those two panes plus the peek.
      */
     fun targetFor(pane: Int): Float {
+        // Resting place: the channels, with just the bottom of the recents (if any) peeking above.
+        val rest = restOffset()
+        if (pane == PANE_RECENTS) return 0f
+        if (pane == PANE_CHANNELS || pane == PANE_CATEGORIES) return rest.toFloat()
         val last = PANE_COUNT - 1
         val bottom = tops[pane] + heights[pane]
         val wantedBottom = if (pane == last) bottom + bottomPad else bottom + gap + peek
         val maxOffset = tops[last] + heights[last] + bottomPad - viewportHeight
-        return (wantedBottom - viewportHeight).coerceIn(0, maxOf(0, maxOffset)).toFloat()
+        return (wantedBottom - viewportHeight).coerceIn(rest, maxOf(rest, maxOffset)).toFloat()
     }
+
+    fun restOffset(): Int = (tops[PANE_CHANNELS] - gap - peek).coerceAtLeast(0)
 }
 
 /**
@@ -259,13 +271,13 @@ private fun PaneStackLayout(
             val h = placeables.getOrNull(i)?.height ?: 0
             stack.tops[i] = y
             stack.heights[i] = h
-            y += h + gap
+            if (h > 0) y += h + gap // an empty recents pane takes no room at all
         }
-        val viewport = (stack.tops[PANE_CATEGORIES] + stack.heights[PANE_CATEGORIES] + gap + PANE_PEEK.roundToPx())
-            .coerceAtMost(constraints.maxHeight)
         stack.gap = gap
         stack.peek = PANE_PEEK.roundToPx()
         stack.bottomPad = SAFE_BOTTOM.roundToPx()
+        val viewport = (stack.tops[PANE_CATEGORIES] + stack.heights[PANE_CATEGORIES] + gap + stack.peek -
+            stack.restOffset()).coerceAtMost(constraints.maxHeight)
         stack.viewportHeight = viewport
 
         layout(w, viewport) {
@@ -293,6 +305,13 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     currentUrl: String,
     favs: Set<String>,
     groupNames: List<String>,
+    recentChannels: List<Channel>,
+    pinnedGroups: List<String>,
+    hiddenGroups: List<String>,
+    onTogglePin: (String) -> Unit,
+    onHide: (String) -> Unit,
+    onUnhide: (String) -> Unit,
+    groupCounts: Map<String, Int>,
     group: String,
     playlists: List<Playlist>,
     active: Int,
@@ -309,14 +328,23 @@ fun AnimatedVisibilityScope.TvNavigationUi(
 ) {
     // Rows are created already scrolled to the selected item (one item of lead-in, which lands the
     // selection near the pivot), so the rail opens in its final position instead of jumping after a delay.
+    val playlistKey = playlists.getOrNull(active)?.url.orEmpty()
+    val lastByGroup = remember(playlistKey) { NavMemory.open(playlistKey) }
+    DisposableEffect(Unit) { onDispose { NavMemory.close() } }
+    // Open on the remembered card, else the playing channel, else the first.
     val openFocusUrl = remember {
-        if (channels.any { it.url == currentUrl }) currentUrl else channels.firstOrNull()?.url
+        channels.firstOrNull { it.url == lastByGroup[group] }?.url
+            ?: channels.firstOrNull { it.url == currentUrl }?.url
+            ?: channels.firstOrNull()?.url
     }
     val openIndex = remember { channels.indexOfFirst { it.url == openFocusUrl }.coerceAtLeast(0) }
     val channelRowState = rememberLazyListState((openIndex - 1).coerceAtLeast(0))
     val categoryRowState = rememberLazyListState((groupNames.indexOf(group) - 1).coerceAtLeast(0))
     val playlistRowState = rememberLazyListState((active - 1).coerceAtLeast(0))
 
+    var managedGroup by remember { mutableStateOf<String?>(null) }
+    var showHidden by remember { mutableStateOf(false) }
+    val menuWasOpen = remember { BooleanArray(1) }
     var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
     var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
 
@@ -342,8 +370,15 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val holdSteps = remember { IntArray(1) }
 
     var targetUrl by remember { mutableStateOf(openFocusUrl) } // the card that takes focus when asked
-    val lastByGroup = remember { HashMap<String, String>() }
     var typedNumber by remember { mutableStateOf("") }
+
+    val recents = remember(playlistKey) {
+        recentChannels.filter { it.url != currentUrl }.take(MAX_RECENTS)
+    }
+    val recentRowState = rememberLazyListState()
+    val recentFocus = remember { FocusRequester() }
+    val focusedRecent = remember { intArrayOf(-1) }
+    val recentBounce = remember { EdgeBounce() }
 
     // Once, when the rail opens: focus the playing channel (or the first card if it isn't in this list).
     // If the list is empty (e.g. an empty Favorites), land on the selected category instead. Never on the
@@ -407,7 +442,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
             shownGroup = group
             androidx.compose.runtime.withFrameNanos { } // let the new list compose while it can't be seen
             val list = latestChannels
-            val i = list.indexOfFirst { it.url == latestCurrentUrl }
+            var i = list.indexOfFirst { it.url == lastByGroup[group] }
+            if (i < 0) i = list.indexOfFirst { it.url == latestCurrentUrl }
             val from = if (i < 0) 0 else (i - 1).coerceAtLeast(0)
             channelRowState.scrollToItem(from)
             // Warm the logos that are about to appear so they aren't popping in during the fade.
@@ -471,12 +507,12 @@ fun AnimatedVisibilityScope.TvNavigationUi(
         }
     }
 
-    // Up from the categories: the playing channel, else the last one focused here, else the first.
+    // Up from the categories: the last card focused here, else the playing channel, else the first.
     fun toChannel(): Boolean {
         if (shownGroup != group) return true // the list is still changing
         if (shownChannels.isEmpty()) return true
-        var index = shownChannels.indexOfFirst { it.url == latestCurrentUrl }
-        if (index < 0) index = shownChannels.indexOfFirst { it.url == lastByGroup[group] }
+        var index = shownChannels.indexOfFirst { it.url == lastByGroup[group] }
+        if (index < 0) index = shownChannels.indexOfFirst { it.url == latestCurrentUrl }
         focusChannel(index.coerceAtLeast(0))
         return true
     }
@@ -495,6 +531,15 @@ fun AnimatedVisibilityScope.TvNavigationUi(
         if (shownChannels.isEmpty() && paneState.intValue == PANE_CHANNELS) {
             currentCategoryFocus.requestFocusWhenAttached()
         }
+    }
+
+    // Always lands on the first card, so Up then OK returns to the previous channel.
+    fun toRecents(): Boolean {
+        scope.launch {
+            recentRowState.scrollToItem(0)
+            recentFocus.requestFocusWhenAttached()
+        }
+        return true
     }
 
     fun toSettings(): Boolean {
@@ -630,6 +675,43 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             slideOutVertically(tween(140, easing = FastOutLinearInEasing)) { it / 16 },
                     ),
             ) {
+                // ── Recents (peeks above the channels) ────────────────────────────────────
+                if (recents.isEmpty()) {
+                    Spacer(Modifier)
+                } else {
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+                        LazyRow(
+                            state = recentRowState,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_RECENTS }
+                                .graphicsLayer { translationX = recentBounce.offset.value * density }
+                                .onPreviewKeyEvent(
+                                    railKeys(
+                                        bounce = recentBounce,
+                                        focused = focusedRecent,
+                                        lastIndex = { recents.lastIndex },
+                                        accelerate = false,
+                                        up = null,
+                                        down = ::toChannel,
+                                    )
+                                ),
+                        ) {
+                            itemsIndexed(recents, key = { _, ch -> ch.url }) { index, channel ->
+                                RecentCard(
+                                    channel = channel,
+                                    onFocused = { focusedRecent[0] = index },
+                                    onClick = { onChannelSelected(channel) },
+                                    modifier = (if (index == 0) Modifier.focusRequester(recentFocus) else Modifier)
+                                        .then(edgeLock(first = index == 0, last = index == recents.lastIndex)),
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // ── Pane 0: Channels ──────────────────────────────────────────────────────
                 Box {
                     CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
@@ -652,7 +734,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                         focused = focusedChannel,
                                         lastIndex = { shownChannels.lastIndex },
                                         accelerate = true,
-                                        up = null,
+                                        up = if (recents.isEmpty()) null else ::toRecents,
                                         down = ::toCategory,
                                     )
                                 ),
@@ -710,7 +792,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                 railKeys(
                                     bounce = categoryBounce,
                                     focused = focusedCategory,
-                                    lastIndex = { groupNames.lastIndex },
+                                    lastIndex = { groupNames.lastIndex + if (hiddenGroups.isEmpty()) 0 else 1 },
                                     accelerate = true,
                                     up = ::toChannel,
                                     down = ::toPlaylist,
@@ -718,17 +800,40 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             ),
                     ) {
                         itemsIndexed(groupNames, key = { _, g -> g }, contentType = { _, _ -> "pill" }) { index, g ->
-                            val label = if (g == "Favorites") "Favorites (${favs.size})" else g
+                            val label = if (g == "Favorites") g else "$g · ${groupCounts[g] ?: 0}"
                             val isLast = index == groupNames.lastIndex
-                            PillTile(
-                                label = label,
-                                isSelected = g == group,
-                                leadingIcon = if (g == "Favorites") Icons.Filled.Favorite else null,
-                                onFocused = { focusedCategory[0] = index },
-                                onClick = { onGroupSelect(g) },
-                                modifier = (if (g == group) Modifier.focusRequester(currentCategoryFocus) else Modifier)
-                                    .then(edgeLock(first = index == 0, last = isLast)),
-                            )
+                            val manageable = g != "All" && g != "Favorites"
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                // Divides the built-in and pinned categories from the rest.
+                                if (index == 1 + pinnedGroups.size) {
+                                    Box(Modifier.width(2.dp).height(26.dp).background(Color.White.copy(alpha = 0.35f)))
+                                }
+                                PillTile(
+                                    label = label,
+                                    isSelected = g == group,
+                                    leadingIcon = if (g == "Favorites") Icons.Filled.Favorite else null,
+                                    onFocused = { focusedCategory[0] = index },
+                                    onClick = { onGroupSelect(g) },
+                                    onLongClick = if (manageable) ({ managedGroup = g }) else null,
+                                    modifier = (if (g == group) Modifier.focusRequester(currentCategoryFocus) else Modifier)
+                                        .then(edgeLock(first = index == 0, last = isLast && hiddenGroups.isEmpty())),
+                                )
+                            }
+                        }
+                        if (hiddenGroups.isNotEmpty()) {
+                            item(key = "__hidden__") {
+                                PillTile(
+                                    label = "Hidden · ${hiddenGroups.size}",
+                                    isSelected = false,
+                                    leadingIcon = null,
+                                    onFocused = { focusedCategory[0] = groupNames.size },
+                                    onClick = { showHidden = true },
+                                    modifier = edgeLock(first = false, last = true),
+                                )
+                            }
                         }
                     }
                 }
@@ -840,6 +945,43 @@ fun AnimatedVisibilityScope.TvNavigationUi(
 
     // While the exit animation plays, Back belongs to the player screen again.
     BackHandler(enabled = transition.targetState == EnterExitState.Visible) { onDismiss() }
+
+    // Composed after the handler above, so Back closes a menu before it closes the navigation.
+    val managed = managedGroup
+    if (managed != null) {
+        CategoryMenu(
+            title = managed,
+            options = listOf(
+                (if (managed in pinnedGroups) "Unpin" else "Pin to front") to {
+                    onTogglePin(managed); managedGroup = null
+                },
+                "Hide category" to { onHide(managed); managedGroup = null },
+                "Cancel" to { managedGroup = null },
+            ),
+            onDismiss = { managedGroup = null },
+        )
+    } else if (showHidden && hiddenGroups.isNotEmpty()) {
+        CategoryMenu(
+            title = "Show a hidden category",
+            options = hiddenGroups.map { g ->
+                g to { onUnhide(g); if (hiddenGroups.size == 1) showHidden = false }
+            },
+            onDismiss = { showHidden = false },
+        )
+    }
+
+    // Return focus to the selected category when a menu closes.
+    val menuOpen = managedGroup != null || (showHidden && hiddenGroups.isNotEmpty())
+    LaunchedEffect(menuOpen) {
+        if (menuOpen) {
+            menuWasOpen[0] = true
+        } else if (menuWasOpen[0]) {
+            menuWasOpen[0] = false
+            showHidden = false
+            repeat(2) { androidx.compose.runtime.withFrameNanos { } }
+            toCategory()
+        }
+    }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -1021,6 +1163,44 @@ private fun ChannelCard(
     }
 }
 
+/** A shorter card for the recents rail: logo and a one-line name. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun RecentCard(
+    channel: Channel,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    var logoLoaded by remember(channel.logo) { mutableStateOf(false) }
+    Column(Modifier.onFocusChanged { if (it.hasFocus) onFocused() }.width(132.dp).then(modifier)) {
+        Surface(
+            onClick = onClick,
+            shape = ClickableSurfaceDefaults.shape(shape),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+            colors = focusRingColors(container = CardColor),
+            border = focusRingBorder(shape),
+            modifier = Modifier.width(132.dp).height(76.dp),
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (!logoLoaded) LogoPlaceholder(channel.name, 48.dp)
+                if (channel.logo != null) {
+                    AsyncImage(
+                        model = channel.logo,
+                        contentDescription = channel.name,
+                        contentScale = ContentScale.Fit,
+                        onSuccess = { logoLoaded = true },
+                        modifier = Modifier.size(48.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(channel.name, fontSize = 13.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 /**
  * Locks focus at the ends of a rail: Left on the first item and Right on the last do nothing instead of
  * letting the focus search wander off to some other row. (The edge bounce animation is separate, in railKeys.)
@@ -1041,35 +1221,54 @@ private fun PillTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onFocused: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(50)
+    var focused by remember { mutableStateOf(false) }
+    val fill by animateColorAsState(if (focused) Color.White else GlassFill, tween(100), label = "fill")
+    val tint by animateColorAsState(if (focused) SelectedContent else Color.White, tween(100), label = "tint")
     Surface(
         onClick = onClick,
+        onLongClick = onLongClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = focusRingColors(container = CardColor),
-        border = focusRingBorder(shape),
+        // The Row below paints the fill, so it can be animated.
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            focusedContainerColor = Color.Transparent,
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, GlassEdge), shape = shape),
+            focusedBorder = Border.None,
+        ),
         modifier = Modifier
             .height(44.dp)
-            .onFocusChanged { if (it.hasFocus) onFocused() }
+            .onFocusChanged {
+                focused = it.hasFocus
+                if (it.hasFocus) onFocused()
+            }
             .then(modifier),
     ) {
         Row(
-            Modifier.fillMaxHeight().padding(horizontal = 18.dp),
+            Modifier
+                .fillMaxHeight()
+                .background(fill, shape)
+                .then(if (focused) Modifier else Modifier.background(GlassShine, shape))
+                .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (leadingIcon != null) {
-                Icon(leadingIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(leadingIcon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
             } else if (isSelected) {
-                Box(Modifier.size(7.dp).background(Color.White, RoundedCornerShape(50)))
+                Box(Modifier.size(7.dp).background(tint, shape))
                 Spacer(Modifier.width(10.dp))
             }
             Text(
                 label,
                 fontSize = 17.sp,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isSelected) Color.White else Color(0xFFDDDDDD),
+                color = tint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

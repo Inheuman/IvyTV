@@ -98,7 +98,7 @@ fun SearchModeOverlay(
 
     val keyboardFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { keyboardFocus.requestWhenReady() }
+    LaunchedEffect(Unit) { queryBarFocus.requestWhenReady() }
     val voice = rememberVoiceSearch { spoken -> query = spoken.take(MAX_QUERY) }
     LaunchedEffect(query) { listState.scrollToItem(0) }
 
@@ -152,12 +152,15 @@ fun SearchModeOverlay(
             ) {
                 SearchBar(
                     text = query,
+                    onClick = { voice.toggle() },
+                    placeholder = if (voice.listening) "Listening…" else "Press OK to speak",
                     modifier = Modifier
                         .focusRequester(queryBarFocus)
                         .focusProperties {
                             left = FocusRequester.Cancel
                             right = FocusRequester.Cancel
                             up = FocusRequester.Cancel
+                            down = keyboardFocus
                         },
                 )
             }
@@ -235,12 +238,10 @@ fun SearchModeOverlay(
                 Column(Modifier.weight(3f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     QwertyKeyboard(
                         firstKeyFocus = keyboardFocus,
-                        listening = voice.listening,
                         onKey = { typeText(it) },
                         onSpace = { space() },
                         onBackspace = { backspace() },
                         onClear = { query = "" },
-                        onVoice = { voice.toggle() },
                     )
                     Text(
                         voice.status ?: "Hold OK on a channel to add or remove a favourite",
@@ -331,12 +332,10 @@ private fun SearchOverlayItem(
 @Composable
 private fun QwertyKeyboard(
     firstKeyFocus: FocusRequester,
-    listening: Boolean,
     onKey: (String) -> Unit,
     onSpace: () -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
-    onVoice: () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val gap = 6.dp
@@ -362,10 +361,9 @@ private fun QwertyKeyboard(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                KeyboardKey("SPACE", onSpace, Modifier.width(span(4)))
+                KeyboardKey("SPACE", onSpace, Modifier.width(span(6)))
                 KeyboardKey("DELETE", onBackspace, Modifier.width(span(2)))
                 KeyboardKey("CLEAR", onClear, Modifier.width(span(2)))
-                KeyboardKey(if (listening) "STOP" else "VOICE", onVoice, Modifier.width(span(2)))
             }
         }
     }
