@@ -2,7 +2,7 @@
 # Ivy TV - R8 / ProGuard rules   (app package: com.noircipher.ivytv)
 #
 # Classes named in AndroidManifest.xml (IvyTVApp, MainActivity, BootReceiver) are kept
-# automatically by the Android build, and Media3, WorkManager and OkHttp ship their own
+# automatically by the Android build, and Media3 and OkHttp ship their own
 # rules, so very little is needed here. Keeping the libraries out of R8's reach would only
 # make the APK bigger and slower to start.
 # =====================================================================================
@@ -22,12 +22,6 @@
 # ---- Silence warnings (only warnings; this does not stop shrinking) -------------------
 -dontwarn coil3.**
 -dontwarn androidx.media3.**
-
-# ---- WorkManager creates the update worker from its saved class name -------------------
-# WorkManager's own rules already cover this; this line keeps the app's worker explicitly.
--keep class com.noircipher.ivytv.UpdateWorker {
-    <init>(android.content.Context, androidx.work.WorkerParameters);
-}
 
 # ---- Coil 3 finds its network fetcher and decoders through ServiceLoader ---------------
 -keep class * implements coil3.util.FetcherServiceLoaderTarget { *; }

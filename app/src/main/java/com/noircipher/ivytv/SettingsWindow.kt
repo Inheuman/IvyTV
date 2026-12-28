@@ -51,8 +51,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val SECTIONS = listOf("Playlist", "General", "Audio", "About")
 
@@ -319,6 +321,13 @@ private fun AboutSection(autoFocusFirst: Boolean) {
     var pendingApk by remember { mutableStateOf(UpdateChecker.cachedUpdate(ctx)) }
     var status by remember { mutableStateOf<String?>(null) }
 
+    // The app restarts right after an update is installed, with the download still in the cache.
+    // It is the running version by then, so it must not be offered again.
+    LaunchedEffect(Unit) {
+        val apk = pendingApk ?: return@LaunchedEffect
+        if (withContext(Dispatchers.IO) { UpdateChecker.dropIfInstalled(ctx, apk) }) pendingApk = null
+    }
+
     SectionTitle("About")
     Text(
         "Ivy TV",
@@ -348,12 +357,16 @@ private fun AboutSection(autoFocusFirst: Boolean) {
         Row2("Check for updates    ▶", false, autoFocus = autoFocusFirst) {
             scope.launch {
                 status = "Checking…"
-                val info = UpdateChecker.check(ctx)
-                if (info != null) {
-                    pendingApk = info.downloadedApk
-                    status = "Update ready to install."
-                } else {
-                    status = "You're on the latest version."
+                try {
+                    val info = UpdateChecker.check(ctx)
+                    if (info != null) {
+                        pendingApk = info.downloadedApk
+                        status = "Update ready to install."
+                    } else {
+                        status = "You're on the latest version."
+                    }
+                } catch (e: Exception) {
+                    status = "Couldn't check for updates. Check the connection and try again."
                 }
             }
         }
@@ -361,7 +374,7 @@ private fun AboutSection(autoFocusFirst: Boolean) {
 
     status?.let { Hint(it) }
     Spacer(Modifier.height(12.dp))
-    Hint("Ivy TV automatically checks for updates once a day.")
+    Hint("Ivy TV checks for updates only when you ask. Nothing is downloaded in the background.")
 }
 
 @Composable

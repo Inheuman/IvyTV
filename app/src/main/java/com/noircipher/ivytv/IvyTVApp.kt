@@ -2,7 +2,6 @@ package com.noircipher.ivytv
 
 import android.app.Application
 import android.util.Log
-import androidx.work.Configuration
 
 /**
  * Application class.
@@ -10,9 +9,8 @@ import androidx.work.Configuration
  * Keeps onCreate minimal so the first frame reaches the screen fast:
  *  - CrashLogger installs first.
  *  - AppImageLoader installs the shared Coil loader.
- *  - Update check scheduling is deferred to AppRoot after the first frame.
  */
-class IvyTVApp : Application(), Configuration.Provider {
+class IvyTVApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
@@ -29,9 +27,4 @@ class IvyTVApp : Application(), Configuration.Provider {
             Log.e("IvyTVApp", "Failed to init image loader", t)
         }
     }
-
-    override val workManagerConfiguration: Configuration
-        get() = Configuration.Builder()
-            .setMinimumLoggingLevel(Log.INFO)
-            .build()
 }

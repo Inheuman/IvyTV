@@ -3,11 +3,14 @@ package com.noircipher.ivytv
 import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 const val SIX_HOURS = 6L * 60 * 60 * 1000
@@ -67,7 +70,26 @@ object Net {
             }
         }
     }
+
+    /** The body of a small text response, such as the update manifest. Throws IOException on HTTP errors. */
+    fun downloadText(url: String): String {
+        val request = Request.Builder().url(url).header("User-Agent", "IvyTV").build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            val body = response.body ?: throw IOException("Empty response body")
+            return body.string()
+        }
+    }
 }
+
+/**
+ * One refresh at a time per playlist. Several parts of the app can ask for the same playlist
+ * together (the screen that opened it, the five-minute refresh, Settings), and they all write
+ * the same file; without this they could interleave and leave a half-written copy behind.
+ */
+private val playlistLocks = ConcurrentHashMap<String, Mutex>()
+
+private fun lockFor(url: String): Mutex = playlistLocks.getOrPut(url) { Mutex() }
 
 /**
  * Uses the saved copy while it is under 6 hours old; otherwise downloads again
@@ -81,31 +103,35 @@ suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, fo
     withContext(Dispatchers.IO) {
         val file = File(ctx.filesDir, "pl_${url.hashCode()}.m3u")
         val key = "fetched_${url.hashCode()}"
-        val fresh = file.exists() && System.currentTimeMillis() - prefs.getLong(key, 0L) < SIX_HOURS
+        val askedAt = System.currentTimeMillis()
 
         ctx.deleteDatabase("playlists.db") // left behind by an earlier version
 
-        if (!force && fresh) {
-            return@withContext M3u.parseFile(file)
-        }
+        lockFor(url).withLock {
+            val fetchedAt = prefs.getLong(key, 0L)
+            // A refresh that finished while this call was waiting for the lock is as good as its own.
+            val refreshedSince = fetchedAt >= askedAt && file.exists()
+            val fresh = fetchedAt != 0L && System.currentTimeMillis() - fetchedAt < SIX_HOURS && file.exists()
+            if (refreshedSince || (!force && fresh)) return@withLock M3u.parseFile(file)
 
-        try {
-            // Download to a temp file first, then rename, so a failed download
-            // never overwrites a good cached copy.
-            val temp = File(ctx.filesDir, "pl_${url.hashCode()}.tmp")
-            Net.downloadTo(url, temp)
-            if (temp.length() == 0L) throw IOException("Empty playlist")
+            try {
+                // Download to a private temporary file first, so a failed download
+                // never overwrites a good cached copy.
+                val temp = File.createTempFile("pl_", ".tmp", ctx.filesDir)
+                try {
+                    Net.downloadTo(url, temp)
+                    if (temp.length() == 0L) throw IOException("Empty playlist")
 
-            val parsed = M3u.parseFile(temp)
-            if (parsed.isNotEmpty()) {
-                if (file.exists()) file.delete()
-                temp.renameTo(file)
-                prefs.edit().putLong(key, System.currentTimeMillis()).apply()
-            } else {
-                temp.delete()
+                    val parsed = M3u.parseFile(temp)
+                    if (parsed.isNotEmpty() && temp.renameTo(file)) {
+                        prefs.edit().putLong(key, System.currentTimeMillis()).apply()
+                    }
+                    parsed
+                } finally {
+                    temp.delete()
+                }
+            } catch (e: Exception) {
+                if (file.exists()) M3u.parseFile(file) else throw e
             }
-            parsed
-        } catch (e: Exception) {
-            if (file.exists()) M3u.parseFile(file) else throw e
         }
     }

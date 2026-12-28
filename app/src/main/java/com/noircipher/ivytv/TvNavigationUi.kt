@@ -895,7 +895,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                     )
                                 ),
                         ) {
-                            itemsIndexed(playlists, key = { _, p -> p.url }) { index, pl ->
+                            // Keyed by position: two playlists may share a link, and a repeated key throws here.
+                            itemsIndexed(playlists) { index, pl ->
                                 PillTile(
                                     label = pl.name,
                                     isSelected = index == active,

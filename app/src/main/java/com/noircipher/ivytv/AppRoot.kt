@@ -57,14 +57,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
-import androidx.work.Constraints
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkManager
 import kotlinx.coroutines.delay
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 /** LocalContext can be a ContextWrapper around the Activity (themes, locale overrides), so a plain cast can fail. */
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -90,27 +84,6 @@ fun App(deepLink: String? = null) {
 
     // A minimal record of the last channel we played. Loaded once from prefs.
     val lastChannel: LastChannel? = remember { LastChannelStore.load(prefs) }
-
-    // Schedule the daily update check 2 seconds after the first frame, so it
-    // never competes with the app's own startup work.
-    LaunchedEffect(Unit) {
-        delay(2000)
-        runCatching {
-            val request = PeriodicWorkRequestBuilder<UpdateWorker>(24, TimeUnit.HOURS)
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build()
-                )
-                .setInitialDelay(2, TimeUnit.MINUTES)
-                .build()
-            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
-                "ivytv_update_check",
-                ExistingPeriodicWorkPolicy.KEEP,
-                request
-            )
-        }
-    }
 
     fun commit(list: List<Playlist>, newActive: Int) {
         savePlaylists(prefs, list)
@@ -217,7 +190,10 @@ fun App(deepLink: String? = null) {
         adding || playlists.isEmpty() -> AddPlaylistScreen(
             canCancel = playlists.isNotEmpty(), onCancel = { adding = false }
         ) { name, url ->
-            commit(playlists + Playlist(name.ifBlank { "Playlist ${playlists.size + 1}" }, url), playlists.size)
+            // Two entries with the same link would look identical; open the one that exists instead.
+            val existing = playlists.indexOfFirst { it.url == url }
+            if (existing >= 0) commit(playlists, existing)
+            else commit(playlists + Playlist(name.ifBlank { "Playlist ${playlists.size + 1}" }, url), playlists.size)
             adding = false
         }
         channelsForPlayer.isEmpty() ->
