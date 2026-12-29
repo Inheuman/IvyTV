@@ -8,6 +8,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
+import android.content.Intent
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -30,6 +31,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.media3.common.Player
@@ -51,6 +53,7 @@ fun PlayerScreen(
     onRefresh: suspend () -> Boolean,
     onExitApp: () -> Unit,
 ) {
+    val ctx = LocalContext.current
     var currentUrl by remember { mutableStateOf(prefs.getString("lasturl_$plIndex", null)) }
     var group by remember { mutableStateOf(prefs.getString("ctx_$plIndex", "All") ?: "All") }
     var favs by remember { mutableStateOf(prefs.getStringSet("favs", emptySet()) ?: emptySet()) }
@@ -74,6 +77,12 @@ fun PlayerScreen(
 
     var controlsVisible by remember { mutableStateOf(true) }
     var lastInteractionTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    // IvyTV+ (Settings > IvyTV+): Ivy TV as the TV launcher. The navigation then has an Apps row.
+    var plus by remember { mutableStateOf(prefs.getBoolean("ivytv_plus", false)) }
+    val apps by produceState<List<AppEntry>?>(null, plus) {
+        value = if (plus) withContext(Dispatchers.IO) { runCatching { tvApps(ctx) }.getOrNull() } else null
+    }
 
     // The channel of the saved link, else the first one. The link is looked up in the table, which is quick.
     val currentChannel = remember(channels, currentUrl) {
@@ -391,6 +400,8 @@ fun PlayerScreen(
                 favs = favs,
                 groupNames = groupNames,
                 recentChannels = recentChannels,
+                apps = apps,
+                showExit = !plus,
                 pinnedGroups = pinnedGroups,
                 hiddenGroups = hiddenGroups,
                 onTogglePin = { g -> saveCategories(if (g in pinned) pinned - g else pinned + g, hidden) },
@@ -426,6 +437,11 @@ fun PlayerScreen(
                     navOpen = false
                     exitConfirmOpen = true
                 },
+                onOpenAndroidSettings = { openAndroidSettings(ctx) },
+                onOpenApp = { app ->
+                    // Ivy TV pauses while the other app is on top, and carries on on the way back.
+                    runCatching { ctx.startActivity(app.launchIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                },
                 onDismiss = { navOpen = false },
                 startOnExit = navStartOnExit,
             )
@@ -440,6 +456,11 @@ fun PlayerScreen(
                 prefs = prefs,
                 playlists = playlists,
                 active = plIndex,
+                plus = plus,
+                onTogglePlus = {
+                    plus = it
+                    prefs.edit().putBoolean("ivytv_plus", it).apply()
+                },
                 confirm = confirmRemove,
                 onRefresh = onRefresh,
                 onEdit = {

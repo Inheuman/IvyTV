@@ -56,11 +56,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val SECTIONS = listOf("Playlist", "General", "Audio", "About")
+private val SECTIONS = listOf("Playlist", "General", "Audio", "IvyTV+", "About")
 
 @Composable
 fun SettingsWindow(
     prefs: SharedPreferences, playlists: List<Playlist>, active: Int, confirm: Int?,
+    plus: Boolean, onTogglePlus: (Boolean) -> Unit,
     onRefresh: suspend () -> Boolean, onEdit: () -> Unit, onAskRemove: (Int) -> Unit,
     onCancel: () -> Unit, onConfirm: (Int) -> Unit
 ) {
@@ -214,6 +215,7 @@ fun SettingsWindow(
                             Row2("Equalizer", false, autoFocus = returned) { page = "eq" }
                             Row2("Limiter", false) { page = "limiter" }
                         }
+                        "IvyTV+" -> PlusSection(plus = plus, autoFocusFirst = !returned, onToggle = onTogglePlus)
                         "About" -> AboutSection(autoFocusFirst = !returned)
                     }
                 }
@@ -328,6 +330,22 @@ private fun GeneralSection(
     Hint(
         if (stayLive) "After a long stall, a reconnect or returning to the app, playback jumps to live."
         else "Playback carries on where it stopped, when the stream allows it."
+    )
+}
+
+@Composable
+private fun PlusSection(plus: Boolean, autoFocusFirst: Boolean, onToggle: (Boolean) -> Unit) {
+    SectionTitle("IvyTV+")
+    ToggleRow("TV launcher mode", plus, autoFocus = autoFocusFirst) { onToggle(!plus) }
+    Spacer(Modifier.height(12.dp))
+    Hint(
+        if (plus)
+            "Ivy TV opens when the TV starts, and the navigation has an Apps row with every Android app on " +
+            "the TV and Android Settings beside them. Press the home button on the remote and choose Ivy TV " +
+            "\u201cAlways\u201d to make it the launcher."
+        else
+            "Turn on to add an Apps row with the TV's Android apps and Android Settings, and to open Ivy TV " +
+            "when the TV starts. The home button on the remote then offers Ivy TV as the launcher."
     )
 }
 

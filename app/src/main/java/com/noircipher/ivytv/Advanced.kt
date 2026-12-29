@@ -23,7 +23,8 @@ fun canOverlay(ctx: Context): Boolean = Build.VERSION.SDK_INT < 29 || Settings.c
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val prefs = ctx.getSharedPreferences("iptv", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("start_on_boot", false)) return
+        // The launcher mode opens Ivy TV at boot too. Set as the home app, the system starts it anyway.
+        if (!prefs.getBoolean("start_on_boot", false) && !prefs.getBoolean("ivytv_plus", false)) return
         if (!canOverlay(ctx)) return
         ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }

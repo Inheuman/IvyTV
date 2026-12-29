@@ -179,15 +179,17 @@ private class GoogleTvPivotSpec(private val fast: BooleanArray) : BringIntoViewS
     }
 }
 
-// The bottom area is a stack of four panes. Only a window of it is on screen at a time: channels + categories
+// The bottom area is a stack of panes. Only a window of it is on screen at a time: channels + categories
 // with the playlists pane peeking in from the bottom edge; focus on playlists slides everything up so playlists
-// are in view and settings peeks; focus on settings slides to the end of the stack. Same vertical paging as
-// Google TV's home screen, where the focused row decides how far the page has scrolled.
+// are in view and settings peeks; focus on settings slides to the end of the stack; IvyTV+ adds a row of the
+// TV's Android apps below it. Same vertical paging as Google TV's home screen, where the focused row decides
+// how far the page has scrolled.
 private const val PANE_RECENTS = 0
 private const val PANE_CHANNELS = 1
 private const val PANE_CATEGORIES = 2
 private const val PANE_PLAYLISTS = 3
-private const val PANE_COUNT = 4
+private const val PANE_APPS = 4
+private const val PANE_COUNT = 5
 private const val MAX_RECENTS = 10
 
 private val PANE_GAP = 12.dp // plus 6dp padding in each row = 24dp between rows
@@ -210,6 +212,8 @@ private class PaneStack {
     var gap = 0
     var peek = 0
     var bottomPad = 0
+    /** The last pane with content: the one that rests above the bottom margin. An IvyTV+ row that is switched off is empty. */
+    var lastPane = PANE_PLAYLISTS
 
     /**
      * Scroll offset (px) that puts [pane] fully in view with the pane after it peeking. The last pane has
@@ -222,7 +226,7 @@ private class PaneStack {
         if (pane == PANE_CATEGORIES) {
             return (tops[pane] + heights[pane] - viewportHeight).coerceAtLeast(0).toFloat()
         }
-        val last = PANE_COUNT - 1
+        val last = lastPane
         val bottom = tops[pane] + heights[pane]
         val wantedBottom = if (pane == last) bottom + bottomPad else bottom + gap + peek
         val maxOffset = tops[last] + heights[last] + bottomPad - viewportHeight
@@ -282,6 +286,7 @@ private fun PaneStackLayout(
         stack.gap = gap
         stack.peek = PANE_PEEK.roundToPx()
         stack.bottomPad = SAFE_BOTTOM.roundToPx()
+        stack.lastPane = (PANE_APPS downTo PANE_RECENTS).firstOrNull { stack.heights[it] > 0 } ?: PANE_CHANNELS
         val base = stack.tops[PANE_CATEGORIES] + stack.heights[PANE_CATEGORIES] + gap + stack.peek
         // Take up half of the spare height too, which lifts the whole stack off the bottom edge.
         val viewport = if (constraints.hasBoundedHeight && constraints.maxHeight > base)
@@ -314,6 +319,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     favs: Set<String>,
     groupNames: List<String>,
     recentChannels: ChannelList,
+    apps: List<AppEntry>?,
+    showExit: Boolean,
     pinnedGroups: List<String>,
     hiddenGroups: List<String>,
     onTogglePin: (String) -> Unit,
@@ -329,6 +336,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     onAddPlaylist: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenExit: () -> Unit,
+    onOpenAndroidSettings: () -> Unit,
+    onOpenApp: (AppEntry) -> Unit,
     onDismiss: () -> Unit,
     startOnExit: Boolean = false,
 ) {
@@ -383,6 +392,10 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val recentFocus = remember { FocusRequester() }
     val focusedRecent = remember { intArrayOf(-1) }
     val recentBounce = remember { EdgeBounce() }
+    val appsRowState = rememberLazyListState()
+    val appsFocus = remember { FocusRequester() }
+    val focusedApp = remember { intArrayOf(-1) }
+    val appsBounce = remember { EdgeBounce() }
 
     // Once, when the rail opens: focus the playing channel (or the first card if it isn't in this list).
     // If the list is empty (e.g. an empty Favorites), land on the selected category instead. Never on the
@@ -551,6 +564,9 @@ fun AnimatedVisibilityScope.TvNavigationUi(
         scope.launch { settingsFocus.requestFocusWhenAttached() }
         return true
     }
+
+    // Down from the settings and exit pills: the Android apps of IvyTV+.
+    fun toApps(): Boolean = apps != null && jumpTo(appsRowState, 0, appsFocus)
 
     // Key handling shared by the rails. Held vertical keys don't skip rows; a fresh left/right press at either
     // end bounces; and on the channel row a long hold adds extra steps.
@@ -934,7 +950,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                         if (playlistRowState.layoutInfo.visibleItemsInfo.none { it.index == playlists.size }) {
                                             jumpTo(playlistRowState, playlists.size, addPlaylistFocus)
                                         } else false
-                                    KEYCODE_DPAD_DOWN -> true // nothing below
+                                    KEYCODE_DPAD_DOWN -> toApps() // IvyTV+ puts the apps below
                                     else -> false
                                 }
                             },
@@ -946,17 +962,79 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             onClick = onOpenSettings,
                             modifier = Modifier
                                 .focusRequester(settingsFocus)
-                                .focusProperties { left = addPlaylistFocus },
+                                .focusProperties {
+                                    left = addPlaylistFocus
+                                    // Launcher mode has no Exit pill; the row ends here.
+                                    if (!showExit) right = FocusRequester.Cancel
+                                },
                         )
-                        IconPill(
-                            icon = Icons.AutoMirrored.Filled.ExitToApp,
-                            description = "Exit",
-                            tint = Color(0xFFFF3B30),
-                            onClick = onOpenExit,
-                            modifier = Modifier
-                                .focusRequester(exitFocus)
-                                .focusProperties { right = FocusRequester.Cancel },
+                        // In launcher mode the Home button and the Apps row are the way out,
+                        // so an Exit pill would only lead back to Ivy TV itself.
+                        if (showExit) {
+                            IconPill(
+                                icon = Icons.AutoMirrored.Filled.ExitToApp,
+                                description = "Exit",
+                                tint = Color(0xFFFF3B30),
+                                onClick = onOpenExit,
+                                modifier = Modifier
+                                    .focusRequester(exitFocus)
+                                    .focusProperties { right = FocusRequester.Cancel },
+                            )
+                        }
+                    }
+                }
+
+                // ── Pane 4: Android apps with Android Settings beside them (IvyTV+) ─────────
+                if (apps != null) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_APPS },
+                    ) {
+                        Text(
+                            "Apps",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            modifier = Modifier.padding(start = SAFE_H),
                         )
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+                            LazyRow(
+                                state = appsRowState,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(start = SAFE_H, end = SAFE_H, top = 6.dp, bottom = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer { translationX = appsBounce.offset.value * density }
+                                    .onPreviewKeyEvent(
+                                        railKeys(
+                                            bounce = appsBounce,
+                                            focused = focusedApp,
+                                            lastIndex = { apps.size }, // item 0 is the settings tile
+                                            accelerate = false,
+                                            up = ::toSettings,
+                                            down = null, // held Down stops here: this is the bottom rail
+                                        )
+                                    ),
+                            ) {
+                                item(key = "__android_settings__") {
+                                    SettingsTile(
+                                        onClick = onOpenAndroidSettings,
+                                        onFocused = { focusedApp[0] = 0 },
+                                        modifier = Modifier.focusRequester(appsFocus)
+                                            .then(edgeLock(first = true, last = apps.isEmpty())),
+                                    )
+                                }
+                                itemsIndexed(apps, key = { _, app -> app.packageName }) { index, app ->
+                                    AppTile(
+                                        app = app,
+                                        onClick = { onOpenApp(app) },
+                                        onFocused = { focusedApp[0] = index + 1 },
+                                        modifier = Modifier.then(edgeLock(first = false, last = index == apps.lastIndex)),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
