@@ -1,6 +1,7 @@
 name: Build APK
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -67,25 +68,19 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Delete existing release with same tag
-        run: |
-          gh release delete "${{ steps.version.outputs.tag }}" --yes --cleanup-tag 2>/dev/null || true
+      # The release is never deleted, so the download link keeps working while this runs.
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Create Release
         run: |
           TAG="${{ steps.version.outputs.tag }}"
-          if [ -f CHANGELOG.md ]; then
-            gh release create "$TAG" \
-              --title "$TAG" \
-              --notes-file CHANGELOG.md \
-              app/build/outputs/apk/release/app-release.apk
+          APK=app/build/outputs/apk/release/app-release.apk
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+            gh release edit "$TAG" --latest
+          elif [ -f CHANGELOG.md ]; then
+            gh release create "$TAG" --title "$TAG" --notes-file CHANGELOG.md "$APK"
           else
-            gh release create "$TAG" \
-              --title "$TAG" \
-              --notes "Automated release." \
-              app/build/outputs/apk/release/app-release.apk
+            gh release create "$TAG" --title "$TAG" --notes "Automated release." "$APK"
           fi
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -2,22 +2,21 @@ package com.noircipher.ivytv
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
-
-/** A downloaded APK that differs from the installed one and is ready to install. */
-data class UpdateInfo(
-    val downloadedApk: File,
-    val apkHash: String,
-)
 
 object UpdateChecker {
 
@@ -28,84 +27,101 @@ object UpdateChecker {
     private const val APK_NAME = "update.apk"
     private const val PARTIAL_NAME = "update.apk.part"
 
-    /** Every download ends up in the same file, so only one check runs at a time. */
+    /** Every download ends up in the same file, so only one runs at a time. */
     private val download = Mutex()
 
     /**
-     * Downloads the newest APK if it differs from the installed one. Runs only when the user asks.
+     * Downloads the newest APK and returns it if its version code is higher than the installed one,
+     * or null if the app is up to date. Cancelling the coroutine stops the transfer.
      *
-     * The APK is fetched into a private partial file and moved into place only once it parses as a
-     * complete package, so an interrupted download is never offered for installation.
-     *
-     * @throws IOException if the manifest or the APK could not be fetched, or the download is not an APK.
+     * @param onProgress 0..1, or -1 if the server does not say how big the file is.
      */
-    suspend fun check(ctx: Context): UpdateInfo? = withContext(Dispatchers.IO) {
+    suspend fun check(ctx: Context, onProgress: (Float) -> Unit): File? = withContext(Dispatchers.IO) {
         download.withLock {
-            val apkUrl = Net.downloadText(MANIFEST_URL).lines().firstOrNull { it.isNotBlank() }
+            val apkUrl = Net.downloadText(MANIFEST_URL).lines().firstOrNull { it.isNotBlank() }?.trim()
                 ?: throw IOException("The update manifest is empty")
-            val installed = File(ctx.packageCodePath)
             val target = File(ctx.cacheDir, APK_NAME)
             val partial = File(ctx.cacheDir, PARTIAL_NAME)
+            val call = Net.client.newCall(Request.Builder().url(apkUrl).header("User-Agent", "IvyTV").build())
+            // Unblocks a stalled read as soon as the download is cancelled.
+            val watcher = launch { try { awaitCancellation() } finally { call.cancel() } }
 
             try {
-                Net.downloadTo(apkUrl, partial)
-
-                val remoteHash = partial.sha256()
-                if (remoteHash == installed.sha256()) {
-                    // Nothing new. A download from an earlier check is the installed version by now, so drop it.
-                    partial.delete()
+                call.execute().use { response ->
+                    if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                    val body = response.body
+                    val total = body.contentLength()
+                    var done = 0L
+                    var shown = -1
+                    body.byteStream().use { input ->
+                        partial.outputStream().use { output ->
+                            val buf = ByteArray(32 * 1024)
+                            while (true) {
+                                ensureActive()
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                output.write(buf, 0, n)
+                                done += n
+                                val percent = if (total > 0) (done * 100 / total).toInt() else -1
+                                if (percent != shown) {
+                                    shown = percent
+                                    onProgress(if (percent < 0) -1f else percent / 100f)
+                                }
+                            }
+                        }
+                    }
+                }
+                val info = packageInfo(ctx, partial) ?: throw IOException("The download is not a complete APK")
+                if (!isNewer(ctx, info)) {
                     target.delete()
                     return@withLock null
                 }
-
-                if (!isCompleteApk(ctx, partial)) throw IOException("The download is not a complete APK")
                 target.delete()
                 if (!partial.renameTo(target)) throw IOException("Could not keep the download")
-                UpdateInfo(downloadedApk = target, apkHash = remoteHash)
+                target
+            } catch (e: IOException) {
+                ensureActive() // a cancelled call is a cancellation, not a network error
+                throw e
             } finally {
-                // A failed download leaves nothing behind for a later check to pick up.
+                watcher.cancel()
                 partial.delete()
             }
         }
     }
 
-    fun installApk(ctx: Context, apkFile: File) {
-        val uri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            FileProvider.getUriForFile(
-                ctx,
-                "${ctx.packageName}.fileprovider",
-                apkFile
-            )
-        } else {
-            Uri.fromFile(apkFile)
-        }
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        ctx.startActivity(intent)
-    }
-
-    /** The APK that an earlier check downloaded, if there is one that is a complete package. */
+    /** A downloaded APK that is still newer than the running app. Anything else is deleted. */
     fun cachedUpdate(ctx: Context): File? {
         val apk = File(ctx.cacheDir, APK_NAME)
-        if (!apk.exists() || apk.length() == 0L) return null
-        // Earlier versions could leave an interrupted download here.
-        if (!isCompleteApk(ctx, apk)) {
+        if (!apk.exists()) return null
+        val info = packageInfo(ctx, apk)
+        if (info == null || !isNewer(ctx, info)) {
             apk.delete()
             return null
         }
         return apk
     }
 
+    fun delete(ctx: Context) {
+        File(ctx.cacheDir, APK_NAME).delete()
+    }
+
     /**
-     * Deletes [apk] if it is the version that is installed by now. The app restarts right after an
-     * install, so the download is still in the cache. Reads both APKs: call it off the main thread.
+     * Opens the system installer. If the app is not yet allowed to install APKs, opens that
+     * setting instead and returns false.
      */
-    fun dropIfInstalled(ctx: Context, apk: File): Boolean {
-        if (apk.sha256() != File(ctx.packageCodePath).sha256()) return false
-        apk.delete()
+    fun installApk(ctx: Context, apkFile: File): Boolean {
+        if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
+            val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // Some TVs have no such screen: then let the installer deal with it.
+            if (runCatching { ctx.startActivity(settings) }.isSuccess) return false
+        }
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apkFile)
+        ctx.startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
         return true
     }
 
@@ -117,19 +133,14 @@ object UpdateChecker {
     }
 
     /** A truncated download does not parse as a package. */
-    private fun isCompleteApk(ctx: Context, apk: File): Boolean =
-        ctx.packageManager.getPackageArchiveInfo(apk.path, 0) != null
+    private fun packageInfo(ctx: Context, apk: File): PackageInfo? =
+        ctx.packageManager.getPackageArchiveInfo(apk.path, 0)
 
-    private fun File.sha256(): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        inputStream().use { input ->
-            val buf = ByteArray(8192)
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                digest.update(buf, 0, n)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
+    @Suppress("DEPRECATION")
+    private fun code(info: PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+
+    private fun isNewer(ctx: Context, apk: PackageInfo): Boolean =
+        apk.packageName == ctx.packageName &&
+            code(apk) > code(ctx.packageManager.getPackageInfo(ctx.packageName, 0))
 }

@@ -1,0 +1,141 @@
+package com.noircipher.ivytv
+
+import android.view.KeyEvent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import java.util.Locale
+
+private const val MIN_DB = -48f
+
+@Composable
+fun LimiterView(
+    on: Boolean, gainDb: Float,
+    onToggle: () -> Unit, onGain: (Float) -> Unit, onBack: () -> Unit,
+) {
+    // in L, in R, out L, out R, LUFS, reduction. Null while no audio is arriving.
+    var levels by remember { mutableStateOf<FloatArray?>(null) }
+
+    DisposableEffect(Unit) {
+        AppEqualizer.metering = true
+        onDispose { AppEqualizer.metering = false }
+    }
+    LaunchedEffect(Unit) {
+        val read = FloatArray(NativeLimiter.METERS)
+        var last = -1f
+        var stale = 0
+        while (true) {
+            val ok = AppEqualizer.readMeters(read)
+            stale = if (ok && read[6] != last) 0 else stale + 1
+            last = read[6]
+            levels = if (ok && stale < 8) read.copyOf() else null
+            delay(50)
+        }
+    }
+
+    Column {
+        Row2("Limiter: ${if (on) "ON" else "OFF"}", false, autoFocus = true) { onToggle() }
+        GainSlider(gainDb, on, onGain)
+        Spacer(Modifier.height(20.dp))
+
+        val names = listOf("In  L", "In  R", "Out L", "Out R")
+        names.forEachIndexed { i, name ->
+            MeterBar(name, levels?.get(i))
+            Spacer(Modifier.height(if (i == 1) 16.dp else 6.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        val now = levels
+        Text(
+            if (now == null) "No audio to measure"
+            else String.format(
+                Locale.US, "%s LUFS    limiting %.1f dB",
+                if (now[4] <= -69.9f) "—" else String.format(Locale.US, "%.1f", now[4]), maxOf(0f, now[5])
+            ),
+            fontSize = 22.sp,
+            color = Color.White,
+        )
+        Spacer(Modifier.height(12.dp))
+        Row2("Back", false) { onBack() }
+    }
+}
+
+/** ◀ ▶ change the gain in 0.5 dB steps. */
+@Composable
+private fun GainSlider(gainDb: Float, on: Boolean, onGain: (Float) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val content = if (focused) Color.Black else Color.White
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            .drawBehind {
+                if (focused) drawRoundRect(Color.White, cornerRadius = CornerRadius(size.height / 2f))
+            }
+            .onFocusChanged { focused = it.isFocused }
+            .onPreviewKeyEvent { e ->
+                val step = when (e.nativeKeyEvent.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> -0.5f
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> 0.5f
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (e.type == KeyEventType.KeyDown) onGain((gainDb + step).coerceIn(0f, MAX_GAIN_DB))
+                true
+            }
+            .focusable()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("Gain", color = content)
+        Canvas(Modifier.weight(1f).height(8.dp)) {
+            val r = CornerRadius(size.height / 2f)
+            drawRoundRect(content.copy(alpha = 0.25f), cornerRadius = r)
+            drawRoundRect(content.copy(alpha = if (on) 1f else 0.4f),
+                size = Size(size.width * gainDb / MAX_GAIN_DB, size.height), cornerRadius = r)
+        }
+        Text("+${formatDb(gainDb).removePrefix("+")} dB", color = content, modifier = Modifier.width(80.dp))
+    }
+}
+
+@Composable
+private fun MeterBar(name: String, db: Float?) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, color = Color.White, fontSize = 14.sp, modifier = Modifier.width(56.dp))
+        Canvas(Modifier.weight(1f).height(14.dp).background(Color(0x33FFFFFF), RoundedCornerShape(4.dp))) {
+            val level = (((db ?: MIN_DB) - MIN_DB) / -MIN_DB).coerceIn(0f, 1f)
+            drawRect(if ((db ?: MIN_DB) > -1f) Color(0xFFE53935) else Color.White,
+                size = Size(size.width * level, size.height))
+            // The limiter's ceiling, -1 dBFS.
+            drawRect(Color(0xFFE53935), Offset(size.width * (-1f - MIN_DB) / -MIN_DB, 0f), Size(2.dp.toPx(), size.height))
+        }
+    }
+}

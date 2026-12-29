@@ -56,6 +56,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -91,6 +92,7 @@ val EQ_LABELS: List<String> = EQ_FREQS.map { hz ->
 }
 
 const val EQ_RANGE = 15f
+const val MAX_GAIN_DB = 15f
 const val EQ_STEP = 0.5f
 private const val EQ_Q = 2.0
 
@@ -150,6 +152,24 @@ class EqualizerProcessor : BaseAudioProcessor() {
         gainsDb = gains.copyOf()
     }
 
+    private var limiter = 0L
+    val meters: ByteBuffer = ByteBuffer.allocateDirect(NativeLimiter.METERS * 4).order(ByteOrder.nativeOrder())
+
+    /** Runs after the equalizer, in place on the finished output. */
+    private fun limit(out: ByteBuffer, bytes: Int) {
+        val on = AppEqualizer.limiterOn
+        if (limiter != 0L && (on || AppEqualizer.metering)) {
+            NativeLimiter.process(limiter, out, bytes, on, AppEqualizer.limiterGainDb, meters)
+        }
+    }
+
+    private fun releaseLimiter() {
+        if (limiter != 0L) NativeLimiter.destroy(limiter)
+        limiter = 0L
+    }
+
+    override fun onReset() = releaseLimiter()
+
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount !in 1..8) {
             return AudioProcessor.AudioFormat.NOT_SET
@@ -159,6 +179,8 @@ class EqualizerProcessor : BaseAudioProcessor() {
         state = DoubleArray(EQ_FREQS.size * channels * 2)
         active.fill(false)
         applied = null
+        releaseLimiter()
+        limiter = NativeLimiter.create(rate, channels)
         return inputAudioFormat
     }
 
@@ -170,6 +192,7 @@ class EqualizerProcessor : BaseAudioProcessor() {
         if (g.all { it == 0f }) {
             out.put(inputBuffer)
             out.flip()
+            limit(out, size)
             return
         }
         if (applied !== g) recalc(g)
@@ -191,6 +214,7 @@ class EqualizerProcessor : BaseAudioProcessor() {
         }
         while (inputBuffer.hasRemaining()) out.put(inputBuffer.get())
         out.flip()
+        limit(out, size)
     }
 
     private fun soften(x: Double): Double {
@@ -228,6 +252,18 @@ object AppEqualizer {
     @Volatile private var gains = FloatArray(EQ_FREQS.size)
     @Volatile private var current: EqualizerProcessor? = null
 
+    @Volatile var limiterOn = false
+    @Volatile var limiterGainDb = 0f
+    /** True while the meters are on screen. */
+    @Volatile var metering = false
+
+    /** Copies the playing processor's latest levels into [into]. */
+    fun readMeters(into: FloatArray): Boolean {
+        val buffer = current?.meters ?: return false
+        for (i in into.indices) into[i] = buffer.getFloat(i * 4)
+        return true
+    }
+
     fun attach(p: EqualizerProcessor) {
         current = p
         p.update(gains)
@@ -253,6 +289,8 @@ object AppEqualizer {
         }
         p.edit().remove("eq_on").remove("adv_features").apply()
         update(parseGains(p.getString("eq_gains2", null)))
+        limiterOn = p.getBoolean("lim_on", false)
+        limiterGainDb = p.getFloat("lim_gain", 0f).coerceIn(0f, MAX_GAIN_DB)
     }
 }
 
@@ -302,6 +340,8 @@ fun EqualizerView(
                 EqBand(
                     label = label,
                     gain = gains[i],
+                    isFirst = i == 0,
+                    isLast = i == EQ_LABELS.size - 1,
                     modifier = Modifier.width(84.dp)
                         .then(if (i == 0) Modifier.focusRequester(firstBand) else Modifier),
                     onFocused = {
@@ -338,6 +378,8 @@ private fun EqBand(
     label: String,
     gain: Float,
     modifier: Modifier,
+    isFirst: Boolean,
+    isLast: Boolean,
     onFocused: () -> Unit,
     onChange: (Float) -> Unit,
 ) {
@@ -359,7 +401,11 @@ private fun EqBand(
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val k = e.nativeKeyEvent.keyCode
+                // A held key stops at the first or last band instead of running out of the row.
+                val held = e.nativeKeyEvent.repeatCount > 0
                 when {
+                    held && ((isFirst && k == KeyEvent.KEYCODE_DPAD_LEFT) ||
+                        (isLast && k == KeyEvent.KEYCODE_DPAD_RIGHT)) -> true
                     k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER -> {
                         if (e.nativeKeyEvent.repeatCount == 0) editing = !editing
                         true
@@ -426,7 +472,6 @@ private fun BandSlider(gain: Float, color: Color, editing: Boolean, modifier: Mo
 
         part(0f, y - inset, outer, inner)
         part(y + inset, size.height, inner, outer)
-        drawCircle(color.copy(alpha = 0.6f), 2.dp.toPx(), Offset(size.width / 2f + track, mid))
         drawRoundRect(
             color,
             topLeft = Offset((size.width - handleWidth) / 2f, y - handle / 2f),

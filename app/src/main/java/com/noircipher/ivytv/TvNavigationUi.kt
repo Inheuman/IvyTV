@@ -217,18 +217,17 @@ private class PaneStack {
      * offset 0: the viewport is exactly as tall as those two panes plus the peek.
      */
     fun targetFor(pane: Int): Float {
-        // Resting place: the channels, with just the bottom of the recents (if any) peeking above.
-        val rest = restOffset()
-        if (pane == PANE_RECENTS) return 0f
-        if (pane == PANE_CHANNELS || pane == PANE_CATEGORIES) return rest.toFloat()
+        // At rest the recents, channels and categories are all in view, without sliding.
+        if (pane == PANE_RECENTS || pane == PANE_CHANNELS) return 0f
+        if (pane == PANE_CATEGORIES) {
+            return (tops[pane] + heights[pane] - viewportHeight).coerceAtLeast(0).toFloat()
+        }
         val last = PANE_COUNT - 1
         val bottom = tops[pane] + heights[pane]
         val wantedBottom = if (pane == last) bottom + bottomPad else bottom + gap + peek
         val maxOffset = tops[last] + heights[last] + bottomPad - viewportHeight
-        return (wantedBottom - viewportHeight).coerceIn(rest, maxOf(rest, maxOffset)).toFloat()
+        return (wantedBottom - viewportHeight).coerceIn(0, maxOf(0, maxOffset)).toFloat()
     }
-
-    fun restOffset(): Int = (tops[PANE_CHANNELS] - gap - peek).coerceAtLeast(0)
 }
 
 /**
@@ -283,11 +282,10 @@ private fun PaneStackLayout(
         stack.gap = gap
         stack.peek = PANE_PEEK.roundToPx()
         stack.bottomPad = SAFE_BOTTOM.roundToPx()
-        val base = (stack.tops[PANE_CATEGORIES] + stack.heights[PANE_CATEGORIES] + gap + stack.peek -
-            stack.restOffset())
+        val base = stack.tops[PANE_CATEGORIES] + stack.heights[PANE_CATEGORIES] + gap + stack.peek
         // Take up half of the spare height too, which lifts the whole stack off the bottom edge.
         val viewport = if (constraints.hasBoundedHeight && constraints.maxHeight > base)
-            base + (constraints.maxHeight - base) / 2 else base.coerceAtMost(constraints.maxHeight)
+            base + (constraints.maxHeight - base) / 2 else constraints.maxHeight
         stack.viewportHeight = viewport
 
         layout(w, viewport) {
@@ -683,7 +681,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             slideOutVertically(tween(140, easing = FastOutLinearInEasing)) { it / 16 },
                     ),
             ) {
-                // ── Recents (peeks above the channels) ────────────────────────────────────
+                // ── Recents (above the channels) ────────────────────────────────────
                 if (recents.isEmpty()) {
                     Spacer(Modifier)
                 } else {
@@ -1222,7 +1220,7 @@ private fun RecentCard(
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
             colors = focusRingColors(container = CardColor),
             border = focusRingBorder(shape),
-            modifier = Modifier.width(132.dp).height(76.dp),
+            modifier = Modifier.width(132.dp).height(64.dp),
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (!logoLoaded) LogoPlaceholder(channel.name, 48.dp)

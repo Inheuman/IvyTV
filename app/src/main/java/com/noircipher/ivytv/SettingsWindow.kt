@@ -68,6 +68,13 @@ fun SettingsWindow(
     val target = confirm?.let { playlists.getOrNull(it) }
 
     var gains by remember { mutableStateOf(parseGains(prefs.getString("eq_gains2", null))) }
+    var limOn by remember { mutableStateOf(AppEqualizer.limiterOn) }
+    var limGain by remember { mutableStateOf(AppEqualizer.limiterGainDb) }
+    fun saveLimiter() {
+        AppEqualizer.limiterOn = limOn
+        AppEqualizer.limiterGainDb = limGain
+        prefs.edit().putBoolean("lim_on", limOn).putFloat("lim_gain", limGain).apply()
+    }
     var stayLive by remember { mutableStateOf(prefs.getBoolean("stay_live", true)) }
     var bootOn by remember { mutableStateOf(prefs.getBoolean("start_on_boot", false)) }
     var overlayOk by remember { mutableStateOf(canOverlay(ctx)) }
@@ -92,11 +99,26 @@ fun SettingsWindow(
         onDispose { lifecycle?.removeObserver(observer) }
     }
 
-    BackHandler(enabled = page == "eq") { page = "main"; returned = true }
+    BackHandler(enabled = page != "main") { page = "main"; returned = true }
 
     if (confirm != null && target != null) {
         Box(Modifier.fillMaxSize().background(Color(0xDD000000))) {
             RemoveConfirm(target.name, onCancel = onCancel, onRemove = { onConfirm(confirm) })
+        }
+        return
+    }
+
+    if (page == "limiter") {
+        Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
+            Text("Limiter", fontSize = 40.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 24.dp))
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                LimiterView(
+                    limOn, limGain,
+                    onToggle = { limOn = !limOn; saveLimiter() },
+                    onGain = { limGain = it; saveLimiter() },
+                    onBack = { page = "main"; returned = true }
+                )
+            }
         }
         return
     }
@@ -192,9 +214,8 @@ fun SettingsWindow(
                         )
                         "Audio" -> {
                             SectionTitle("Audio")
-                            Row2("Equalizer    ▶", false, autoFocus = returned) {
-                                page = "eq"
-                            }
+                            Row2("Equalizer…    ▶", false, autoFocus = returned) { page = "eq" }
+                            Row2("Limiter (${if (limOn) "on" else "off"})…    ▶", false) { page = "limiter" }
                         }
                         "About" -> AboutSection(autoFocusFirst = !returned)
                     }
@@ -316,18 +337,6 @@ private fun GeneralSection(
 @Composable
 private fun AboutSection(autoFocusFirst: Boolean) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    var pendingApk by remember { mutableStateOf(UpdateChecker.cachedUpdate(ctx)) }
-    var status by remember { mutableStateOf<String?>(null) }
-
-    // The app restarts right after an update is installed, with the download still in the cache.
-    // It is the running version by then, so it must not be offered again.
-    LaunchedEffect(Unit) {
-        val apk = pendingApk ?: return@LaunchedEffect
-        if (withContext(Dispatchers.IO) { UpdateChecker.dropIfInstalled(ctx, apk) }) pendingApk = null
-    }
-
     SectionTitle("About")
     Text(
         "Ivy TV",
@@ -345,34 +354,8 @@ private fun AboutSection(autoFocusFirst: Boolean) {
 
     Spacer(Modifier.height(16.dp))
 
-    if (pendingApk != null) {
-        Row2("Install update    ▶", false, autoFocus = autoFocusFirst) {
-            try {
-                UpdateChecker.installApk(ctx, pendingApk!!)
-            } catch (t: Throwable) {
-                status = "Couldn't launch installer."
-            }
-        }
-    } else {
-        Row2("Check for updates    ▶", false, autoFocus = autoFocusFirst) {
-            scope.launch {
-                status = "Checking…"
-                try {
-                    val info = UpdateChecker.check(ctx)
-                    if (info != null) {
-                        pendingApk = info.downloadedApk
-                        status = "Update ready to install."
-                    } else {
-                        status = "You're on the latest version."
-                    }
-                } catch (e: Exception) {
-                    status = "Couldn't check for updates. Check the connection and try again."
-                }
-            }
-        }
-    }
+    UpdateControls(autoFocusFirst)
 
-    status?.let { Hint(it) }
     Spacer(Modifier.height(12.dp))
     Hint("Ivy TV checks for updates only when you ask. Nothing is downloaded in the background.")
 }
