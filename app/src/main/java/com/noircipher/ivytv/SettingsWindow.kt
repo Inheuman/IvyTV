@@ -68,12 +68,10 @@ fun SettingsWindow(
     val target = confirm?.let { playlists.getOrNull(it) }
 
     var gains by remember { mutableStateOf(parseGains(prefs.getString("eq_gains2", null))) }
-    var limOn by remember { mutableStateOf(AppEqualizer.limiterOn) }
     var limGain by remember { mutableStateOf(AppEqualizer.limiterGainDb) }
     fun saveLimiter() {
-        AppEqualizer.limiterOn = limOn
         AppEqualizer.limiterGainDb = limGain
-        prefs.edit().putBoolean("lim_on", limOn).putFloat("lim_gain", limGain).apply()
+        prefs.edit().putFloat("lim_gain", limGain).apply()
     }
     var stayLive by remember { mutableStateOf(prefs.getBoolean("stay_live", true)) }
     var bootOn by remember { mutableStateOf(prefs.getBoolean("start_on_boot", false)) }
@@ -110,11 +108,10 @@ fun SettingsWindow(
 
     if (page == "limiter") {
         Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
-            Text("Limiter", fontSize = 40.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 24.dp))
+            Text("Limiter", fontSize = TextSize.Display, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 24.dp))
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 LimiterView(
-                    limOn, limGain,
-                    onToggle = { limOn = !limOn; saveLimiter() },
+                    limGain,
                     onGain = { limGain = it; saveLimiter() },
                     onBack = { page = "main"; returned = true }
                 )
@@ -125,7 +122,7 @@ fun SettingsWindow(
 
     if (page == "eq") {
         Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
-            Text("Equalizer", fontSize = 40.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 24.dp))
+            Text("Equalizer", fontSize = TextSize.Display, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 24.dp))
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 EqualizerView(
                     gains,
@@ -140,9 +137,9 @@ fun SettingsWindow(
     Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
         Text(
             "Settings",
-            fontSize = 40.sp,
+            fontSize = TextSize.Display,
             modifier = Modifier.padding(bottom = 24.dp),
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Medium
         )
 
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
@@ -214,8 +211,8 @@ fun SettingsWindow(
                         )
                         "Audio" -> {
                             SectionTitle("Audio")
-                            Row2("Equalizer…    ▶", false, autoFocus = returned) { page = "eq" }
-                            Row2("Limiter (${if (limOn) "on" else "off"})…    ▶", false) { page = "limiter" }
+                            Row2("Equalizer", false, autoFocus = returned) { page = "eq" }
+                            Row2("Limiter", false) { page = "limiter" }
                         }
                         "About" -> AboutSection(autoFocusFirst = !returned)
                     }
@@ -252,7 +249,7 @@ private fun SettingsSectionTab(
             .drawBehind {
                 val fill = when {
                     focused -> Color.White
-                    isSelected -> Color(0xFF2A2A2A)
+                    isSelected -> Surface2
                     else -> Color.Transparent
                 }
                 drawRoundRect(fill, cornerRadius = CornerRadius(size.height / 2f))
@@ -272,8 +269,8 @@ private fun SettingsSectionTab(
         ) {
             Text(
                 label,
-                fontSize = 14.sp,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = TextSize.Label,
+                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                 color = when {
                     focused -> Color.Black
                     isSelected -> Color.White
@@ -299,17 +296,17 @@ private fun PlaylistSection(
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<String?>(null) }
     SectionTitle("Playlist")
-    Text(name, fontSize = 16.sp, modifier = Modifier.padding(vertical = 4.dp), color = Color(0xFFCCCCCC))
+    Text(name, fontSize = TextSize.Body, modifier = Modifier.padding(vertical = 4.dp), color = Color(0xFFCCCCCC))
     status?.let { Hint(it) }
     Spacer(Modifier.height(12.dp))
-    Row2("Refresh playlist now    ▶", false, autoFocus = focusFirst) {
+    Row2("Refresh playlist", false, autoFocus = focusFirst) {
         scope.launch {
             status = "Refreshing…"
-            status = if (onRefresh()) "Playlist updated" else "Couldn't refresh - using the saved copy"
+            status = if (onRefresh()) "Playlist updated" else "Couldn't refresh. Using the saved copy."
         }
     }
-    Row2("Edit playlist link    ▶", false) { onEdit() }
-    Row2("Remove this playlist…    ▶", false) { onRemove() }
+    Row2("Edit playlist link", false) { onEdit() }
+    Row2("Remove playlist", false) { onRemove() }
 }
 
 @Composable
@@ -340,14 +337,14 @@ private fun AboutSection(autoFocusFirst: Boolean) {
     SectionTitle("About")
     Text(
         "Ivy TV",
-        fontSize = 20.sp,
-        fontWeight = FontWeight.SemiBold,
+        fontSize = TextSize.Title,
+        fontWeight = FontWeight.Medium,
         color = Color.White,
         modifier = Modifier.padding(vertical = 4.dp)
     )
     Text(
         "Version ${UpdateChecker.installedVersionName(ctx)}",
-        fontSize = 13.sp,
+        fontSize = TextSize.Label,
         color = Color(0xFFAAAAAA),
         modifier = Modifier.padding(vertical = 4.dp)
     )
@@ -369,12 +366,12 @@ private fun RemoveConfirm(name: String, onCancel: () -> Unit, onRemove: () -> Un
         Column(
             Modifier
                 .width(560.dp)
-                .background(Color(0xFF1A1A1A), shape = RoundedCornerShape(16.dp))
+                .background(Surface1, shape = RoundedCornerShape(Corner.Large))
                 .padding(32.dp)
         ) {
-            Text("Remove playlist?", fontSize = 26.sp, fontWeight = FontWeight.Medium)
+            Text("Remove playlist?", fontSize = TextSize.Headline, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(8.dp))
-            Text("Only the playlist link for \"$name\" is removed from the app.", color = Color(0xFFAAAAAA), fontSize = 15.sp)
+            Text("Only the playlist link for \"$name\" is removed from the app.", color = Color(0xFFAAAAAA), fontSize = TextSize.Body)
             Spacer(Modifier.height(24.dp))
             Row2("Cancel", false, autoFocus = true) { if (armed) onCancel() }
             Row2("Remove", false) { if (armed) onRemove() }

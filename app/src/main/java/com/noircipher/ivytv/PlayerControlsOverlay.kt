@@ -147,9 +147,9 @@ fun PlayerControlsOverlay(
             )
 
             Column(Modifier.align(Alignment.TopStart).padding(horizontal = SAFE_H, vertical = 32.dp)) {
-                Text(channelName, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold,
+                Text(channelName, color = Color.White, fontSize = TextSize.Headline, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(channelGroup, color = Color(0xFFCCCCCC), fontSize = 14.sp, maxLines = 1)
+                Text(channelGroup, color = Color(0xFFCCCCCC), fontSize = TextSize.Label, maxLines = 1)
             }
 
             Column(
@@ -191,7 +191,7 @@ fun PlayerControlsOverlay(
                     ) {
                         GlassButton(onFavoriteClick, Modifier.size(40.dp), grouped = true) {
                             ControlIcon(if (favorite) R.drawable.ic_heart_filled else R.drawable.ic_heart,
-                                if (favorite) "Remove from favorites" else "Add to favorites", 22)
+                                if (favorite) "Remove from favourites" else "Add to favourites", 22)
                         }
                         GlassButton(onTracksClick, Modifier.size(40.dp), grouped = true) {
                             ControlIcon(R.drawable.ic_subtitles, "Audio and subtitles", 22)
@@ -223,7 +223,7 @@ internal val GlassShine = Brush.verticalGradient(
     0f to Color.White.copy(alpha = 0.20f), 0.5f to Color.Transparent, 1f to Color.Transparent)
 internal val GlassEdge = Brush.verticalGradient(
     listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.05f)))
-internal val SelectedContent = Color(0xFF0F0F0F)
+internal val SelectedContent = Surface1
 
 /** Translucent with a top shine at rest; solid white with dark content when selected. */
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -345,12 +345,12 @@ private fun TimeRow(progress: PlaybackProgress, scrub: () -> Long?, onGoLive: ()
             progress.live -> if (!atLive && canSeek) "-" + formatTime(behind) else ""
             else -> formatTime(shownPos)
         }
-        Text(left, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(left, color = Color.White, fontSize = TextSize.Body, fontWeight = FontWeight.Medium)
         Spacer(Modifier.weight(1f))
         if (progress.live) {
             LiveChip(atLive = atLive, onClick = if (canSeek) onGoLive else null)
         } else if (duration > 0) {
-            Text(formatTime(duration), color = Color(0xFFCCCCCC), fontSize = 15.sp)
+            Text(formatTime(duration), color = Color(0xFFCCCCCC), fontSize = TextSize.Body)
         }
     }
 }
@@ -430,7 +430,7 @@ private fun LiveChip(atLive: Boolean, onClick: (() -> Unit)?) {
         ) {
             Box(Modifier.size(8.dp).background(dot, RoundedCornerShape(50)))
             Spacer(Modifier.width(8.dp))
-            Text("LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("Live", fontSize = TextSize.Label, fontWeight = FontWeight.Bold)
         }
     }
     if (onClick == null) {

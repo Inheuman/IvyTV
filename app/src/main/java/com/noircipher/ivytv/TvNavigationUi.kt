@@ -119,7 +119,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-private val CardColor = Color(0xFF0D0D0D)
+private val CardColor = Surface1
 private val LOGO_SIZE_DP = CHANNEL_LOGO_DP.dp
 
 // Held-key pacing: one focus step per HELD_STEP_MS, animated over the same span (see GoogleTvPivotSpec).
@@ -190,7 +190,7 @@ private const val PANE_PLAYLISTS = 3
 private const val PANE_COUNT = 4
 private const val MAX_RECENTS = 10
 
-private val PANE_GAP = 6.dp
+private val PANE_GAP = 12.dp // plus 6dp padding in each row = 24dp between rows
 private val RAIL_END_FADE = 48.dp
 
 /** How much of the next pane shows below the last fully visible one. */
@@ -329,7 +329,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     onAddPlaylist: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenExit: () -> Unit,
-    onOpenSearchMode: () -> Unit,
     onDismiss: () -> Unit,
     startOnExit: Boolean = false,
 ) {
@@ -355,7 +354,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
     var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
 
-    val searchPillFocus = remember { FocusRequester() }
     val currentChannelFocus = remember { FocusRequester() }
     val currentCategoryFocus = remember { FocusRequester() }
     val currentPlaylistFocus = remember { FocusRequester() }
@@ -659,9 +657,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
         )
 
         Column(Modifier.fillMaxSize()) {
-            TopBarWithSearch(
-                onOpenSearchMode = onOpenSearchMode,
-                searchPillFocus = searchPillFocus,
+            TopBar(
                 modifier = Modifier.animateEnterExit(
                     enter = fadeIn(tween(200, delayMillis = 40, easing = LinearEasing)),
                     exit = fadeOut(tween(100, easing = LinearEasing)),
@@ -688,15 +684,15 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     Column {
                         Text(
                             "Recent",
-                            fontSize = 18.sp,
+                            fontSize = TextSize.Title,
                             fontWeight = FontWeight.Medium,
                             color = Color.White,
-                            modifier = Modifier.padding(start = SAFE_H),
+                            modifier = Modifier.padding(start = SAFE_H, bottom = 6.dp),
                         )
                     CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
                         LazyRow(
                             state = recentRowState,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
                             contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -732,7 +728,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
                         LazyRow(
                             state = channelRowState,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
                             contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -783,11 +779,11 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     if (shownChannels.isEmpty()) {
                         Text(
                             when (shownGroup) {
-                                "Favorites" -> "No favourites yet: hold OK on a channel to add to favourites"
+                                "Favourites" -> "No favourites yet: hold OK on a channel to add to favourites"
                                 "Recent" -> "Nothing watched yet"
                                 else -> "No channels here"
                             },
-                            fontSize = 20.sp,
+                            fontSize = TextSize.Title,
                             color = Color(0xFFCCCCCC),
                             modifier = Modifier.align(Alignment.Center).padding(horizontal = SAFE_H),
                         )
@@ -816,7 +812,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                         itemsIndexed(groupNames, key = { _, g -> g }, contentType = { _, _ -> "pill" }) { index, g ->
                             val label = g
                             val isLast = index == groupNames.lastIndex
-                            val manageable = g != "All" && g != "Favorites"
+                            val manageable = g != "All" && g != "Favourites"
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -828,7 +824,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                 PillTile(
                                     label = label,
                                     isSelected = g == group,
-                                    leadingIcon = if (g == "Favorites") Icons.Filled.Favorite else null,
+                                    leadingIcon = if (g == "Favourites") Icons.Filled.Favorite else null,
                                     onFocused = { focusedCategory[0] = index },
                                     onClick = { onGroupSelect(g) },
                                     onLongClick = if (manageable) ({ managedGroup = g }) else null,
@@ -966,7 +962,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
         if (typedNumber.isNotEmpty()) {
             Text(
                 typedNumber,
-                fontSize = 48.sp,
+                fontSize = TextSize.Display,
                 color = Color.White,
                 modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = SAFE_H, vertical = 24.dp),
             )
@@ -1016,9 +1012,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun TopBarWithSearch(
-    onOpenSearchMode: () -> Unit,
-    searchPillFocus: FocusRequester,
+private fun TopBar(
     modifier: Modifier = Modifier,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -1039,16 +1033,13 @@ private fun TopBarWithSearch(
     ) {
         Text(
             text = fmt.format(Date(now)),
-            fontSize = 40.sp,
-            fontWeight = FontWeight.Light,
+            fontSize = TextSize.Display,
+            fontWeight = FontWeight.Normal,
             color = Color.White,
             modifier = Modifier.align(Alignment.CenterStart),
         )
-        SearchPill(
-            onOpenSearch = onOpenSearchMode,
-            focusRequester = searchPillFocus,
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
+        // Keeps the room for the shared search bar, which PlayerScreen draws on top.
+        Spacer(Modifier.height(SearchBarSpec.Height))
     }
 }
 
@@ -1067,11 +1058,11 @@ private fun LogoPlaceholder(name: String, size: androidx.compose.ui.unit.Dp) {
     Box(
         Modifier
             .size(size)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(Corner.Large))
             .background(Color.hsv(hue, 0.45f, 0.30f)),
         contentAlignment = Alignment.Center,
     ) {
-        Text(initials, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.hsv(hue, 0.30f, 0.92f))
+        Text(initials, fontSize = TextSize.Headline, fontWeight = FontWeight.Bold, color = Color.hsv(hue, 0.30f, 0.92f))
     }
 }
 
@@ -1104,7 +1095,7 @@ private fun ChannelCard(
     }
     var logoLoaded by remember(channel.logo) { mutableStateOf(false) }
 
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(Corner.Card)
 
     Column(
         Modifier
@@ -1158,12 +1149,12 @@ private fun ChannelCard(
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         // Always two lines tall (minLines): a LazyRow is as tall as its tallest *visible* card, so a name that
         // wraps to two lines used to make the whole rail grow and shrink while scrolling, shifting it up and down.
         Text(
             channel.name,
-            fontSize = 18.sp,
+            fontSize = TextSize.Title,
             fontWeight = FontWeight.Medium,
             color = Color.White,
             minLines = 2,
@@ -1181,7 +1172,7 @@ private fun ChannelCard(
 private fun StreamBadge(modifier: Modifier = Modifier) {
     Canvas(
         modifier
-            .background(Color(0xCC000000), RoundedCornerShape(6.dp))
+            .background(Color(0xCC000000), RoundedCornerShape(Corner.Small))
             .padding(5.dp)
             .size(24.dp, 20.dp)
     ) {
@@ -1211,7 +1202,7 @@ private fun RecentCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(Corner.Card)
     var logoLoaded by remember(channel.logo) { mutableStateOf(false) }
     Column(Modifier.onFocusChanged { if (it.hasFocus) onFocused() }.width(132.dp).then(modifier)) {
         Surface(
@@ -1235,8 +1226,8 @@ private fun RecentCard(
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(channel.name, fontSize = 13.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(8.dp))
+        Text(channel.name, fontSize = TextSize.Label, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1288,8 +1279,8 @@ private fun PillTile(
             }
             Text(
                 label,
-                fontSize = 17.sp,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = TextSize.Title,
+                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                 color = androidx.tv.material3.LocalContentColor.current,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

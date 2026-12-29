@@ -1,5 +1,7 @@
 package com.noircipher.ivytv
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme as M3Dark
 import androidx.compose.material3.ProvideTextStyle
@@ -46,7 +48,7 @@ fun AppTheme(content: @Composable () -> Unit) {
         onBackground = Color.White,
         surface = Color.Black,
         onSurface = Color.White,
-        surfaceVariant = Color(0xFF1C1C1C),
+        surfaceVariant = Surface1,
         onSurfaceVariant = Color.Gray,
         border = Color.Gray,
     )
@@ -60,7 +62,7 @@ fun AppTheme(content: @Composable () -> Unit) {
         onBackground = Color.White,
         surface = Color.Black,
         onSurface = Color.White,
-        surfaceVariant = Color(0xFF1C1C1C),
+        surfaceVariant = Surface1,
         onSurfaceVariant = Color.Gray,
         outline = Color.Gray,
         error = Color(0xFFBDBDBD),
@@ -111,4 +113,26 @@ fun AppTheme(content: @Composable () -> Unit) {
             }
         }
     }
+}
+
+/** Background is pure black; these two greys sit on it. */
+val Surface1 = Color(0xFF141414) // cards, panels and dialogs
+val Surface2 = Color(0xFF262626) // controls and anything raised on a panel
+
+/** Google TV corner radii. */
+object Corner {
+    val Small = 8.dp   // badges and small controls
+    val Card = 12.dp   // content cards
+    val Large = 16.dp  // dialogs and featured cards
+    val Pill = 24.dp
+}
+
+/** One type scale for the whole app, following Google TV's roles. */
+object TextSize {
+    val Small = 12.sp     // tight labels, such as equalizer bands
+    val Label = 14.sp     // buttons, badges, details
+    val Body = 16.sp      // descriptions
+    val Title = 18.sp     // card titles, tabs, list items
+    val Headline = 28.sp  // section and dialog headings
+    val Display = 40.sp   // page titles and large numbers
 }

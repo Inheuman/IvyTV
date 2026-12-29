@@ -66,8 +66,8 @@ object Design {
     val RowGap = 2.dp
 }
 
-private val FocusBg = Color(0xFF333333)
-private val SelectedBg = Color(0xFF1C1C1C)
+private val FocusBg = Surface2
+private val SelectedBg = Surface1
 private val RowBorderStroke = BorderStroke(2.dp, Color.White)
 
 suspend fun FocusRequester.requestWhenReady(tries: Int = 20) {

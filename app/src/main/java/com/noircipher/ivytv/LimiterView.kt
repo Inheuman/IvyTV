@@ -1,5 +1,7 @@
 package com.noircipher.ivytv
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import android.view.KeyEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -41,8 +43,8 @@ private const val MIN_DB = -48f
 
 @Composable
 fun LimiterView(
-    on: Boolean, gainDb: Float,
-    onToggle: () -> Unit, onGain: (Float) -> Unit, onBack: () -> Unit,
+    gainDb: Float,
+    onGain: (Float) -> Unit, onBack: () -> Unit,
 ) {
     // in L, in R, out L, out R, LUFS, reduction. Null while no audio is arriving.
     var levels by remember { mutableStateOf<FloatArray?>(null) }
@@ -65,8 +67,7 @@ fun LimiterView(
     }
 
     Column {
-        Row2("Limiter: ${if (on) "ON" else "OFF"}", false, autoFocus = true) { onToggle() }
-        GainSlider(gainDb, on, onGain)
+        GainSlider(gainDb, onGain)
         Spacer(Modifier.height(20.dp))
 
         val names = listOf("In  L", "In  R", "Out L", "Out R")
@@ -82,7 +83,7 @@ fun LimiterView(
                 Locale.US, "%s LUFS    limiting %.1f dB",
                 if (now[4] <= -69.9f) "—" else String.format(Locale.US, "%.1f", now[4]), maxOf(0f, now[5])
             ),
-            fontSize = 22.sp,
+            fontSize = TextSize.Title,
             color = Color.White,
         )
         Spacer(Modifier.height(12.dp))
@@ -92,7 +93,9 @@ fun LimiterView(
 
 /** ◀ ▶ change the gain in 0.5 dB steps. */
 @Composable
-private fun GainSlider(gainDb: Float, on: Boolean, onGain: (Float) -> Unit) {
+private fun GainSlider(gainDb: Float, onGain: (Float) -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestWhenReady() }
     var focused by remember { mutableStateOf(false) }
     val content = if (focused) Color.Black else Color.White
     Row(
@@ -110,6 +113,7 @@ private fun GainSlider(gainDb: Float, on: Boolean, onGain: (Float) -> Unit) {
                 if (e.type == KeyEventType.KeyDown) onGain((gainDb + step).coerceIn(0f, MAX_GAIN_DB))
                 true
             }
+            .focusRequester(focus)
             .focusable()
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -119,7 +123,7 @@ private fun GainSlider(gainDb: Float, on: Boolean, onGain: (Float) -> Unit) {
         Canvas(Modifier.weight(1f).height(8.dp)) {
             val r = CornerRadius(size.height / 2f)
             drawRoundRect(content.copy(alpha = 0.25f), cornerRadius = r)
-            drawRoundRect(content.copy(alpha = if (on) 1f else 0.4f),
+            drawRoundRect(content,
                 size = Size(size.width * gainDb / MAX_GAIN_DB, size.height), cornerRadius = r)
         }
         Text("+${formatDb(gainDb).removePrefix("+")} dB", color = content, modifier = Modifier.width(80.dp))
@@ -129,8 +133,8 @@ private fun GainSlider(gainDb: Float, on: Boolean, onGain: (Float) -> Unit) {
 @Composable
 private fun MeterBar(name: String, db: Float?) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, color = Color.White, fontSize = 14.sp, modifier = Modifier.width(56.dp))
-        Canvas(Modifier.weight(1f).height(14.dp).background(Color(0x33FFFFFF), RoundedCornerShape(4.dp))) {
+        Text(name, color = Color.White, fontSize = TextSize.Label, modifier = Modifier.width(56.dp))
+        Canvas(Modifier.weight(1f).height(14.dp).background(Color(0x33FFFFFF), RoundedCornerShape(Corner.Small))) {
             val level = (((db ?: MIN_DB) - MIN_DB) / -MIN_DB).coerceIn(0f, 1f)
             drawRect(if ((db ?: MIN_DB) > -1f) Color(0xFFE53935) else Color.White,
                 size = Size(size.width * level, size.height))

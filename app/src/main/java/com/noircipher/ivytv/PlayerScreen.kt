@@ -1,5 +1,13 @@
 package com.noircipher.ivytv
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -59,6 +67,8 @@ fun PlayerScreen(
     // Exit is opened from the nav rail; cancelling it returns there, on the Exit pill it was opened from.
     var navStartOnExit by remember { mutableStateOf(false) }
     var searchModeOpen by rememberSaveable { mutableStateOf(false) }
+    val searchQuery = rememberSaveable { mutableStateOf("") }
+    val search = remember { SearchState(searchQuery) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
     var tracksOpen by remember { mutableStateOf(false) }
 
@@ -182,23 +192,29 @@ fun PlayerScreen(
             .putStringSet("hidden_$categoryKey", newHidden).apply()
     }
 
-    val builtIn = listOf("All", "Favorites", "Recent")
-    val allGroups = remember(channels) { channels.map { it.group }.distinct().sorted() - builtIn.toSet() }
+    val builtIn = listOf("All", "Favourites", "Recent")
+    val byGroup = remember(channels) { groupChannels(channels) }
+    val allGroups = remember(byGroup) { byGroup.keys.toList() - builtIn.toSet() }
     val pinnedGroups = allGroups.filter { it in pinned && it !in hidden }
     val hiddenGroups = allGroups.filter { it in hidden }
-    val groupNames = listOf("Favorites") + pinnedGroups + "All" + allGroups.filter { it !in pinned && it !in hidden }
+    val groupNames = listOf("Favourites") + pinnedGroups + "All" + allGroups.filter { it !in pinned && it !in hidden }
 
     // A saved category can vanish when the playlist is refreshed; fall back to "All" instead of an empty list.
     val activeGroup = if (group in groupNames) group else "All"
 
     val filteredChannels = remember(activeGroup, channels, recent, favs) {
-        filterChannels(activeGroup, channels, recent, favs)
+        byGroup[activeGroup].takeIf { activeGroup !in builtIn }
+            ?: filterChannels(activeGroup, channels, recent, favs)
     }
 
 
     // Built in the background whenever the channel list changes, so opening search never waits on it.
     val searchIndex by produceState<SearchIndex?>(null, channels) {
         value = withContext(Dispatchers.Default) { SearchIndex(channels) }
+    }
+    DisposableEffect(searchIndex) {
+        val built = searchIndex
+        onDispose { built?.close() }
     }
 
     // Channels picked from the search screen, newest first (URLs). Held in state so a pick shows up at once.
@@ -403,10 +419,6 @@ fun PlayerScreen(
                     navOpen = false
                     exitConfirmOpen = true
                 },
-                onOpenSearchMode = {
-                    navOpen = false
-                    searchModeOpen = true
-                },
                 onDismiss = { navOpen = false },
                 startOnExit = navStartOnExit,
             )
@@ -439,12 +451,12 @@ fun PlayerScreen(
 
         AnimatedVisibility(
             visible = searchModeOpen,
-            // No enter animation: the query bar must already be sitting where the nav UI's search pill was.
-            // The overlay fades in its own results panel and keyboard.
-            enter = EnterTransition.None,
+            // Fades in over the navigation UI; the search bar above both stays exactly as it is.
+            enter = fadeIn(tween(150, easing = LinearEasing)),
             exit = Motion.overlayExit(),
         ) {
             SearchModeOverlay(
+                search = search,
                 channels = channels,
                 index = searchIndex,
                 currentUrl = currentUrl ?: "",
@@ -477,6 +489,28 @@ fun PlayerScreen(
                 },
                 onClose = { searchModeOpen = false }
             )
+        }
+
+        // One bar for both screens, drawn last so it stays on top while they swap.
+        AnimatedVisibility(
+            visible = navOpen || searchModeOpen,
+            enter = fadeIn(tween(200, delayMillis = 40, easing = LinearEasing)),
+            exit = fadeOut(tween(100, easing = LinearEasing)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = SAFE_H, vertical = SearchBarSpec.VerticalMargin),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                SharedSearchBar(search, navOpen, searchModeOpen) {
+                    if (!searchModeOpen) {
+                        searchQuery.value = "" // every visit starts empty, as before
+                        navOpen = false
+                        searchModeOpen = true
+                    }
+                }
+            }
         }
 
         AnimatedVisibility(

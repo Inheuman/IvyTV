@@ -15,7 +15,7 @@ internal fun SectionTitle(text: String) {
     Text(
         text,
         color = Color(0xFFBDBDBD),
-        fontSize = 16.sp,
+        fontSize = TextSize.Body,
         fontWeight = FontWeight.Medium,
         modifier = Modifier.padding(start = 12.dp, bottom = 8.dp)
     )
@@ -27,7 +27,7 @@ internal fun Hint(text: String) {
     Text(
         text,
         color = Color(0xFFAAAAAA),
-        fontSize = 15.sp,
+        fontSize = TextSize.Body,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
     )
 }

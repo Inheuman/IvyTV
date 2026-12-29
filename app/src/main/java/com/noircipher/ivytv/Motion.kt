@@ -13,7 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.unit.dp
 
 /** TV safe area: content stays this far from the left/right edges (overscan-safe) and from the bottom. */
-val SAFE_H = 58.dp
+val SAFE_H = 48.dp
 val SAFE_BOTTOM = 40.dp
 
 /** One set of curves and durations for every screen-level transition, so they all move the same way. */

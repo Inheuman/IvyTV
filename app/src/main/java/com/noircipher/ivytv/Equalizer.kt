@@ -57,13 +57,6 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.pow
-import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.math.tanh
 import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
@@ -92,9 +85,8 @@ val EQ_LABELS: List<String> = EQ_FREQS.map { hz ->
 }
 
 const val EQ_RANGE = 15f
-const val MAX_GAIN_DB = 15f
+const val MAX_GAIN_DB = 20f
 const val EQ_STEP = 0.5f
-private const val EQ_Q = 2.0
 
 val EQ_PRESETS: List<Pair<String, FloatArray>> = listOf(
     "Flat" to FloatArray(31) { 0f },
@@ -142,11 +134,6 @@ fun formatGains(g: FloatArray): String = g.joinToString(",")
 class EqualizerProcessor : BaseAudioProcessor() {
     @Volatile private var gainsDb = FloatArray(EQ_FREQS.size)
     private var applied: FloatArray? = null
-    private var channels = 0
-    private var rate = 0
-    private val coef = DoubleArray(EQ_FREQS.size * 5)
-    private val active = BooleanArray(EQ_FREQS.size)
-    private var state = DoubleArray(0)
 
     fun update(gains: FloatArray) {
         gainsDb = gains.copyOf()
@@ -154,14 +141,6 @@ class EqualizerProcessor : BaseAudioProcessor() {
 
     private var limiter = 0L
     val meters: ByteBuffer = ByteBuffer.allocateDirect(NativeLimiter.METERS * 4).order(ByteOrder.nativeOrder())
-
-    /** Runs after the equalizer, in place on the finished output. */
-    private fun limit(out: ByteBuffer, bytes: Int) {
-        val on = AppEqualizer.limiterOn
-        if (limiter != 0L && (on || AppEqualizer.metering)) {
-            NativeLimiter.process(limiter, out, bytes, on, AppEqualizer.limiterGainDb, meters)
-        }
-    }
 
     private fun releaseLimiter() {
         if (limiter != 0L) NativeLimiter.destroy(limiter)
@@ -174,77 +153,25 @@ class EqualizerProcessor : BaseAudioProcessor() {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount !in 1..8) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
-        channels = inputAudioFormat.channelCount
-        rate = inputAudioFormat.sampleRate
-        state = DoubleArray(EQ_FREQS.size * channels * 2)
-        active.fill(false)
         applied = null
         releaseLimiter()
-        limiter = NativeLimiter.create(rate, channels)
+        limiter = NativeLimiter.create(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
         return inputAudioFormat
     }
 
+    /** The maths is done in Rust, in place on a copy of the input: equalizer first, then the limiter. */
     override fun queueInput(inputBuffer: ByteBuffer) {
         val size = inputBuffer.remaining()
         if (size == 0) return
         val out = replaceOutputBuffer(size)
-        val g = gainsDb
-        if (g.all { it == 0f }) {
-            out.put(inputBuffer)
-            out.flip()
-            limit(out, size)
-            return
-        }
-        if (applied !== g) recalc(g)
-        val frames = size / (2 * channels)
-        for (f in 0 until frames) {
-            for (c in 0 until channels) {
-                var x = inputBuffer.getShort().toDouble()
-                for (b in EQ_FREQS.indices) {
-                    if (!active[b]) continue
-                    val k = b * 5
-                    val s = (b * channels + c) * 2
-                    val y = coef[k] * x + state[s]
-                    state[s] = coef[k + 1] * x - coef[k + 3] * y + state[s + 1]
-                    state[s + 1] = coef[k + 2] * x - coef[k + 4] * y
-                    x = y
-                }
-                out.putShort(soften(x).roundToInt().coerceIn(-32768, 32767).toShort())
-            }
-        }
-        while (inputBuffer.hasRemaining()) out.put(inputBuffer.get())
+        out.put(inputBuffer)
         out.flip()
-        limit(out, size)
-    }
-
-    private fun soften(x: Double): Double {
-        val a = abs(x)
-        if (a <= 29491.0) return x
-        val y = 29491.0 + 3277.0 * tanh((a - 29491.0) / 3277.0)
-        return if (x < 0) -y else y
-    }
-
-    private fun recalc(g: FloatArray) {
-        val limit = rate * 0.47
-        for (i in g.indices) {
-            val db = g[i]
-            val f0 = EQ_FREQS[i].toDouble()
-            val on = db != 0f && f0 < limit
-            if (on && !active[i]) state.fill(0.0, i * channels * 2, (i + 1) * channels * 2)
-            active[i] = on
-            if (!on) continue
-            val a = 10.0.pow(db / 40.0)
-            val w0 = 2.0 * PI * f0 / rate
-            val alpha = sin(w0) / (2.0 * EQ_Q)
-            val cw = cos(w0)
-            val a0 = 1.0 + alpha / a
-            coef[i * 5] = (1.0 + alpha * a) / a0
-            coef[i * 5 + 1] = (-2.0 * cw) / a0
-            coef[i * 5 + 2] = (1.0 - alpha * a) / a0
-            coef[i * 5 + 3] = (-2.0 * cw) / a0
-            coef[i * 5 + 4] = (1.0 - alpha / a) / a0
+        val gains = gainsDb
+        if (applied !== gains) {
+            NativeLimiter.setGains(limiter, gains)
+            applied = gains
         }
-        applied = g
+        NativeLimiter.process(limiter, out, size, true, AppEqualizer.limiterGainDb, meters)
     }
 }
 
@@ -252,7 +179,6 @@ object AppEqualizer {
     @Volatile private var gains = FloatArray(EQ_FREQS.size)
     @Volatile private var current: EqualizerProcessor? = null
 
-    @Volatile var limiterOn = false
     @Volatile var limiterGainDb = 0f
     /** True while the meters are on screen. */
     @Volatile var metering = false
@@ -289,7 +215,9 @@ object AppEqualizer {
         }
         p.edit().remove("eq_on").remove("adv_features").apply()
         update(parseGains(p.getString("eq_gains2", null)))
-        limiterOn = p.getBoolean("lim_on", false)
+        // There used to be an on/off switch. If it was off, start at 0 dB so nothing gets louder.
+        if (!p.getBoolean("lim_on", true)) p.edit().remove("lim_gain").apply()
+        p.edit().remove("lim_on").apply()
         limiterGainDb = p.getFloat("lim_gain", 0f).coerceIn(0f, MAX_GAIN_DB)
     }
 }
@@ -424,7 +352,7 @@ private fun EqBand(
     ) {
         Text(
             if (editing) "\u2195 ${formatDb(gain)}" else formatDb(gain),
-            fontSize = 11.sp,
+            fontSize = TextSize.Small,
             fontWeight = if (editing) FontWeight.Bold else FontWeight.Normal,
             color = content,
             modifier = Modifier.padding(top = 4.dp)
@@ -432,7 +360,7 @@ private fun EqBand(
         BandSlider(gain, content, editing, Modifier.weight(1f).width(40.dp).padding(vertical = 6.dp))
         Text(
             label,
-            fontSize = 11.sp,
+            fontSize = TextSize.Small,
             color = content,
             modifier = Modifier.padding(bottom = 4.dp)
         )

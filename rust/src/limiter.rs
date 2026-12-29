@@ -93,7 +93,7 @@ impl Limiter {
 
     /// With `enabled` false the audio is left untouched and only measured.
     pub fn process(&mut self, pcm: &mut [i16], enabled: bool, gain_db: f32, meters: &mut [f32; METERS]) {
-        let gain = if enabled { 10f64.powf(f64::from(gain_db.clamp(0.0, 15.0)) / 20.0) } else { 1.0 };
+        let gain = if enabled { 10f64.powf(f64::from(gain_db.clamp(0.0, 20.0)) / 20.0) } else { 1.0 };
         let mut input = [0.0f64; 2];
         let mut output = [0.0f64; 2];
         let mut lowest = 1.0f64;

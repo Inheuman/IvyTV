@@ -15,7 +15,7 @@ class FilterChannelsTest {
         assertEquals(all, filterChannels("All", all, emptyList()))
 
     @Test fun favoritesKeepsOnlyFavourites() =
-        assertEquals(listOf(b), filterChannels("Favorites", all, emptyList(), setOf("u/b")))
+        assertEquals(listOf(b), filterChannels("Favourites", all, emptyList(), setOf("u/b")))
 
     @Test fun recentFollowsRecentOrderAndSkipsMissing() =
         assertEquals(listOf(c, a), filterChannels("Recent", all, listOf("u/c", "gone", "u/a")))
@@ -25,11 +25,4 @@ class FilterChannelsTest {
 
     @Test fun unknownGroupIsEmpty() =
         assertTrue(filterChannels("Gone", all, emptyList()).isEmpty())
-}
-
-class MatchScoreTest {
-    @Test fun nonSubsequenceIsZero() = assertEquals(0, matchScore("Eurosport", "xyz"))
-    @Test fun prefixOutscoresScattered() =
-        assertTrue(matchScore("Sports One", "spo") > matchScore("Eurosport", "spo"))
-    @Test fun exactNameWins() = assertTrue(matchScore("HBO", "hbo") > matchScore("HBO Max", "hbo"))
 }

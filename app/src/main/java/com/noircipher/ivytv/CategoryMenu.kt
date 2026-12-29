@@ -62,12 +62,12 @@ internal fun CategoryMenu(title: String, options: List<Pair<String, () -> Unit>>
             Modifier
                 .width(420.dp)
                 .heightIn(max = 440.dp)
-                .background(Color(0xFF1A1A1A), RoundedCornerShape(16.dp))
+                .background(Surface1, RoundedCornerShape(Corner.Large))
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                Text(title, fontSize = 22.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = TextSize.Title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             itemsIndexed(options) { i, (label, action) ->
                 val shape = RoundedCornerShape(50)
@@ -75,7 +75,7 @@ internal fun CategoryMenu(title: String, options: List<Pair<String, () -> Unit>>
                     onClick = action,
                     shape = ClickableSurfaceDefaults.shape(shape),
                     scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-                    colors = pillColors(Color(0xFF2E2E2E)),
+                    colors = pillColors(Surface2),
                     border = focusRingBorder(shape),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -89,7 +89,7 @@ internal fun CategoryMenu(title: String, options: List<Pair<String, () -> Unit>>
                         },
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        androidx.tv.material3.Text(label, fontSize = 16.sp, maxLines = 1)
+                        androidx.tv.material3.Text(label, fontSize = TextSize.Body, maxLines = 1)
                     }
                 }
             }

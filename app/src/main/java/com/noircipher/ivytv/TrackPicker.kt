@@ -65,13 +65,13 @@ fun TrackPicker(player: Player, onClose: () -> Unit) {
             Modifier
                 .width(420.dp)
                 .heightIn(max = 440.dp)
-                .background(Color(0xFF1F1F1F), RoundedCornerShape(14.dp))
+                .background(Surface1, RoundedCornerShape(Corner.Large))
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp)
         ) {
             var focusGiven = false
             for ((type, title) in listOf(C.TRACK_TYPE_AUDIO to "Audio", C.TRACK_TYPE_TEXT to "Subtitles")) {
-                Text(title, fontSize = 20.sp, color = Color.White, modifier = Modifier.padding(vertical = 8.dp))
+                Text(title, fontSize = TextSize.Title, color = Color.White, modifier = Modifier.padding(vertical = 8.dp))
                 val textOff = C.TRACK_TYPE_TEXT in parameters.disabledTrackTypes
                 if (type == C.TRACK_TYPE_TEXT) {
                     val first = !focusGiven
@@ -97,7 +97,7 @@ fun TrackPicker(player: Player, onClose: () -> Unit) {
                         }
                     }
                 }
-                if (number == 0) Text("None in this stream", fontSize = 14.sp, color = Color(0xFFAAAAAA))
+                if (number == 0) Text("None in this stream", fontSize = TextSize.Label, color = Color(0xFFAAAAAA))
             }
         }
     }

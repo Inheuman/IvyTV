@@ -64,12 +64,12 @@ fun ExitConfirmDialog(
         Column(
             Modifier
                 .width(560.dp)
-                .background(Color(0xFF1A1A1A), RoundedCornerShape(16.dp))
+                .background(Surface1, RoundedCornerShape(Corner.Large))
                 .padding(32.dp),
         ) {
             Text(
                 "Exit Ivy TV?",
-                fontSize = 26.sp,
+                fontSize = TextSize.Headline,
                 fontWeight = FontWeight.Medium,
                 color = Color.White,
             )
@@ -77,7 +77,7 @@ fun ExitConfirmDialog(
             Text(
                 "Playback will stop and the app will close.",
                 color = Color(0xFFAAAAAA),
-                fontSize = 15.sp,
+                fontSize = TextSize.Body,
             )
             Spacer(Modifier.height(24.dp))
 
@@ -85,7 +85,7 @@ fun ExitConfirmDialog(
                 DialogButton(
                     label = "Cancel",
                     onClick = onCancel,
-                    container = Color(0xFF2E2E2E),
+                    container = Surface2,
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(cancelFocus)
@@ -122,7 +122,7 @@ private fun DialogButton(
         modifier = modifier.height(48.dp),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = androidx.tv.material3.LocalContentColor.current)
+            Text(label, fontSize = TextSize.Body, fontWeight = FontWeight.Medium, color = androidx.tv.material3.LocalContentColor.current)
         }
     }
 }

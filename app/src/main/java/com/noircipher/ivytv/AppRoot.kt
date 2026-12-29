@@ -138,9 +138,9 @@ fun App(deepLink: String? = null) {
         loading = true
         try {
             val list = loadChannels(ctx, prefs, url, force = reload > 0)
-            if (list.isEmpty()) error = "No channels found in playlist" else { cache[url] = list; channels = list }
+            if (list.isEmpty()) error = "No channels found in this playlist" else { cache[url] = list; channels = list }
         } catch (e: Exception) {
-            error = certificateMessage(e) ?: e.message ?: "Could not load playlist"
+            error = certificateMessage(e) ?: e.message ?: "Couldn't load the playlist"
         }
         loading = false
     }
@@ -220,8 +220,8 @@ fun App(deepLink: String? = null) {
 @Composable
 fun AddPlaylistScreen(
     canCancel: Boolean, onCancel: () -> Unit,
-    title: String = "Add Link", initialName: String = "", initialUrl: String = "",
-    actionLabel: String = "Connect",
+    title: String = "Add playlist", initialName: String = "", initialUrl: String = "",
+    actionLabel: String = "Add",
     onAdd: (String, String) -> Unit
 ) {
     var name by remember { mutableStateOf(initialName) }
@@ -241,7 +241,7 @@ fun AddPlaylistScreen(
         Row(
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 64.dp, vertical = 48.dp),
+                .padding(horizontal = 48.dp, vertical = 48.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -267,14 +267,14 @@ fun AddPlaylistScreen(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF1F1F1F))
+                        .clip(RoundedCornerShape(Corner.Large))
+                        .background(Surface1)
                         .padding(28.dp)
                 ) {
                     Text(
                         text = title,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = TextSize.Headline,
+                        fontWeight = FontWeight.Medium,
                         color = Color.White,
                         modifier = Modifier.padding(bottom = 20.dp)
                     )
@@ -283,7 +283,7 @@ fun AddPlaylistScreen(
                     TvTextField(
                         value = name,
                         onValueChange = { name = it },
-                        placeholder = "E.g., Main Cable (Optional)",
+                        placeholder = "For example: Home TV (optional)",
                         focusRequester = nameFocus,
                         keyboard = keyboard,
                         imeAction = ImeAction.Next,
@@ -293,7 +293,7 @@ fun AddPlaylistScreen(
 
                     Spacer(Modifier.height(18.dp))
 
-                    FieldLabel("M3U URL")
+                    FieldLabel("Playlist link")
                     TvTextField(
                         value = url,
                         onValueChange = { url = it },
@@ -336,7 +336,7 @@ fun AddPlaylistScreen(
 private fun FieldLabel(text: String) {
     Text(
         text = text,
-        fontSize = 13.sp,
+        fontSize = TextSize.Label,
         color = Color(0xFFBBBBBB),
         modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
     )
@@ -354,24 +354,24 @@ private fun TvTextField(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(Corner.Small)
     val borderColor = if (focused) Color.White else Color(0x33FFFFFF)
 
     Box(
         modifier = modifier
             .clip(shape)
-            .background(Color(0xFF2A2A2A))
+            .background(Surface2)
             .border(BorderStroke(2.dp, borderColor), shape)
             .padding(horizontal = 14.dp, vertical = 14.dp)
     ) {
         if (value.isEmpty() && placeholder.isNotEmpty()) {
-            Text(placeholder, color = Color(0x99FFFFFF), fontSize = 14.sp)
+            Text(placeholder, color = Color(0x99FFFFFF), fontSize = TextSize.Label)
         }
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
-            textStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontFamily = Roboto),
+            textStyle = TextStyle(color = Color.White, fontSize = TextSize.Label, fontFamily = Roboto),
             cursorBrush = SolidColor(Color.White),
             keyboardOptions = KeyboardOptions(imeAction = imeAction),
             keyboardActions = KeyboardActions(
@@ -396,20 +396,20 @@ private fun TvPrimaryButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(Corner.Small)
     Surface(
         onClick = { if (enabled) onClick() },
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         colors = pillColors(
-            if (enabled) Color(0xFF3A3A3A) else Color(0xFF2A2A2A),
+            if (enabled) Surface2 else Surface2,
             if (enabled) Color.White else Color(0xFF777777),
         ),
         border = focusRingBorder(shape),
         modifier = Modifier.fillMaxWidth().height(52.dp)
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = androidx.tv.material3.LocalContentColor.current)
+            Text(label, fontSize = TextSize.Body, fontWeight = FontWeight.Medium, color = androidx.tv.material3.LocalContentColor.current)
         }
     }
 }
@@ -417,7 +417,7 @@ private fun TvPrimaryButton(
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun TvSecondaryButton(label: String, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(Corner.Small)
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
@@ -427,7 +427,7 @@ private fun TvSecondaryButton(label: String, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth().height(44.dp)
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(label, fontSize = 13.sp, color = androidx.tv.material3.LocalContentColor.current)
+            Text(label, fontSize = TextSize.Label, color = androidx.tv.material3.LocalContentColor.current)
         }
     }
 }
@@ -446,13 +446,13 @@ fun StatusScreen(
         }
         AnimatedVisibility(visible = !loading, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(error ?: "Nothing to show", fontSize = 20.sp, color = Color.White)
+                Text(error ?: "Nothing to show", fontSize = TextSize.Title, color = Color.White)
                 Spacer(Modifier.height(24.dp))
                 Column(Modifier.width(320.dp)) {
                     Row2("Retry", false, fillWidth = true) { onRetry() }
                     Row2("Add playlist", false, fillWidth = true) { onAdd() }
                     Row2("Edit playlist link", false, fillWidth = true) { onEdit() }
-                    Row2("Remove this playlist", false, fillWidth = true) { onRemove() }
+                    Row2("Remove playlist", false, fillWidth = true) { onRemove() }
                 }
             }
         }

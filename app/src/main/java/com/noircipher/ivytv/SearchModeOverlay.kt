@@ -1,5 +1,6 @@
 package com.noircipher.ivytv
 
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import android.view.KeyEvent
 import kotlinx.coroutines.launch
@@ -59,7 +60,7 @@ import androidx.tv.material3.Surface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val SearchOverlayCard = Color(0xFF0D0D0D)
+private val SearchOverlayCard = Surface1
 private const val MAX_QUERY = 40
 private const val MAX_RESULTS = 60
 
@@ -77,6 +78,7 @@ private const val MAX_RESULTS = 60
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SearchModeOverlay(
+    search: SearchState,
     channels: List<Channel>,
     index: SearchIndex?,
     currentUrl: String,
@@ -88,18 +90,14 @@ fun SearchModeOverlay(
     onClose: () -> Unit,
     onListening: (Boolean) -> Unit,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by search.query
     val listState: LazyListState = rememberLazyListState()
-    val queryBarFocus = remember { FocusRequester() }
-
-    val reveal = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { reveal.animateTo(1f, tween(150, easing = LinearEasing)) }
 
     BackHandler(enabled = true) { onClose() }
 
-    val keyboardFocus = remember { FocusRequester() }
+    val keyboardFocus = search.keyboardFocus
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { queryBarFocus.requestWhenReady() }
+    LaunchedEffect(Unit) { search.barFocus.requestWhenReady() }
     val voice = rememberVoiceSearch { spoken -> query = spoken.take(MAX_QUERY) }
     // Mute playback while the microphone is open, and restore it when listening ends or search closes.
     DisposableEffect(voice.listening) {
@@ -129,21 +127,28 @@ fun SearchModeOverlay(
     fun space() { if (query.isNotEmpty() && !query.endsWith(" ")) query += " " }
     fun backspace() { if (query.isNotEmpty()) query = query.dropLast(1) }
 
+    val typing: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = typing@{ e: androidx.compose.ui.input.key.KeyEvent ->
+        if (e.type != KeyEventType.KeyDown) return@typing false
+        val kc = e.nativeKeyEvent.keyCode
+        when (kc) {
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> { typeText(('0' + (kc - KeyEvent.KEYCODE_0)).toString()); true }
+            in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> { typeText(('A' + (kc - KeyEvent.KEYCODE_A)).toString()); true }
+            KeyEvent.KEYCODE_SPACE -> { space(); true }
+            KeyEvent.KEYCODE_DEL -> { backspace(); true }
+            else -> false
+        }
+    }
+    SideEffect {
+        search.listening = voice.listening
+        search.onVoice = { voice.toggle() }
+        search.onTyping = typing
+    }
+
     Box(
         Modifier
             .fillMaxSize()
             .background(Color(0xFF000000))
-            .onPreviewKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                val kc = e.nativeKeyEvent.keyCode
-                when (kc) {
-                    in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> { typeText(('0' + (kc - KeyEvent.KEYCODE_0)).toString()); true }
-                    in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> { typeText(('A' + (kc - KeyEvent.KEYCODE_A)).toString()); true }
-                    KeyEvent.KEYCODE_SPACE -> { space(); true }
-                    KeyEvent.KEYCODE_DEL -> { backspace(); true }
-                    else -> false
-                }
-            }
+            .onPreviewKeyEvent(typing)
     ) {
         Column(
             Modifier
@@ -156,25 +161,13 @@ fun SearchModeOverlay(
                     .padding(vertical = SearchBarSpec.VerticalMargin),
                 contentAlignment = Alignment.TopCenter
             ) {
-                SearchBar(
-                    text = query,
-                    onClick = { voice.toggle() },
-                    placeholder = if (voice.listening) "Listening…" else "Press OK to speak",
-                    modifier = Modifier
-                        .focusRequester(queryBarFocus)
-                        .focusProperties {
-                            left = FocusRequester.Cancel
-                            right = FocusRequester.Cancel
-                            up = FocusRequester.Cancel
-                            down = keyboardFocus
-                        },
-                )
+                // Room for the shared search bar, which PlayerScreen draws on top.
+                Spacer(Modifier.height(SearchBarSpec.Height))
             }
 
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .graphicsLayer { alpha = reveal.value },
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.Top
             ) {
@@ -182,7 +175,7 @@ fun SearchModeOverlay(
                     Modifier
                         .weight(2f)
                         .height(380.dp)
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(Corner.Pill))
                         .background(SearchOverlayCard)
                 ) {
                     val showingRecents = query.isBlank() && recents.isNotEmpty()
@@ -208,7 +201,7 @@ fun SearchModeOverlay(
                                         results.size == 1 -> "1 result"
                                         else -> "${results.size} results"
                                     },
-                                    fontSize = 14.sp,
+                                    fontSize = TextSize.Label,
                                     fontWeight = FontWeight.Medium,
                                     color = Color(0xFF999999),
                                     modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
@@ -253,7 +246,7 @@ fun SearchModeOverlay(
                     )
                     Text(
                         voice.status ?: "Hold OK on a channel to add or remove a favourite",
-                        fontSize = 14.sp,
+                        fontSize = TextSize.Label,
                         color = Color.White.copy(alpha = 0.6f),
                     )
                 }
@@ -267,7 +260,7 @@ fun SearchModeOverlay(
 @Composable
 private fun CenteredHint(text: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text = text, fontSize = 17.sp, color = Color.White.copy(alpha = 0.5f))
+        Text(text = text, fontSize = TextSize.Title, color = Color.White.copy(alpha = 0.5f))
     }
 }
 
@@ -284,10 +277,10 @@ private fun SearchOverlayItem(
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(Corner.Card)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         colors = pillColors(Color.Transparent),
-        border = focusRingBorder(RoundedCornerShape(10.dp)),
+        border = focusRingBorder(RoundedCornerShape(Corner.Card)),
         modifier = Modifier
             .fillMaxWidth()
             .height(if (showGroup) 56.dp else 40.dp)
@@ -302,7 +295,7 @@ private fun SearchOverlayItem(
             Column(Modifier.weight(1f)) {
                 Text(
                     channel.name,
-                    fontSize = 16.sp,
+                    fontSize = TextSize.Body,
                     fontWeight = FontWeight.Medium,
                     color = tint,
                     maxLines = 1,
@@ -311,7 +304,7 @@ private fun SearchOverlayItem(
                 if (showGroup) {
                     Text(
                         channel.group,
-                        fontSize = 13.sp,
+                        fontSize = TextSize.Label,
                         color = tint.copy(alpha = 0.6f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -370,9 +363,9 @@ private fun QwertyKeyboard(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                KeyboardKey("SPACE", onSpace, Modifier.width(span(6)))
-                KeyboardKey("DELETE", onBackspace, Modifier.width(span(2)))
-                KeyboardKey("CLEAR", onClear, Modifier.width(span(2)))
+                KeyboardKey("Space", onSpace, Modifier.width(span(6)))
+                KeyboardKey("Delete", onBackspace, Modifier.width(span(2)))
+                KeyboardKey("Clear", onClear, Modifier.width(span(2)))
             }
         }
     }
@@ -384,12 +377,12 @@ private fun KeyboardKey(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(Corner.Card)
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = pillColors(Color(0xFF1A1A1A)),
+        colors = pillColors(Surface1),
         border = focusRingBorder(shape),
         modifier = modifier.height(50.dp),
     ) {

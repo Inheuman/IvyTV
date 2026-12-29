@@ -1,5 +1,12 @@
 package com.noircipher.ivytv
 
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.MutableState
 import androidx.tv.material3.Surface
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,7 +69,7 @@ fun SearchBar(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = pillColors(Color(0xFF0D0D0D)),
+        colors = pillColors(Surface1),
         border = focusRingBorder(shape),
         modifier = modifier
             .width(SearchBarSpec.Width)
@@ -94,40 +101,54 @@ fun SearchBar(
     }
 }
 
+/** What the one search bar shares with the search screen. */
+@Stable
+class SearchState(val query: MutableState<String>) {
+    val barFocus = FocusRequester()
+    val keyboardFocus = FocusRequester()
+
+    // Filled in by the search screen while it is open.
+    var listening by mutableStateOf(false)
+    var onVoice: () -> Unit = {}
+    var onTyping: (KeyEvent) -> Boolean = { false }
+}
+
 /**
- * The search entry in the nav UI. Landing on it opens search straight away — no need to press OK.
- * (OK still works, in case focus was already there.)
+ * The only search bar. It is drawn above both the navigation UI and the search screen and never moves or gets
+ * rebuilt, so focus and colour stay put while the screen behind it changes.
  */
 @Composable
-fun SearchPill(
-    onOpenSearch: () -> Unit,
-    modifier: Modifier = Modifier,
-    focusRequester: FocusRequester? = null,
-) {
-    val internalFocus = remember { FocusRequester() }
-    val effectiveFocus = focusRequester ?: internalFocus
+fun SharedSearchBar(state: SearchState, navOpen: Boolean, searchOpen: Boolean, onOpenSearch: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val opened = remember { booleanArrayOf(false) }
-
-    fun open() {
-        if (opened[0]) return
-        opened[0] = true
-        // Wait for the next frame so the focus system has finished the move that got us here before the nav
-        // UI is torn down and the overlay attaches its own focus target; doing it synchronously throws
-        // IllegalStateException from the focus system. A frame, not a fixed delay, so there's no extra lag.
-        scope.launch {
-            withFrameNanos { }
-            onOpenSearch()
-        }
-    }
-
     SearchBar(
-        text = "",
-        onClick = { open() },
-        modifier = modifier
-            .focusRequester(effectiveFocus)
-            // hasFocus, not isFocused: the focus target is the Surface inside SearchBar.
-            .onFocusChanged { if (it.hasFocus) open() }
-            .focusProperties { up = FocusRequester.Cancel },
+        text = if (searchOpen) state.query.value else "",
+        placeholder = when {
+            !searchOpen -> "Search channels…"
+            state.listening -> "Listening…"
+            else -> "Press OK to speak"
+        },
+        onClick = { if (searchOpen) state.onVoice() else onOpenSearch() },
+        modifier = Modifier
+            .focusRequester(state.barFocus)
+            .onFocusChanged {
+                // hasFocus, not isFocused: the focus target is the Surface inside SearchBar.
+                if (it.hasFocus && navOpen && !searchOpen) {
+                    scope.launch {
+                        // Let the focus move finish before the navigation UI is torn down.
+                        withFrameNanos { }
+                        onOpenSearch()
+                    }
+                }
+            }
+            .focusProperties {
+                canFocus = navOpen || searchOpen
+                up = FocusRequester.Cancel
+                if (searchOpen) {
+                    left = FocusRequester.Cancel
+                    right = FocusRequester.Cancel
+                    down = state.keyboardFocus
+                }
+            }
+            .onPreviewKeyEvent { searchOpen && state.onTyping(it) },
     )
 }

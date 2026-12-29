@@ -1,5 +1,6 @@
 package com.noircipher.ivytv
 
+import java.io.ByteArrayOutputStream
 import java.text.Normalizer
 
 private val COMBINING_MARKS = Regex("\\p{Mn}+")
@@ -8,54 +9,40 @@ private val COMBINING_MARKS = Regex("\\p{Mn}+")
 fun normalizeForSearch(s: String): String =
     Normalizer.normalize(s, Normalizer.Form.NFD).replace(COMBINING_MARKS, "").lowercase()
 
-private fun isBoundary(c: Char) = c == ' ' || c == '-' || c == '_' || c == '.' || c == '(' || c == '/' || c == '+'
+/** The matching and ranking in rust/src/search.rs. */
+private object NativeSearch {
+    init { System.loadLibrary("ivytv_core") }
 
-/** How well one query word matches a name. 0 = no match. */
-internal fun wordScore(name: String, word: String): Int {
-    val at = name.indexOf(word)
-    if (at >= 0) {
-        var s = 400
-        if (at == 0) s += 400
-        else if (isBoundary(name[at - 1])) s += 250
-        val end = at + word.length
-        if ((at == 0 || isBoundary(name[at - 1])) && (end == name.length || isBoundary(name[end]))) s += 100
-        return s
-    }
-    // Scattered-letter matching is only trustworthy for longer words ("hbo" would match half the list).
-    if (word.length < 3) return 0
-    return matchScore(name, word).coerceAtMost(350)
+    @JvmStatic external fun create(packed: ByteArray): Long
+    @JvmStatic external fun destroy(id: Long)
+    @JvmStatic external fun search(id: Long, query: ByteArray, limit: Int): IntArray
 }
 
 /**
- * Search over a fixed channel list. Normalisation happens once, in the constructor, so each keystroke only
- * scans plain strings.
+ * Search over a fixed channel list. Names are normalised here once, then matched and ranked in Rust.
  *
  * Every word of the query must match the channel's name or its group. A name match outranks a group match,
- * a match at the start of a word outranks one in the middle, and shorter names win ties — so "sports"
- * lists channels named "Sports ..." before channels that merely sit in a Sports group.
+ * a match at the start of a word outranks one in the middle, and shorter names win ties.
  */
 class SearchIndex(private val channels: List<Channel>) {
-    private val names = Array(channels.size) { normalizeForSearch(channels[it].name) }
-    private val groups = Array(channels.size) { normalizeForSearch(channels[it].group) }
-
-    fun search(query: String, limit: Int = 60): List<Channel> {
-        val words = normalizeForSearch(query).split(' ', '\t').filter { it.isNotEmpty() }
-        if (words.isEmpty()) return emptyList()
-
-        val scored = ArrayList<Pair<Int, Int>>() // (score, index)
-        for (i in channels.indices) {
-            var total = 0
-            var ok = true
-            for (w in words) {
-                val byName = wordScore(names[i], w)
-                val byGroup = if (groups[i].contains(w)) 120 else 0
-                val best = maxOf(byName, byGroup)
-                if (best == 0) { ok = false; break }
-                total += best
-            }
-            if (ok) scored.add((total - minOf(names[i].length, 60)) to i)
+    private val id: Long = run {
+        val packed = ByteArrayOutputStream()
+        val groups = HashMap<String, ByteArray>()
+        fun encode(s: String) = normalizeForSearch(s).replace("\u0000", "").toByteArray()
+        for (channel in channels) {
+            packed.write(encode(channel.name))
+            packed.write(0)
+            packed.write(groups.getOrPut(channel.group) { encode(channel.group) })
+            packed.write(0)
         }
-        // sortedByDescending is stable, so equal scores keep playlist order.
-        return scored.sortedByDescending { it.first }.take(limit).map { channels[it.second] }
+        NativeSearch.create(packed.toByteArray())
     }
+
+    fun search(query: String, limit: Int = 60): List<Channel> =
+        NativeSearch.search(id, normalizeForSearch(query).toByteArray(), limit).map { channels[it] }
+
+    /** Frees the Rust copy; searching afterwards finds nothing. */
+    fun close() = NativeSearch.destroy(id)
+
+    protected fun finalize() = close()
 }

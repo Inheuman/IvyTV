@@ -94,7 +94,7 @@ internal fun UpdateControls(autoFocusFirst: Boolean) {
                 Row2("Cancel download", false, autoFocus = focus) { used = true; Updater.cancel() }
             }
             apk != null -> {
-                Row2("Install update    ▶", false, autoFocus = focus) {
+                Row2("Install update", false, autoFocus = focus) {
                     try {
                         if (!UpdateChecker.installApk(ctx, apk)) {
                             Updater.message = "Allow Ivy TV to install apps, then press Install again."
@@ -111,7 +111,7 @@ internal fun UpdateControls(autoFocusFirst: Boolean) {
                     Updater.message = "Download deleted."
                 }
             }
-            else -> Row2("Check for updates    ▶", false, autoFocus = focus) { used = true; Updater.start(ctx) }
+            else -> Row2("Check for updates", false, autoFocus = focus) { used = true; Updater.start(ctx) }
         }
     }
     Updater.message?.let { Hint(it) }
