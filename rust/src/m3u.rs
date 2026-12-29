@@ -14,10 +14,9 @@ struct Pending {
     ext_group: Option<String>,
 }
 
-/// Reads a playlist line by line into name\0url\0group\0logo\0 records.
+/// Reads a playlist line by line, adding name\0url\0group\0logo\0 records to [out].
 /// Channels with a link that was already seen are dropped.
-pub fn parse(mut reader: impl BufRead) -> io::Result<Vec<u8>> {
-    let mut out = Vec::new();
+pub fn parse_into(mut reader: impl BufRead, out: &mut Vec<u8>) -> io::Result<()> {
     let mut seen = HashSet::new();
     let mut pending = Pending::default();
     let mut raw = Vec::new();
@@ -31,9 +30,17 @@ pub fn parse(mut reader: impl BufRead) -> io::Result<Vec<u8>> {
         // Some old playlists end lines with a bare carriage return.
         for line in text.split('\r') {
             let line = line.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}' || c == '\0');
-            read_line(line, &mut pending, &mut seen, &mut out);
+            read_line(line, &mut pending, &mut seen, out);
         }
     }
+    Ok(())
+}
+
+/// The whole playlist as packed records.
+#[cfg(test)]
+fn parse(reader: impl BufRead) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    parse_into(reader, &mut out)?;
     Ok(out)
 }
 

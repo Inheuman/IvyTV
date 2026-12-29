@@ -1,16 +1,18 @@
-//! Ivy TV's native code: the playlist reader, the equalizer and limiter, search and grouping.
+//! Ivy TV's native code: the playlist table, the equalizer and limiter, and search.
 
 mod eq;
 mod groups;
 mod limiter;
 mod m3u;
 mod search;
+mod table;
 
 use jni::EnvUnowned;
 use jni::errors::ThrowRuntimeExAndDefault;
 use eq::{BANDS, Equalizer};
-use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JIntArray};
+use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JIntArray, JObject, JObjectArray, JString};
 use limiter::{Limiter, METERS};
+use table::Table;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
@@ -23,20 +25,198 @@ struct Chain {
     limiter: Limiter,
 }
 
-/// Takes the file path as UTF-8 bytes. Returns name, url, group and logo of every channel,
-/// each followed by a zero byte, or null if the file could not be read.
+// Tables are looked up by number, so a call that arrives after Kotlin released one finds nothing
+// instead of freed memory.
+static TABLES: LazyLock<Mutex<HashMap<i64, Arc<Table>>>> = LazyLock::new(Default::default);
+static NEXT_TABLE: AtomicI64 = AtomicI64::new(1);
+
+fn register(table: Table) -> i64 {
+    let id = NEXT_TABLE.fetch_add(1, Ordering::Relaxed);
+    TABLES.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Arc::new(table));
+    id
+}
+
+/// Runs [f] on the table with this number, or returns [missing] when it has been released.
+fn with_table<T>(id: i64, missing: T, f: impl FnOnce(&Table) -> T) -> T {
+    let table = TABLES.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned();
+    table.map(|table| f(&table)).unwrap_or(missing)
+}
+
+fn utf8(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn string_array<'local>(env: &mut jni::Env<'local>, values: &[String]) -> jni::errors::Result<JObjectArray<'local>> {
+    let class = env.find_class(jni::jni_str!("java/lang/String"))?;
+    let array = env.new_object_array(values.len() as i32, class, JObject::null())?;
+    for (i, value) in values.iter().enumerate() {
+        let string = env.new_string(value)?;
+        array.set_element(env, i, string)?;
+    }
+    Ok(array)
+}
+
+/// Takes the file path as UTF-8 bytes. Returns the number of a new table with the playlist's channels
+/// (name, url, group and logo of each), or 0 if the file could not be read.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_noircipher_ivytv_M3u_nativeParse<'local>(
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_parse<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     path: JByteArray<'local>,
+) -> i64 {
+    env.with_env(|env| -> jni::errors::Result<i64> {
+        let path = String::from_utf8_lossy(&env.convert_byte_array(&path)?).into_owned();
+        let table = File::open(path).and_then(|file| {
+            let mut packed = Vec::new();
+            m3u::parse_into(BufReader::new(file), &mut packed)?;
+            Ok(Table::new(packed))
+        });
+        Ok(table.map(register).unwrap_or(0))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// The same records as a block of bytes: name\0url\0group\0logo\0 for every channel.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_fromPacked<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    packed: JByteArray<'local>,
+) -> i64 {
+    env.with_env(|env| -> jni::errors::Result<i64> {
+        Ok(register(Table::new(env.convert_byte_array(&packed)?)))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_close<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    id: i64,
+) {
+    TABLES.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_size<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    id: i64,
+) -> i32 {
+    with_table(id, 0, |table| table.len() as i32)
+}
+
+/// The name, link, group and logo of one channel, each as a string. An empty array if there is no such
+/// channel, which also tells Kotlin that the table has been released.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_row<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    id: i64,
+    index: i32,
+) -> JObjectArray<'local> {
+    env.with_env(|env| -> jni::errors::Result<JObjectArray<'local>> {
+        let row: Option<[String; 4]> = with_table(id, None, |table| {
+            table.row(index.max(0) as usize).map(|fields| std::array::from_fn(|i| utf8(fields[i])))
+        });
+        match row {
+            Some(fields) => string_array(env, &fields),
+            None => string_array(env, &[]),
+        }
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// The link of one channel, or null if there is no such channel.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_url<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    id: i64,
+    index: i32,
+) -> JString<'local> {
+    env.with_env(|env| -> jni::errors::Result<JString<'local>> {
+        match with_table(id, None, |table| table.url(index.max(0) as usize).map(utf8)) {
+            Some(url) => env.new_string(url),
+            None => Ok(JString::null()),
+        }
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// The number of the channel with this link (as UTF-8 bytes), or -1.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_indexOfUrl<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    id: i64,
+    url: JByteArray<'local>,
+) -> i32 {
+    env.with_env(|env| -> jni::errors::Result<i32> {
+        let url = env.convert_byte_array(&url)?;
+        Ok(with_table(id, None, |table| table.index_of_url(&url)).map_or(-1, |at| at as i32))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// The channels of one group (its name as UTF-8 bytes), in playlist order.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_group<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    id: i64,
+    group: JByteArray<'local>,
+) -> JIntArray<'local> {
+    env.with_env(|env| -> jni::errors::Result<JIntArray<'local>> {
+        let group = env.convert_byte_array(&group)?;
+        let found: Vec<i32> = with_table(id, Vec::new(), |table| table.group(&group).into_iter().map(|at| at as i32).collect());
+        int_array(env, &found)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Every group in name order.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_groupNames<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    id: i64,
+) -> JObjectArray<'local> {
+    env.with_env(|env| -> jni::errors::Result<JObjectArray<'local>> {
+        let names: Vec<String> = with_table(id, Vec::new(), |table| table.groups().into_iter().map(|(name, _)| name).collect());
+        string_array(env, &names)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// The channels with these links (UTF-8 bytes, each followed by a zero byte), in the order given.
+/// Links that are not in the playlist are skipped.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_positions<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    id: i64,
+    urls: JByteArray<'local>,
+) -> JIntArray<'local> {
+    env.with_env(|env| -> jni::errors::Result<JIntArray<'local>> {
+        let urls = env.convert_byte_array(&urls)?;
+        let links: Vec<&[u8]> = urls.split(|&b| b == 0).filter(|link| !link.is_empty()).collect();
+        let found: Vec<i32> = with_table(id, Vec::new(), |table| table.positions(links).into_iter().map(|at| at as i32).collect());
+        int_array(env, &found)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// The name and group of every channel, each as UTF-8 bytes followed by a zero byte.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_searchData<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    id: i64,
 ) -> JByteArray<'local> {
     env.with_env(|env| -> jni::errors::Result<JByteArray<'local>> {
-        let path = String::from_utf8_lossy(&env.convert_byte_array(&path)?).into_owned();
-        match File::open(path).and_then(|file| m3u::parse(BufReader::new(file))) {
-            Ok(packed) => env.byte_array_from_slice(&packed),
-            Err(_) => Ok(JByteArray::default()),
-        }
+        env.byte_array_from_slice(&with_table(id, Vec::new(), |table| table.search_data()))
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -164,19 +344,6 @@ pub extern "system" fn Java_com_noircipher_ivytv_NativeSearch_search<'local>(
         let found = index
             .map(|i| i.search(&String::from_utf8_lossy(&query), limit.max(0) as usize))
             .unwrap_or_default();
-        int_array(env, &found)
-    })
-    .resolve::<ThrowRuntimeExAndDefault>()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_noircipher_ivytv_NativeGroups_index<'local>(
-    mut env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    packed: JByteArray<'local>,
-) -> JIntArray<'local> {
-    env.with_env(|env| -> jni::errors::Result<JIntArray<'local>> {
-        let found = groups::index(&env.convert_byte_array(&packed)?);
         int_array(env, &found)
     })
     .resolve::<ThrowRuntimeExAndDefault>()

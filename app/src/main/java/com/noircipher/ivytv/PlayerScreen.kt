@@ -39,7 +39,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun PlayerScreen(
-    channels: List<Channel>,
+    channels: ChannelList,
     prefs: android.content.SharedPreferences,
     plIndex: Int,
     playlists: List<Playlist>,
@@ -75,14 +75,18 @@ fun PlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var lastInteractionTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    val currentChannel = channels.firstOrNull { it.url == currentUrl } ?: channels.firstOrNull()
+    // The channel of the saved link, else the first one. The link is looked up in the table, which is quick.
+    val currentChannel = remember(channels, currentUrl) {
+        if (channels.isEmpty()) null
+        else channels[(currentUrl?.let { channels.indexOfUrl(it) } ?: -1).coerceAtLeast(0)]
+    }
 
     // A "Recently Watched" card on the TV home screen opens the app on that channel. Each link is applied once:
     // it waits until the channel is in the list, and a later playlist refresh must not replay it.
     var handledLink by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(deepLink, channels) {
         val url = deepLink ?: return@LaunchedEffect
-        if (url == handledLink || channels.none { it.url == url }) return@LaunchedEffect
+        if (url == handledLink || channels.indexOfUrl(url) < 0) return@LaunchedEffect
         handledLink = url
         currentUrl = url
     }
@@ -160,7 +164,7 @@ fun PlayerScreen(
         }
     }
 
-    HomeRowsEffect(channels, recent)
+    HomeRowsEffect(channels.table, recent)
 
     LaunchedEffect(
         controlsVisible, lastInteractionTime, navOpen, settingsOpen, searchModeOpen, exitConfirmOpen,
@@ -193,8 +197,8 @@ fun PlayerScreen(
     }
 
     val builtIn = listOf("All", "Favourites", "Recent")
-    val byGroup = remember(channels) { groupChannels(channels) }
-    val allGroups = remember(byGroup) { byGroup.keys.toList() - builtIn.toSet() }
+    val table = channels.table
+    val allGroups = remember(table) { table.groupNames() - builtIn.toSet() }
     val pinnedGroups = allGroups.filter { it in pinned && it !in hidden }
     val hiddenGroups = allGroups.filter { it in hidden }
     val groupNames = listOf("Favourites") + pinnedGroups + "All" + allGroups.filter { it !in pinned && it !in hidden }
@@ -202,15 +206,17 @@ fun PlayerScreen(
     // A saved category can vanish when the playlist is refreshed; fall back to "All" instead of an empty list.
     val activeGroup = if (group in groupNames) group else "All"
 
-    val filteredChannels = remember(activeGroup, channels, recent, favs) {
-        byGroup[activeGroup].takeIf { activeGroup !in builtIn }
-            ?: filterChannels(activeGroup, channels, recent, favs)
+    // Groups, favourites and recent channels are lists of positions into the table; nothing is copied out
+    // until a card is drawn.
+    val filteredChannels = remember(activeGroup, table, recent, favs) {
+        filterChannels(activeGroup, table, recent, favs)
     }
+    val recentChannels = remember(table, recent) { table.withLinks(recent) }
 
 
     // Built in the background whenever the channel list changes, so opening search never waits on it.
-    val searchIndex by produceState<SearchIndex?>(null, channels) {
-        value = withContext(Dispatchers.Default) { SearchIndex(channels) }
+    val searchIndex by produceState<SearchIndex?>(null, table) {
+        value = withContext(Dispatchers.Default) { SearchIndex(table) }
     }
     DisposableEffect(searchIndex) {
         val built = searchIndex
@@ -232,10 +238,11 @@ fun PlayerScreen(
 
     // Previous / next walk the selected category, or every channel if the current one isn't in it.
     fun zap(step: Int) {
-        val list = filteredChannels.takeIf { l -> l.any { it.url == currentChannel?.url } } ?: channels
+        val link = currentChannel?.url
+        val list = filteredChannels.takeIf { link != null && it.indexOfUrl(link) >= 0 } ?: channels
         if (list.isEmpty()) return
-        val i = list.indexOfFirst { it.url == currentChannel?.url }
-        currentUrl = list[(i + step).mod(list.size)].url
+        val at = link?.let { list.indexOfUrl(it) }?.coerceAtLeast(0) ?: 0
+        currentUrl = list.urlAt((at + step).mod(list.size))
         lastInteractionTime = System.currentTimeMillis()
     }
 
@@ -383,7 +390,7 @@ fun PlayerScreen(
                 currentUrl = currentUrl ?: "",
                 favs = favs,
                 groupNames = groupNames,
-                recentChannels = filterChannels("Recent", channels, recent, favs),
+                recentChannels = recentChannels,
                 pinnedGroups = pinnedGroups,
                 hiddenGroups = hiddenGroups,
                 onTogglePin = { g -> saveCategories(if (g in pinned) pinned - g else pinned + g, hidden) },
@@ -457,7 +464,7 @@ fun PlayerScreen(
         ) {
             SearchModeOverlay(
                 search = search,
-                channels = channels,
+                table = table,
                 index = searchIndex,
                 currentUrl = currentUrl ?: "",
                 recentSearches = recentSearches,
@@ -478,7 +485,7 @@ fun PlayerScreen(
                     // it. A channel found by search can be outside that category (Favorites, a group...),
                     // so fall back to "All", which always has it. ("Recent" is fine as it is: the pick is
                     // added to it right away.)
-                    if (activeGroup != "Recent" && filteredChannels.none { it.url == ch.url }) {
+                    if (activeGroup != "Recent" && filteredChannels.indexOfUrl(ch.url) < 0) {
                         group = "All"
                         prefs.edit().putString("ctx_$plIndex", "All").apply()
                     }

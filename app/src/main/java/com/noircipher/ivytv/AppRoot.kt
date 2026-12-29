@@ -29,12 +29,15 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,12 +78,37 @@ fun App(deepLink: String? = null) {
     var active by remember { mutableIntStateOf(prefs.getInt("active", 0).coerceIn(0, maxOf(0, playlists.lastIndex))) }
     var adding by remember { mutableStateOf(false) }
     var editIndex by remember { mutableStateOf<Int?>(null) }
-    var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
+    var channels by remember { mutableStateOf<ChannelTable?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
-    val cache = remember { mutableMapOf<String, List<Channel>>() }
     val activePl = playlists.getOrNull(active)
+
+    // The parsed playlists, least recently used first. A table lives in native memory, so only the last two
+    // are kept: an older one is parsed again when it is opened.
+    val cache = remember { LinkedHashMap<String, ChannelTable>(4, 0.75f, true) }
+    // Tables that nothing shows any more. They are freed after the next frame, once the screen has moved on.
+    val retired = remember { mutableStateListOf<ChannelTable>() }
+    fun retire(table: ChannelTable?) {
+        if (table == null) return
+        retired += table
+        // A playlist that is being replaced may still be the one on screen; PlayerScreen then falls back to
+        // the last channel until the new playlist has loaded, instead of reading a table that is about to go.
+        if (table === channels) channels = null
+    }
+    LaunchedEffect(retired.size) {
+        val batch = retired.toList()
+        if (batch.isEmpty()) return@LaunchedEffect
+        withFrameNanos { }
+        batch.forEach { it.close() }
+        retired.removeAll(batch)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            cache.forEach { (_, table) -> table.close() }
+            retired.forEach { it.close() }
+        }
+    }
 
     // A minimal record of the last channel we played. Loaded once from prefs.
     val lastChannel: LastChannel? = remember { LastChannelStore.load(prefs) }
@@ -92,13 +120,23 @@ fun App(deepLink: String? = null) {
         prefs.edit().putInt("active", active).apply()
     }
 
+    /** Keeps a parsed playlist for its link, letting go of the one it replaces and of the least recently used beyond two. */
+    fun keep(link: String, table: ChannelTable) {
+        if (cache[link] !== table) retire(cache[link])
+        cache[link] = table
+        while (cache.size > 2) {
+            val oldest = cache.keys.firstOrNull { it != activePl?.url } ?: cache.keys.first()
+            retire(cache.remove(oldest))
+        }
+    }
+
     fun remove(i: Int) {
         val gone = playlists[i].url
         val l = playlists.toMutableList().also { it.removeAt(i) }
         // Delete its saved copy too, unless another playlist uses the same link.
         if (l.none { it.url == gone }) {
             File(ctx.filesDir, "pl_${gone.hashCode()}.m3u").delete()
-            cache.remove(gone)
+            retire(cache.remove(gone))
         }
         commit(l, if (active > i) active - 1 else if (active == i) 0 else active)
     }
@@ -113,32 +151,40 @@ fun App(deepLink: String? = null) {
             prefs.getString("ctx_$oh", null)?.let { e.putString("ctx_$nh", it) }
             e.remove("lasturl_$oh").remove("ctx_$oh").remove("fetched_$oh").apply()
             File(ctx.filesDir, "pl_$oh.m3u").delete()
-            cache.remove(old.url)
+            retire(cache.remove(old.url))
         }
         commit(playlists.toMutableList().also { it[i] = Playlist(newName.ifBlank { old.name }, newUrl) }, active)
     }
 
     suspend fun refreshActive(): Boolean {
-        val url = activePl?.url ?: return false
-        val key = "fetched_${url.hashCode()}"
+        val link = activePl?.url ?: return false
+        val key = "fetched_${link.hashCode()}"
         val before = prefs.getLong(key, 0L)
-        val list = runCatching { loadChannels(ctx, prefs, url, force = true) }.getOrNull() ?: return false
-        val ok = list.isNotEmpty() && prefs.getLong(key, 0L) > before
+        val table = runCatching { loadChannels(ctx, prefs, link, force = true) }.getOrNull() ?: return false
+        val ok = table.size > 0 && prefs.getLong(key, 0L) > before
         if (ok) {
-            cache[url] = list
-            if (list != channels) channels = list
+            keep(link, table)
+            channels = table
+        } else {
+            table.close()
         }
         return ok
     }
 
     LaunchedEffect(activePl?.url, reload) {
-        val url = activePl?.url ?: run { channels = emptyList(); return@LaunchedEffect }
+        val link = activePl?.url ?: run { channels = null; return@LaunchedEffect }
         error = null
-        cache[url]?.let { channels = it; return@LaunchedEffect }
+        cache[link]?.let { channels = it; return@LaunchedEffect }
         loading = true
         try {
-            val list = loadChannels(ctx, prefs, url, force = reload > 0)
-            if (list.isEmpty()) error = "No channels found in this playlist" else { cache[url] = list; channels = list }
+            val table = loadChannels(ctx, prefs, link, force = reload > 0)
+            if (table.size == 0) {
+                error = "No channels found in this playlist"
+                table.close()
+            } else {
+                keep(link, table)
+                channels = table
+            }
         } catch (e: Exception) {
             error = certificateMessage(e) ?: e.message ?: "Couldn't load the playlist"
         }
@@ -146,33 +192,39 @@ fun App(deepLink: String? = null) {
     }
 
     LaunchedEffect(channels) {
-        if (channels.isNotEmpty()) {
-            ChannelLogoPrefetcher.prefetch(
-                context = ctx,
-                channels = channels,
-                limit = 60
-            )
-        }
+        // Only the first row of logos is warmed; the channels for it are copied out of the table.
+        channels?.let { table -> if (table.size > 0) ChannelLogoPrefetcher.prefetch(ctx, table.window(0, 60)) }
     }
 
     LaunchedEffect(activePl?.url) {
-        val url = activePl?.url ?: return@LaunchedEffect
+        val link = activePl?.url ?: return@LaunchedEffect
         while (true) {
             delay(5 * 60 * 1000L)
-            if (System.currentTimeMillis() - prefs.getLong("fetched_${url.hashCode()}", 0L) >= SIX_HOURS) {
-                runCatching { loadChannels(ctx, prefs, url, force = true) }.getOrNull()
-                    ?.takeIf { it.isNotEmpty() }
-                    ?.let { cache[url] = it; if (it != channels) channels = it }
+            if (System.currentTimeMillis() - prefs.getLong("fetched_${link.hashCode()}", 0L) >= SIX_HOURS) {
+                val table = runCatching { loadChannels(ctx, prefs, link, force = true) }.getOrNull()
+                if (table != null) {
+                    if (table.size > 0) {
+                        keep(link, table)
+                        channels = table
+                    } else {
+                        table.close()
+                    }
+                }
             }
         }
     }
 
     // If the real playlist hasn't loaded yet but we know what was playing last
     // time, feed PlayerScreen just that channel so video starts immediately.
-    val channelsForPlayer: List<Channel> = when {
-        channels.isNotEmpty() -> channels
-        lastChannel != null && error == null -> listOf(LastChannelStore.asChannel(lastChannel))
-        else -> emptyList()
+    val lastChannelTable = remember(lastChannel) {
+        lastChannel?.let { ChannelTable.of(listOf(LastChannelStore.asChannel(it))) }
+    }
+    DisposableEffect(lastChannelTable) { onDispose { lastChannelTable?.close() } }
+    val loaded = channels
+    val channelsForPlayer: ChannelList? = when {
+        loaded != null && loaded.size > 0 -> loaded.all()
+        lastChannelTable != null && error == null -> lastChannelTable.all()
+        else -> null
     }
 
     when {
@@ -196,7 +248,7 @@ fun App(deepLink: String? = null) {
             else commit(playlists + Playlist(name.ifBlank { "Playlist ${playlists.size + 1}" }, url), playlists.size)
             adding = false
         }
-        channelsForPlayer.isEmpty() ->
+        channelsForPlayer == null ->
             StatusScreen(loading, error, { reload++ }, { adding = true }, { editIndex = active }, { remove(active) })
         else -> key(activePl!!.url) {
             PlayerScreen(

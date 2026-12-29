@@ -95,11 +95,10 @@ private fun lockFor(url: String): Mutex = playlistLocks.getOrPut(url) { Mutex() 
  * Uses the saved copy while it is under 6 hours old; otherwise downloads again
  * (falls back to the saved copy offline).
  *
- * The playlist is never loaded into a String — both the download and the parse
- * stream line-by-line, so playlists with tens of thousands of channels parse
- * with a small, bounded memory footprint.
+ * The playlist is never loaded into a String — the download and the parse both stream, and the result is a
+ * table in native memory, so playlists with tens of thousands of channels take little room on the Java heap.
  */
-suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, force: Boolean): List<Channel> =
+suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, force: Boolean): ChannelTable =
     withContext(Dispatchers.IO) {
         val file = File(ctx.filesDir, "pl_${url.hashCode()}.m3u")
         val key = "fetched_${url.hashCode()}"
@@ -112,7 +111,7 @@ suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, fo
             // A refresh that finished while this call was waiting for the lock is as good as its own.
             val refreshedSince = fetchedAt >= askedAt && file.exists()
             val fresh = fetchedAt != 0L && System.currentTimeMillis() - fetchedAt < SIX_HOURS && file.exists()
-            if (refreshedSince || (!force && fresh)) return@withLock M3u.parseFile(file)
+            if (refreshedSince || (!force && fresh)) return@withLock ChannelTable.parse(file)
 
             try {
                 // Download to a private temporary file first, so a failed download
@@ -122,16 +121,16 @@ suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, fo
                     Net.downloadTo(url, temp)
                     if (temp.length() == 0L) throw IOException("Empty playlist")
 
-                    val parsed = M3u.parseFile(temp)
-                    if (parsed.isNotEmpty() && temp.renameTo(file)) {
+                    val table = ChannelTable.parse(temp)
+                    if (table.size > 0 && temp.renameTo(file)) {
                         prefs.edit().putLong(key, System.currentTimeMillis()).apply()
                     }
-                    parsed
+                    table
                 } finally {
                     temp.delete()
                 }
             } catch (e: Exception) {
-                if (file.exists()) M3u.parseFile(file) else throw e
+                if (file.exists()) ChannelTable.parse(file) else throw e
             }
         }
     }

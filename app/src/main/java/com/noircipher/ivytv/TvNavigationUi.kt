@@ -309,11 +309,11 @@ private class EdgeBounce {
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun AnimatedVisibilityScope.TvNavigationUi(
-    channels: List<Channel>,
+    channels: ChannelList,
     currentUrl: String,
     favs: Set<String>,
     groupNames: List<String>,
-    recentChannels: List<Channel>,
+    recentChannels: ChannelList,
     pinnedGroups: List<String>,
     hiddenGroups: List<String>,
     onTogglePin: (String) -> Unit,
@@ -338,12 +338,12 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val lastByGroup = remember(playlistKey) { NavMemory.open(playlistKey) }
     DisposableEffect(Unit) { onDispose { NavMemory.close() } }
     // Open on the remembered card, else the playing channel, else the first.
-    val openFocusUrl = remember {
-        channels.firstOrNull { it.url == lastByGroup[group] }?.url
-            ?: channels.firstOrNull { it.url == currentUrl }?.url
-            ?: channels.firstOrNull()?.url
+    val openIndex = remember {
+        var i = lastByGroup[group]?.let { channels.indexOfUrl(it) } ?: -1
+        if (i < 0) i = channels.indexOfUrl(currentUrl)
+        i.coerceAtLeast(0).coerceAtMost(channels.lastIndex.coerceAtLeast(0)) // 0 for an empty list
     }
-    val openIndex = remember { channels.indexOfFirst { it.url == openFocusUrl }.coerceAtLeast(0) }
+    val openFocusUrl = remember { if (channels.isEmpty()) null else channels.urlAt(openIndex) }
     val channelRowState = rememberLazyListState((openIndex - 1).coerceAtLeast(0))
     val categoryRowState = rememberLazyListState((groupNames.indexOf(group) - 1).coerceAtLeast(0))
     val playlistRowState = rememberLazyListState((active - 1).coerceAtLeast(0))
@@ -377,7 +377,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     var typedNumber by remember { mutableStateOf("") }
 
     val recents = remember(playlistKey) {
-        recentChannels.filter { it.url != currentUrl }.take(MAX_RECENTS)
+        recentChannels.window(0, MAX_RECENTS + 1).filter { it.url != currentUrl }.take(MAX_RECENTS)
     }
     val recentRowState = rememberLazyListState()
     val recentFocus = remember { FocusRequester() }
@@ -446,12 +446,12 @@ fun AnimatedVisibilityScope.TvNavigationUi(
             shownGroup = group
             androidx.compose.runtime.withFrameNanos { } // let the new list compose while it can't be seen
             val list = latestChannels
-            var i = list.indexOfFirst { it.url == lastByGroup[group] }
-            if (i < 0) i = list.indexOfFirst { it.url == latestCurrentUrl }
+            var i = list.indexOfUrl(lastByGroup[group] ?: "")
+            if (i < 0) i = list.indexOfUrl(latestCurrentUrl)
             val from = if (i < 0) 0 else (i - 1).coerceAtLeast(0)
             channelRowState.scrollToItem(from)
             // Warm the logos that are about to appear so they aren't popping in during the fade.
-            val firstVisible = list.drop(from).take(PREFETCH_AHEAD)
+            val firstVisible = list.window(from, PREFETCH_AHEAD)
             firstVisible.forEach { ch -> ch.logo?.let { prefetched.add(it) } }
             ChannelLogoPrefetcher.prefetch(prefetchCtx, firstVisible, limit = firstVisible.size)
             railRise.snapTo(RAIL_RISE_DP)
@@ -475,7 +475,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                 lastFirst = first
                 val range = prefetchRange(first, last, forward, shownChannels.lastIndex, PREFETCH_AHEAD, PREFETCH_BEHIND)
                 if (range.isEmpty()) return@collect
-                val fresh = shownChannels.subList(range.first, range.last + 1)
+                val fresh = shownChannels.window(range.first, range.last - range.first + 1)
                     .filter { ch -> ch.logo?.let { prefetched.add(it) } == true }
                 if (fresh.isNotEmpty()) {
                     ChannelLogoPrefetcher.prefetch(prefetchCtx, fresh, limit = fresh.size)
@@ -499,7 +499,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     fun toPlaylist() = jumpTo(playlistRowState, active, currentPlaylistFocus)
     /** Scrolls to the card at [index] of the current list and focuses it. */
     fun focusChannel(index: Int) {
-        val url = shownChannels.getOrNull(index)?.url ?: return
+        if (index !in 0..shownChannels.lastIndex) return
+        val url = shownChannels.urlAt(index)
         targetUrl = url
         scope.launch {
             if (channelRowState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
@@ -515,8 +516,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     fun toChannel(): Boolean {
         if (shownGroup != group) return true // the list is still changing
         if (shownChannels.isEmpty()) return true
-        var index = shownChannels.indexOfFirst { it.url == lastByGroup[group] }
-        if (index < 0) index = shownChannels.indexOfFirst { it.url == latestCurrentUrl }
+        var index = shownChannels.indexOfUrl(lastByGroup[group] ?: "")
+        if (index < 0) index = shownChannels.indexOfUrl(latestCurrentUrl)
         focusChannel(index.coerceAtLeast(0))
         return true
     }
@@ -750,11 +751,12 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                     )
                                 ),
                         ) {
-                            itemsIndexed(
-                                shownChannels,
-                                key = { _, ch -> ch.url },
-                                contentType = { _, _ -> "channel" },
-                            ) { index, channel ->
+                            items(
+                                count = shownChannels.size,
+                                contentType = { "channel" },
+                            ) { index ->
+                                // Copied out of the table once per card, and kept until the list changes.
+                                val channel = remember(shownChannels, index) { shownChannels[index] }
                                 val isLast = index == shownChannels.lastIndex
                                 ChannelCard(
                                     channel = channel,

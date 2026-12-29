@@ -266,15 +266,15 @@ fun rememberPlaybackProgress(player: ExoPlayer, active: Boolean): PlaybackProgre
  * Everything is wrapped in runCatching — a failed insert never crashes the app.
  */
 @Composable
-fun HomeRowsEffect(channels: List<Channel>, recent: List<String>) {
+fun HomeRowsEffect(table: ChannelTable, recent: List<String>) {
     val ctx = LocalContext.current
 
-    LaunchedEffect(recent) {
+    LaunchedEffect(table, recent) {
         delay(6000)
         withContext(Dispatchers.IO) {
             runCatching {
-                val byUrl = channels.associateBy { it.url }
-                val list = recent.mapNotNull { byUrl[it] }.take(20)
+                // Only these few channels are copied out of the table.
+                val list = table.withLinks(recent).window(0, 20)
                 HomeChannels.sync(ctx, "recent", "Recently Watched", list)
             }
         }

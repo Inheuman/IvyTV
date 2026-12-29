@@ -79,7 +79,7 @@ private const val MAX_RESULTS = 60
 @Composable
 fun SearchModeOverlay(
     search: SearchState,
-    channels: List<Channel>,
+    table: ChannelTable,
     index: SearchIndex?,
     currentUrl: String,
     recentSearches: List<String>,
@@ -118,10 +118,7 @@ fun SearchModeOverlay(
     }
     val results = found.second
     val searching = query.isNotBlank() && found.first != query
-    val recents = remember(recentSearches, channels) {
-        val byUrl = channels.associateBy { it.url }
-        recentSearches.mapNotNull { byUrl[it] }.take(6)
-    }
+    val recents = remember(recentSearches, table) { table.withLinks(recentSearches).window(0, 6) }
 
     fun typeText(s: String) { if (query.length < MAX_QUERY) query += s }
     fun space() { if (query.isNotEmpty() && !query.endsWith(" ")) query += " " }
@@ -167,7 +164,7 @@ fun SearchModeOverlay(
 
             Row(
                 Modifier
-                    .fillMaxWidth()
+                    .fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.Top
             ) {
