@@ -12,6 +12,13 @@ data class Channel(val name: String, val url: String, val group: String, val log
 @Immutable
 data class Playlist(val name: String, val url: String)
 
+/**
+ * The playlist the app offers out of the box. It is not written to the saved list on its own: the
+ * start screen offers to continue with it, and once added it is a playlist like any other, so it
+ * can be removed again through the usual "Remove playlist" and stays removed.
+ */
+val DefaultPlaylist = Playlist("Global", "https://iptv-org.github.io/iptv/index.m3u")
+
 /** The native functions of rust/src/table.rs, reached through [ChannelTable]. */
 private object NativeTable {
     init { System.loadLibrary("ivytv_core") }

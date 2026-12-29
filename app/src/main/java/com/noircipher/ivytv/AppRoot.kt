@@ -214,6 +214,13 @@ fun App(deepLink: String? = null) {
         }
     }
 
+    // The built-in "Global" playlist is offered on the start screen, before anything is saved. Picking it
+    // adds it like a playlist the user had typed in, so it can be removed again like any other. Nothing is
+    // written until it is picked: someone who adds their own link on the first start never gets it.
+    val useDefault: (() -> Unit)? = if (playlists.isEmpty()) {
+        { commit(listOf(DefaultPlaylist), 0) }
+    } else null
+
     // If the real playlist hasn't loaded yet but we know what was playing last
     // time, feed PlayerScreen just that channel so video starts immediately.
     val lastChannelTable = remember(lastChannel) {
@@ -240,7 +247,8 @@ fun App(deepLink: String? = null) {
             }
         }
         adding || playlists.isEmpty() -> AddPlaylistScreen(
-            canCancel = playlists.isNotEmpty(), onCancel = { adding = false }
+            canCancel = playlists.isNotEmpty(), onCancel = { adding = false },
+            defaultAction = useDefault
         ) { name, url ->
             // Two entries with the same link would look identical; open the one that exists instead.
             val existing = playlists.indexOfFirst { it.url == url }
@@ -274,6 +282,7 @@ fun AddPlaylistScreen(
     canCancel: Boolean, onCancel: () -> Unit,
     title: String = "Add playlist", initialName: String = "", initialUrl: String = "",
     actionLabel: String = "Add",
+    defaultAction: (() -> Unit)? = null,
     onAdd: (String, String) -> Unit
 ) {
     var name by remember { mutableStateOf(initialName) }
@@ -370,6 +379,15 @@ fun AddPlaylistScreen(
                             if (url.isNotBlank()) onAdd(name.trim(), url.trim())
                         }
                     )
+
+                    val useDefault = defaultAction
+                    if (useDefault != null) {
+                        Spacer(Modifier.height(10.dp))
+                        TvSecondaryButton(label = "Continue with default playlist") {
+                            keyboard?.hide()
+                            useDefault()
+                        }
+                    }
 
                     if (canCancel) {
                         Spacer(Modifier.height(10.dp))
