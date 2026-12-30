@@ -8,6 +8,7 @@ import kotlin.math.roundToInt
 
 /** Logo box used by the channel cards (dp). Prefetch decodes at exactly this size so it hits the memory cache. */
 const val CHANNEL_LOGO_DP = 68
+const val CHANNEL_LOGO_WIDTH_DP = 120 // wide logos get wide room
 
 /**
  * Warms Coil's caches with channel logos so cards appear already decoded.
@@ -28,6 +29,7 @@ object ChannelLogoPrefetcher {
     ) {
         val loader = SingletonImageLoader.get(context)
         val px = logoPx(context)
+        val widthPx = (CHANNEL_LOGO_WIDTH_DP * context.resources.displayMetrics.density).roundToInt()
         channels.asSequence()
             .mapNotNull { it.logo }
             .distinct()
@@ -36,7 +38,7 @@ object ChannelLogoPrefetcher {
                 loader.enqueue(
                     ImageRequest.Builder(context)
                         .data(url)
-                        .size(px, px)
+                        .size(widthPx, px)
                         .scale(Scale.FIT)
                         .build()
                 )

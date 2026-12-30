@@ -30,6 +30,9 @@ object AppImageLoader {
                     .maxSizeBytes(50L * 1024 * 1024)
                     .build()
             }
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { Net.logoClient })) }
+            .components {
+                add(OkHttpNetworkFetcherFactory(callFactory = { Net.logoClient }))
+                add(LogoTrimInterceptor) // empty margins are cut, so logos look the same size
+            }
             .build()
 }

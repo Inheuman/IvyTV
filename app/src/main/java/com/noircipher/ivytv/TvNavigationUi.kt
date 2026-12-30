@@ -1203,12 +1203,13 @@ private fun ChannelCard(
     val thumbHeight = 132.dp
     val logoSize = LOGO_SIZE_DP
     val logoPx = with(density) { logoSize.roundToPx() }
+    val logoWidthPx = with(density) { CHANNEL_LOGO_WIDTH_DP.dp.roundToPx() }
 
     val logoRequest: ImageRequest? = remember(channel.logo, logoPx) {
         channel.logo?.let {
             ImageRequest.Builder(ctx)
                 .data(it)
-                .size(logoPx, logoPx)
+                .size(logoWidthPx, logoPx) // must match ChannelLogoPrefetcher
                 .crossfade(false)
                 .build()
         }
@@ -1250,7 +1251,7 @@ private fun ChannelCard(
                         contentScale = ContentScale.Fit,
                         onSuccess = { logoLoaded = true },
                         onError = { logoLoaded = false },
-                        modifier = Modifier.size(logoSize),
+                        modifier = Modifier.size(CHANNEL_LOGO_WIDTH_DP.dp, logoSize),
                     )
                 }
                 if (isCurrent) {
@@ -1341,7 +1342,7 @@ private fun RecentCard(
                         contentDescription = channel.name,
                         contentScale = ContentScale.Fit,
                         onSuccess = { logoLoaded = true },
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(96.dp, 48.dp),
                     )
                 }
             }
