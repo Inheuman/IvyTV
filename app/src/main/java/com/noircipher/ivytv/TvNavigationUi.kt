@@ -1383,7 +1383,7 @@ private fun ChannelCard(
                     )
                 }
                 if (isCurrent) {
-                    StreamBadge(Modifier.align(Alignment.BottomStart).padding(6.dp))
+                    StreamBadge(Modifier.align(Alignment.BottomEnd).padding(6.dp))
                 }
                 if (isFav) {
                     Icon(
@@ -1412,21 +1412,21 @@ private fun ChannelCard(
     }
 }
 
-/** A still, red "streaming" symbol on the channel that is playing. */
+/** A still, red "streaming" symbol on a white chip at the playing channel's bottom-right corner. */
 @Composable
 private fun StreamBadge(modifier: Modifier = Modifier) {
     Canvas(
         modifier
-            .background(Color(0xCC000000), RoundedCornerShape(Corner.Small))
-            .padding(5.dp)
-            .size(24.dp, 20.dp)
+            .background(Color(0xCCFFFFFF), RoundedCornerShape(Corner.Small))
+            .padding(2.5.dp)
+            .size(12.dp, 10.dp)
     ) {
         val red = Color(0xFFFF3B30)
         val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
-            width = 2.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round
+            width = 1.25.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round
         )
-        drawCircle(red, 3.dp.toPx(), center)
-        for (radius in listOf(6.5.dp.toPx(), 10.5.dp.toPx())) {
+        drawCircle(red, 1.5.dp.toPx(), center)
+        for (radius in listOf(3.25.dp.toPx(), 5.25.dp.toPx())) {
             for (start in listOf(-45f, 135f)) {
                 drawArc(
                     red, start, 90f, useCenter = false,
