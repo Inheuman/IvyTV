@@ -60,6 +60,8 @@ fun PlayerScreen(
     onEditPlaylist: (Int) -> Unit,
     onRefresh: suspend () -> Boolean,
     onExitApp: () -> Unit,
+    startInNav: Boolean = false,
+    onStarted: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     var currentUrl by remember { mutableStateOf(prefs.getString("lasturl_$plIndex", null)) }
@@ -72,7 +74,7 @@ fun PlayerScreen(
     }
 
     // navOpen / searchModeOpen survive the process being killed and restored while a screen is up.
-    var navOpen by rememberSaveable { mutableStateOf(false) }
+    var navOpen by rememberSaveable { mutableStateOf(startInNav) }
     var settingsOpen by remember { mutableStateOf(false) }
     var exitConfirmOpen by remember { mutableStateOf(false) }
     // Exit is opened from the nav rail; cancelling it returns there, on the Exit pill it was opened from.
@@ -139,6 +141,14 @@ fun PlayerScreen(
                 prefs.edit().putBoolean("home_override_used", false).apply()
             },
         )
+    }
+
+    LaunchedEffect(Unit) {
+        if (startInNav) {
+            // Also covers a screen restored by the system with the navigation closed.
+            if (!searchModeOpen) navOpen = true
+            onStarted()
+        }
     }
 
     var voiceSearch by remember { mutableStateOf(false) }

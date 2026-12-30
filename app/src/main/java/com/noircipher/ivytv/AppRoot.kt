@@ -113,6 +113,9 @@ fun App(deepLink: String? = null) {
     // A minimal record of the last channel we played. Loaded once from prefs.
     val lastChannel: LastChannel? = remember { LastChannelStore.load(prefs) }
 
+    // A launch opens straight into the navigation UI. A home-screen card (deep link) still opens the player.
+    var startInNav by remember { mutableStateOf(deepLink == null) }
+
     fun commit(list: List<Playlist>, newActive: Int) {
         savePlaylists(prefs, list)
         playlists = list
@@ -230,7 +233,8 @@ fun App(deepLink: String? = null) {
     val loaded = channels
     val channelsForPlayer: ChannelList? = when {
         loaded != null && loaded.size > 0 -> loaded.all()
-        lastChannelTable != null && error == null -> lastChannelTable.all()
+        // Not for the navigation UI: it needs the whole list, so the loading screen stays until then.
+        !startInNav && lastChannelTable != null && error == null -> lastChannelTable.all()
         else -> null
     }
 
@@ -265,6 +269,8 @@ fun App(deepLink: String? = null) {
                 plIndex = active,
                 playlists = playlists,
                 deepLink = deepLink,
+                startInNav = startInNav,
+                onStarted = { startInNav = false },
                 onSelectPlaylist = { i -> commit(playlists, i) },
                 onAddPlaylist = { adding = true },
                 onRemovePlaylist = { i -> remove(i) },

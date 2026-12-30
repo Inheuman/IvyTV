@@ -387,7 +387,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     var targetUrl by remember { mutableStateOf(openFocusUrl) } // the card that takes focus when asked
     var typedNumber by remember { mutableStateOf("") }
 
-    val recents = remember(playlistKey) {
+    // Rebuilt when the history or channel list arrives or changes; built only once, it could stay empty.
+    val recents = remember(playlistKey, recentChannels) {
         recentChannels.window(0, MAX_RECENTS + 1).filter { it.url != currentUrl }.take(MAX_RECENTS)
     }
     val recentRowState = rememberLazyListState()
