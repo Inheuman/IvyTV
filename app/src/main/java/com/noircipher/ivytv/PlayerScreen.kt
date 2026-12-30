@@ -203,7 +203,7 @@ fun PlayerScreen(
     }
 
     val (player, retries) = rememberAppPlayer()
-    val playerUi = rememberPlayerUiState(player)
+    val playerUi = rememberPlayerUiState(player, active = showControls)
     val progress = rememberPlaybackProgress(player, active = showControls)
 
     // One place for every way of pausing/resuming (OK, the remote's play/pause key, the on-screen button).
@@ -215,6 +215,8 @@ fun PlayerScreen(
         } else {
             player.pause()
         }
+        // Move the button at once; the player's own event confirms it, and the poll above re-checks it.
+        playerUi.playWhenReady = play
         lastInteractionTime = System.currentTimeMillis()
     }
     fun togglePlayback() = setPlaying(!player.playWhenReady)
@@ -479,6 +481,7 @@ fun PlayerScreen(
                 recentChannels = recentChannels,
                 apps = apps,
                 showExit = !plus,
+                prefs = prefs,
                 pinnedGroups = pinnedGroups,
                 hiddenGroups = hiddenGroups,
                 onTogglePin = { g -> saveCategories(if (g in pinned) pinned - g else pinned + g, hidden) },

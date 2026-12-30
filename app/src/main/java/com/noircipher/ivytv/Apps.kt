@@ -1,12 +1,17 @@
 package com.noircipher.ivytv
 
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,6 +36,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +52,9 @@ import kotlinx.coroutines.withContext
 /** One Android app that can be opened from the launcher row. */
 data class AppEntry(val label: String, val packageName: String, val activity: ComponentName, val icon: Drawable?)
 
+/** A long-press on an app tile: which app, and where it sits in the rail. */
+data class AppMenu(val app: AppEntry, val hidden: Boolean, val disabled: Boolean)
+
 /** Opens the app's TV launcher activity. */
 fun AppEntry.launchIntent(): Intent =
     Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER).setComponent(activity)
@@ -53,6 +62,14 @@ fun AppEntry.launchIntent(): Intent =
 /** Opens the TV's own settings app. */
 fun openAndroidSettings(ctx: Context) {
     runCatching { ctx.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+}
+
+/** Opens the system page where "Display over other apps" is granted, for the app itself. */
+fun openOverlaySettings(ctx: Context) {
+    val withApp = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+    if (!runCatching { ctx.startActivity(withApp) }.isSuccess) {
+        runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) }
+    }
 }
 
 /**
@@ -80,28 +97,116 @@ fun tvApps(ctx: Context): List<AppEntry> {
         .toList()
 }
 
-/** The icon of an app, drawn into a square of [size] pixels. */
-private fun Drawable.squareBitmap(size: Int): ImageBitmap {
-    if (this is BitmapDrawable && bitmap != null && bitmap.width == size && bitmap.height == size) {
-        return bitmap.asImageBitmap()
+// ─────────────────────────────────────────────────────────────────────────────
+// The long-press actions of the launcher row
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Offers the app for uninstall through the system dialog. */
+fun AppEntry.uninstall(ctx: Context) {
+    runCatching {
+        ctx.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+}
+
+/** Opens the system's App info page for the app. */
+fun AppEntry.openInfo(ctx: Context) {
+    runCatching {
+        ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
+}
+
+/** Disables the app, like App info does. Returns false when the system refuses (then App info is the way). */
+fun AppEntry.disable(ctx: Context): Boolean = runCatching {
+    ctx.packageManager.setApplicationEnabledSetting(packageName, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER, 0)
+    true
+}.getOrDefault(false)
+
+/** Turns a disabled app back on. Returns false when the system refuses (then App info is the way). */
+fun AppEntry.enable(ctx: Context): Boolean = runCatching {
+    ctx.packageManager.setApplicationEnabledSetting(packageName, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, 0)
+    true
+}.getOrDefault(false)
+
+/** Ends the app's background processes; a full force-stop is reserved to the system. */
+fun forceStop(ctx: Context, packageName: String) {
+    runCatching {
+        (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).killBackgroundProcesses(packageName)
+    }
+}
+
+/** Rebuilds an app that the query no longer sees, because it is disabled. */
+fun disabledApp(ctx: Context, packageName: String): AppEntry? = runCatching {
+    val pm = ctx.packageManager
+    val info = pm.getApplicationInfo(packageName, 0)
+    AppEntry(
+        label = pm.getApplicationLabel(info).toString().ifBlank { packageName },
+        packageName = packageName,
+        activity = ComponentName(packageName, ""),
+        icon = pm.getApplicationIcon(info),
+    )
+}.getOrNull()
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Icons
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The app icon at [sizePx], drawn full the way the TV's home screen draws it: adaptive icons keep their
+ * background and fill the tile, other icons have their empty margins cut away so the artwork fills it.
+ */
+private fun Drawable.iconBitmap(sizePx: Int): ImageBitmap {
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    setBounds(0, 0, canvas.width, canvas.height)
+    setBounds(0, 0, sizePx, sizePx)
     draw(canvas)
-    return bitmap.asImageBitmap()
+    val full = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && this is AdaptiveIconDrawable) bitmap
+    else trimTransparent(bitmap) ?: bitmap
+    return full.asImageBitmap()
+}
+
+/** Cuts away fully transparent margins, leaving a little padding. */
+private fun trimTransparent(bitmap: Bitmap): Bitmap? {
+    val w = bitmap.width
+    val h = bitmap.height
+    val px = IntArray(w * h)
+    bitmap.getPixels(px, 0, w, 0, 0, w, h)
+    var left = w
+    var top = h
+    var right = 0
+    var bottom = 0
+    for (y in 0 until h) {
+        for (x in 0 until w) {
+            if ((px[y * w + x] ushr 24) >= 16) {
+                if (x < left) left = x
+                if (x > right) right = x
+                if (y < top) top = y
+                if (y > bottom) bottom = y
+            }
+        }
+    }
+    if (right <= left || bottom <= top) return null
+    val inset = 2
+    val l = (left - inset).coerceAtLeast(0)
+    val t = (top - inset).coerceAtLeast(0)
+    val r = (right + inset + 1).coerceAtMost(w)
+    val b = (bottom + inset + 1).coerceAtMost(h)
+    if (r - l >= w && b - t >= h) return null
+    return Bitmap.createBitmap(bitmap, l, t, r - l, b - t)
 }
 
 @Composable
 private fun rememberedIcon(app: AppEntry): ImageBitmap? {
-    val iconPx = with(LocalDensity.current) { 48.dp.roundToPx() }
+    val iconPx = with(LocalDensity.current) { 64.dp.roundToPx() }
     val icon = produceState<ImageBitmap?>(null, app) {
-        value = withContext(Dispatchers.IO) { runCatching { app.icon?.squareBitmap(iconPx) }.getOrNull() }
+        value = withContext(Dispatchers.IO) { runCatching { app.icon?.iconBitmap(iconPx) }.getOrNull() }
     }
     return icon.value
 }
 
-/** One app of the launcher row, in the shape of a recents card: a square icon and its name. */
+/**
+ * One app of the launcher row, in the shape of a recents card: a square icon and its name. A long press
+ * opens the app's menu. Apps taken off the rail stay in it, dimmed, until they are put back.
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun AppTile(
@@ -109,12 +214,21 @@ internal fun AppTile(
     onClick: () -> Unit,
     onFocused: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    dimmed: Boolean = false,
 ) {
     val icon = rememberedIcon(app)
     val shape = RoundedCornerShape(10.dp)
-    Column(Modifier.onFocusChanged { if (it.hasFocus) onFocused() }.width(132.dp).then(modifier)) {
+    Column(
+        Modifier
+            .onFocusChanged { if (it.hasFocus) onFocused() }
+            .width(132.dp)
+            .graphicsLayer { alpha = if (dimmed) 0.4f else 1f }
+            .then(modifier),
+    ) {
         Surface(
             onClick = onClick,
+            onLongClick = onLongClick,
             shape = ClickableSurfaceDefaults.shape(shape),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
             colors = focusRingColors(container = AppTileColor),
@@ -127,7 +241,7 @@ internal fun AppTile(
                     bitmap = icon,
                     contentDescription = app.label,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(64.dp),
                 )
             }
         }
@@ -171,12 +285,12 @@ internal fun SettingsTile(
 @Composable
 private fun PlaceholderTile(label: String) {
     Box(
-        Modifier.size(48.dp).background(Color(0xFF2A2A2A), RoundedCornerShape(10.dp)),
+        Modifier.size(56.dp).background(Color(0xFF2A2A2A), RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label.trim().take(1).uppercase(),
-            fontSize = 20.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             color = Color.White,
         )

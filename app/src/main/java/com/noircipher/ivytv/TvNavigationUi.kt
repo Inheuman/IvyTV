@@ -69,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -332,6 +333,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     recentChannels: ChannelList,
     apps: List<AppEntry>?,
     showExit: Boolean,
+    prefs: android.content.SharedPreferences,
     pinnedGroups: List<String>,
     hiddenGroups: List<String>,
     onTogglePin: (String) -> Unit,
@@ -378,7 +380,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val currentChannelFocus = remember { FocusRequester() }
     val currentCategoryFocus = remember { FocusRequester() }
     val currentPlaylistFocus = remember { FocusRequester() }
-    val settingsFocus = remember { FocusRequester() }
     val exitFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
@@ -451,6 +452,66 @@ fun AnimatedVisibilityScope.TvNavigationUi(
 
     val prefetchCtx = LocalContext.current
     val prefetched = remember { HashSet<String>() }
+
+    // IvyTV+ app rail: apps taken off the rail stay in it, dimmed, so they can be put back; disabled apps
+    // stay too, so they can be re-enabled from the same long-press menu. Both survive a restart.
+    var appsHidden by remember { mutableStateOf(prefs.getStringSet("apps_hidden", emptySet()).orEmpty()) }
+    var appsDisabled by remember { mutableStateOf(prefs.getStringSet("apps_disabled", emptySet()).orEmpty()) }
+    var appMenu by remember { mutableStateOf<AppMenu?>(null) }
+    fun persistAppSets() {
+        prefs.edit().putStringSet("apps_hidden", appsHidden).putStringSet("apps_disabled", appsDisabled).apply()
+    }
+    val visibleApps = apps.orEmpty().filter { it.packageName !in appsHidden && it.packageName !in appsDisabled }
+    val removedApps = apps.orEmpty().filter { it.packageName in appsHidden && it.packageName !in appsDisabled }
+    val extraApps by produceState<List<AppEntry>>(emptyList(), apps, appsDisabled) {
+        val known = apps.orEmpty().map { it.packageName }.toSet()
+        value = appsDisabled.filter { it !in known }.mapNotNull { pkg -> disabledApp(prefetchCtx, pkg) }
+    }
+    val appRowsCount = 1 + visibleApps.size + removedApps.size + extraApps.size
+
+    fun appMenuOptions(menu: AppMenu): List<Pair<String, () -> Unit>> {
+        val app = menu.app
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        if (menu.disabled) {
+            options += "Enable" to {
+                if (app.enable(prefetchCtx)) {
+                    appsDisabled = appsDisabled - app.packageName
+                    persistAppSets()
+                } else {
+                    app.openInfo(prefetchCtx)
+                }
+                appMenu = null
+            }
+        }
+        if (menu.hidden) {
+            options += "Add to rail" to {
+                appsHidden = appsHidden - app.packageName
+                persistAppSets()
+                appMenu = null
+            }
+        } else {
+            options += "Remove from rail" to {
+                appsHidden = appsHidden + app.packageName
+                persistAppSets()
+                appMenu = null
+            }
+        }
+        options += "Force stop" to { forceStop(prefetchCtx, app.packageName); appMenu = null }
+        if (!menu.disabled) {
+            options += "Disable" to {
+                if (app.disable(prefetchCtx)) {
+                    appsDisabled = appsDisabled + app.packageName
+                    persistAppSets()
+                } else {
+                    app.openInfo(prefetchCtx)
+                }
+                appMenu = null
+            }
+        }
+        options += "Uninstall" to { app.uninstall(prefetchCtx); appMenu = null }
+        options += "App info" to { app.openInfo(prefetchCtx); appMenu = null }
+        return options
+    }
 
     // Picking another category: the channel rail changes like Google TV's tab switches (a fade-through). The old
     // row fades out quickly, the new list is swapped in while the row is invisible and put where a viewer
@@ -573,13 +634,27 @@ fun AnimatedVisibilityScope.TvNavigationUi(
         return true
     }
 
-    fun toSettings(): Boolean {
-        scope.launch { settingsFocus.requestFocusWhenAttached() }
-        return true
+    fun toApps(): Boolean = apps != null && jumpTo(appsRowState, 0, appsFocus)
+
+    // Down from the playlist pills: the Exit pill, or the Apps row in launcher mode.
+    fun downFromPlaylists(): Boolean {
+        if (showExit) {
+            scope.launch { exitFocus.requestFocusWhenAttached() }
+            return true
+        }
+        return toApps()
+    }
+
+    // Up from the Apps row: back to the Exit pill, or to the playlists.
+    fun upFromApps(): Boolean {
+        if (showExit) {
+            scope.launch { exitFocus.requestFocusWhenAttached() }
+            return true
+        }
+        return toPlaylist()
     }
 
     // Down from the settings and exit pills: the Android apps of IvyTV+.
-    fun toApps(): Boolean = apps != null && jumpTo(appsRowState, 0, appsFocus)
 
     // Key handling shared by the rails. Held vertical keys don't skip rows; a fresh left/right press at either
     // end bounces; and on the channel row a long hold adds extra steps.
@@ -916,10 +991,10 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                     railKeys(
                                         bounce = playlistBounce,
                                         focused = focusedPlaylist,
-                                        lastIndex = { playlists.size + 1 }, // Settings follows "Add playlist"
+                                        lastIndex = { playlists.size }, // the last item is "Add playlist"
                                         accelerate = false,
                                         up = ::toCategory,
-                                        down = ::toSettings,
+                                        down = ::downFromPlaylists,
                                     )
                                 ),
                         ) {
@@ -946,7 +1021,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                     onClick = onAddPlaylist,
                                     modifier = Modifier
                                         .focusRequester(addPlaylistFocus)
-                                        .focusProperties { right = settingsFocus }
+                                        .focusProperties { right = if (showExit) exitFocus else FocusRequester.Cancel }
                                         .then(edgeLock(first = playlists.isEmpty(), last = false)),
                                 )
                             }
@@ -971,19 +1046,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                 }
                             },
                     ) {
-                        IconPill(
-                            icon = Icons.Default.Settings,
-                            description = "Settings",
-                            tint = null,
-                            onClick = onOpenSettings,
-                            modifier = Modifier
-                                .focusRequester(settingsFocus)
-                                .focusProperties {
-                                    left = addPlaylistFocus
-                                    // Launcher mode has no Exit pill; the row ends here.
-                                    if (!showExit) right = FocusRequester.Cancel
-                                },
-                        )
+                        // The top bar has the app's Settings; this row keeps only Exit.
                         // In launcher mode the Home button and the Apps row are the way out,
                         // so an Exit pill would only lead back to Ivy TV itself.
                         if (showExit) {
@@ -1026,9 +1089,9 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                         railKeys(
                                             bounce = appsBounce,
                                             focused = focusedApp,
-                                            lastIndex = { apps.size }, // item 0 is the settings tile
+                                            lastIndex = { appRowsCount - 1 }, // item 0 is the settings tile
                                             accelerate = false,
-                                            up = ::toSettings,
+                                            up = ::upFromApps,
                                             down = null, // held Down stops here: this is the bottom rail
                                         )
                                     ),
@@ -1038,15 +1101,39 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                         onClick = onOpenAndroidSettings,
                                         onFocused = { focusedApp[0] = 0 },
                                         modifier = Modifier.focusRequester(appsFocus)
-                                            .then(edgeLock(first = true, last = apps.isEmpty())),
+                                            .then(edgeLock(first = true, last = appRowsCount == 1)),
                                     )
                                 }
-                                itemsIndexed(apps, key = { _, app -> app.packageName }) { index, app ->
+                                itemsIndexed(visibleApps, key = { _, app -> app.packageName }) { index, app ->
                                     AppTile(
                                         app = app,
                                         onClick = { onOpenApp(app) },
-                                        onFocused = { focusedApp[0] = index + 1 },
-                                        modifier = Modifier.then(edgeLock(first = false, last = index == apps.lastIndex)),
+                                        onFocused = { focusedApp[0] = 1 + index },
+                                        onLongClick = { appMenu = AppMenu(app, hidden = false, disabled = false) },
+                                        modifier = Modifier.then(
+                                            edgeLock(first = false, last = index == visibleApps.lastIndex && removedApps.isEmpty() && extraApps.isEmpty())),
+                                    )
+                                }
+                                itemsIndexed(removedApps, key = { _, app -> app.packageName }) { index, app ->
+                                    AppTile(
+                                        app = app,
+                                        onClick = { onOpenApp(app) },
+                                        onFocused = { focusedApp[0] = 1 + visibleApps.size + index },
+                                        onLongClick = { appMenu = AppMenu(app, hidden = true, disabled = false) },
+                                        dimmed = true,
+                                        modifier = Modifier.then(
+                                            edgeLock(first = false, last = index == removedApps.lastIndex && extraApps.isEmpty())),
+                                    )
+                                }
+                                itemsIndexed(extraApps, key = { _, app -> app.packageName }) { index, app ->
+                                    AppTile(
+                                        app = app,
+                                        // A disabled app cannot be started; App info is where it is turned back on.
+                                        onClick = { app.openInfo(prefetchCtx) },
+                                        onFocused = { focusedApp[0] = 1 + visibleApps.size + removedApps.size + index },
+                                        onLongClick = { appMenu = AppMenu(app, hidden = app.packageName in appsHidden, disabled = true) },
+                                        dimmed = true,
+                                        modifier = Modifier.then(edgeLock(first = false, last = index == extraApps.lastIndex)),
                                     )
                                 }
                             }
@@ -1093,6 +1180,16 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     }
 
     // Return focus to the selected category when a menu closes.
+    // The long-press menu of an app tile.
+    val openMenu = appMenu
+    if (openMenu != null) {
+        CategoryMenu(
+            title = openMenu.app.label,
+            options = appMenuOptions(openMenu),
+            onDismiss = { appMenu = null },
+        )
+    }
+
     val menuOpen = managedGroup != null || (showHidden && hiddenGroups.isNotEmpty())
     LaunchedEffect(menuOpen) {
         if (menuOpen) {

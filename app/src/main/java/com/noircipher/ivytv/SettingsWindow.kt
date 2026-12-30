@@ -76,6 +76,7 @@ fun SettingsWindow(
     }
     var stayLive by remember { mutableStateOf(prefs.getBoolean("stay_live", true)) }
     var bootOn by remember { mutableStateOf(prefs.getBoolean("start_on_boot", false)) }
+    var overlayAllowed by remember { mutableStateOf(canOverlay(ctx)) }
     var overlayOk by remember { mutableStateOf(canOverlay(ctx) || homeOverrideEnabled(ctx)) }
     var section by remember { mutableStateOf("Playlist") }
     var page by remember { mutableStateOf("main") }
@@ -92,7 +93,10 @@ fun SettingsWindow(
     DisposableEffect(ctx) {
         val lifecycle = (ctx as? ComponentActivity)?.lifecycle
         val observer = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_RESUME) overlayOk = canOverlay(ctx) || homeOverrideEnabled(ctx)
+            if (e == Lifecycle.Event.ON_RESUME) {
+                overlayAllowed = canOverlay(ctx)
+                overlayOk = overlayAllowed || homeOverrideEnabled(ctx)
+            }
         }
         lifecycle?.addObserver(observer)
         onDispose { lifecycle?.removeObserver(observer) }
@@ -215,7 +219,12 @@ fun SettingsWindow(
                             Row2("Equalizer", false, autoFocus = returned) { page = "eq" }
                             Row2("Limiter", false) { page = "limiter" }
                         }
-                        "IvyTV+" -> PlusSection(plus = plus, autoFocusFirst = !returned, onToggle = onTogglePlus)
+                        "IvyTV+" -> PlusSection(
+                            plus = plus,
+                            autoFocusFirst = !returned,
+                            overlayAllowed = overlayAllowed,
+                            onToggle = onTogglePlus
+                        )
                         "About" -> AboutSection(autoFocusFirst = !returned)
                     }
                 }
@@ -334,7 +343,9 @@ private fun GeneralSection(
 }
 
 @Composable
-private fun PlusSection(plus: Boolean, autoFocusFirst: Boolean, onToggle: (Boolean) -> Unit) {
+private fun PlusSection(
+    plus: Boolean, autoFocusFirst: Boolean, overlayAllowed: Boolean, onToggle: (Boolean) -> Unit
+) {
     SectionTitle("IvyTV+")
     ToggleRow("TV launcher mode", plus, autoFocus = autoFocusFirst) { onToggle(!plus) }
     val ctx = LocalContext.current
@@ -342,6 +353,10 @@ private fun PlusSection(plus: Boolean, autoFocusFirst: Boolean, onToggle: (Boole
         Row2("Home button override: ${if (homeOverrideEnabled(ctx)) "ON" else "OFF"}    ▶", false) {
             runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
+        Row2("Display over other apps: ${if (overlayAllowed) "allowed" else "not allowed"}    ▶", false) {
+            openOverlaySettings(ctx)
+        }
+        Hint("Lets Ivy TV open itself when the TV starts, without needing the Home button override.")
         Hint(
             "Turn on Ivy TV under Accessibility so the Home button opens it. If it was already on before this " +
                 "update, turn it off and on once. Hold Home to visit the TV's own home screen."

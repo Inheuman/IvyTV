@@ -179,9 +179,11 @@ class PlayerUiState {
     var playWhenReady by mutableStateOf(true)
 }
 
-/** Mirrors [player]'s buffering / play-pause flags into [PlayerUiState] for as long as [player] is in use. */
+/** Mirrors [player]'s buffering / play-pause flags into [PlayerUiState] for as long as [player] is in use.
+ *  While [active] — the controls are on screen — the flags are also re-read a few times a second, so the
+ *  play/pause button can never stay out of step with the video if a player event went missing. */
 @Composable
-fun rememberPlayerUiState(player: ExoPlayer): PlayerUiState {
+fun rememberPlayerUiState(player: ExoPlayer, active: Boolean = false): PlayerUiState {
     val state = remember(player) {
         PlayerUiState().also {
             it.buffering = player.playbackState == Player.STATE_BUFFERING
@@ -200,6 +202,15 @@ fun rememberPlayerUiState(player: ExoPlayer): PlayerUiState {
         }
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
+    }
+    if (active) {
+        LaunchedEffect(player, active) {
+            while (true) {
+                state.playWhenReady = player.playWhenReady
+                state.buffering = player.playbackState == Player.STATE_BUFFERING
+                delay(500)
+            }
+        }
     }
     return state
 }
