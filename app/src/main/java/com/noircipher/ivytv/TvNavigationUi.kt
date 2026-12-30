@@ -1,5 +1,6 @@
 package com.noircipher.ivytv
 
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.Canvas
@@ -335,6 +336,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     onPlaylistSelected: (Int) -> Unit,
     onAddPlaylist: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSearch: (voice: Boolean) -> Unit,
     onOpenExit: () -> Unit,
     onOpenAndroidSettings: () -> Unit,
     onOpenApp: (AppEntry) -> Unit,
@@ -675,6 +677,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
 
         Column(Modifier.fillMaxSize()) {
             TopBar(
+                onSearch = onOpenSearch,
+                onSettings = onOpenSettings,
                 modifier = Modifier.animateEnterExit(
                     enter = fadeIn(tween(200, delayMillis = 40, easing = LinearEasing)),
                     exit = fadeOut(tween(100, easing = LinearEasing)),
@@ -1093,6 +1097,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun TopBar(
+    onSearch: (voice: Boolean) -> Unit,
+    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -1102,24 +1108,58 @@ private fun TopBar(
             delay(60_000L - now % 60_000L)
         }
     }
-    val fmt = remember { SimpleDateFormat("h:mm", Locale.getDefault()) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val fmt = remember {
+        SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(ctx)) "HH:mm" else "hh:mm a", Locale.getDefault())
+    }
 
-    // Same geometry as the search overlay's header (SAFE_H sides, SearchBarSpec.VerticalMargin above, the bar
-    // centred), so the pill and the overlay's query box occupy exactly the same spot.
-    Box(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = SAFE_H, vertical = SearchBarSpec.VerticalMargin),
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = SAFE_H, vertical = SearchBarSpec.VerticalMargin)
+            .height(SearchBarSpec.Height),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = fmt.format(Date(now)),
-            fontSize = TextSize.Display,
-            fontWeight = FontWeight.Normal,
-            color = Color.White,
-            modifier = Modifier.align(Alignment.CenterStart),
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(R.drawable.ivytv_logo),
+            contentDescription = "Ivy TV",
+            modifier = Modifier.height(32.dp),
         )
-        // Keeps the room for the shared search bar, which PlayerScreen draws on top.
-        Spacer(Modifier.height(SearchBarSpec.Height))
+        Box(Modifier.width(1.dp).height(24.dp).background(Color(0x55FFFFFF)))
+        TopButton("Search", { onSearch(false) }) { Icon(Icons.Default.Search, "Search") }
+        TopButton("Voice search", { onSearch(true) }) {
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_mic), "Voice search")
+        }
+        Spacer(Modifier.weight(1f))
+        TopButton("Settings", onSettings) {
+            Icon(Icons.Default.Settings, null)
+            Spacer(Modifier.width(8.dp))
+            androidx.tv.material3.Text("Settings")
+        }
+        Text(fmt.format(Date(now)), fontSize = 18.sp, color = Color.White)
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TopButton(label: String, onClick: () -> Unit, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(shape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            focusedContainerColor = Color.White,
+            focusedContentColor = Color.Black,
+        ),
+        modifier = Modifier.height(40.dp),
+    ) {
+        Row(Modifier.fillMaxHeight().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.material3.LocalContentColor provides androidx.tv.material3.LocalContentColor.current
+            ) { content() }
+        }
     }
 }
 

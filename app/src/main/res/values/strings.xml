@@ -1,0 +1,3 @@
+<resources>
+    <string name="home_service">Opens Ivy TV when the Home button shows another launcher. It does not read screen content.</string>
+</resources>

@@ -337,12 +337,17 @@ private fun GeneralSection(
 private fun PlusSection(plus: Boolean, autoFocusFirst: Boolean, onToggle: (Boolean) -> Unit) {
     SectionTitle("IvyTV+")
     ToggleRow("TV launcher mode", plus, autoFocus = autoFocusFirst) { onToggle(!plus) }
+    val ctx = LocalContext.current
+    if (plus) {
+        Row2("Home button override: ${if (homeOverrideEnabled(ctx)) "ON" else "OFF"}    ▶", false) {
+            runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        }
+        Hint("Turn on Ivy TV under Accessibility so the Home button opens it.")
+    }
     Spacer(Modifier.height(12.dp))
     Hint(
         if (plus)
-            "Ivy TV opens when the TV starts, and the navigation has an Apps row with every Android app on " +
-            "the TV and Android Settings beside them. Press the home button on the remote and choose Ivy TV " +
-            "\u201cAlways\u201d to make it the launcher."
+            "The navigation has an Apps row with your TV apps and Android Settings."
         else
             "Turn on to add an Apps row with the TV's Android apps and Android Settings, and to open Ivy TV " +
             "when the TV starts. The home button on the remote then offers Ivy TV as the launcher."

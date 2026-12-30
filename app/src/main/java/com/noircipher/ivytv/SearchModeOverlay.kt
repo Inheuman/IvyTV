@@ -89,6 +89,7 @@ fun SearchModeOverlay(
     onChannelPicked: (Channel) -> Unit,
     onClose: () -> Unit,
     onListening: (Boolean) -> Unit,
+    autoVoice: Boolean = false,
 ) {
     var query by search.query
     val listState: LazyListState = rememberLazyListState()
@@ -99,6 +100,7 @@ fun SearchModeOverlay(
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { search.barFocus.requestWhenReady() }
     val voice = rememberVoiceSearch { spoken -> query = spoken.take(MAX_QUERY) }
+    LaunchedEffect(Unit) { if (autoVoice) voice.toggle() } // opened from the mic button
     // Mute playback while the microphone is open, and restore it when listening ends or search closes.
     DisposableEffect(voice.listening) {
         onListening(voice.listening)

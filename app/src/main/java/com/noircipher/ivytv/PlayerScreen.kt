@@ -84,6 +84,16 @@ fun PlayerScreen(
         value = if (plus) withContext(Dispatchers.IO) { runCatching { tvApps(ctx) }.getOrNull() } else null
     }
 
+    var voiceSearch by remember { mutableStateOf(false) }
+    val homePresses = HomeSignal.presses.intValue
+    LaunchedEffect(homePresses) {
+        if (homePresses > 0) {
+            settingsOpen = false
+            searchModeOpen = false
+            navOpen = true
+        }
+    }
+
     // The channel of the saved link, else the first one. The link is looked up in the table, which is quick.
     val currentChannel = remember(channels, currentUrl) {
         if (channels.isEmpty()) null
@@ -429,6 +439,12 @@ fun PlayerScreen(
                     navOpen = false
                     onAddPlaylist()
                 },
+                onOpenSearch = { voice ->
+                    searchQuery.value = ""
+                    voiceSearch = voice
+                    navOpen = false
+                    searchModeOpen = true
+                },
                 onOpenSettings = {
                     navOpen = false
                     settingsOpen = true
@@ -515,13 +531,14 @@ fun PlayerScreen(
                     recentSearches = updated
                     prefs.edit().putString("recent_searches", updated.joinToString("\n")).apply()
                 },
+                autoVoice = voiceSearch,
                 onClose = { searchModeOpen = false }
             )
         }
 
         // One bar for both screens, drawn last so it stays on top while they swap.
         AnimatedVisibility(
-            visible = navOpen || searchModeOpen,
+            visible = searchModeOpen,
             enter = fadeIn(tween(200, delayMillis = 40, easing = LinearEasing)),
             exit = fadeOut(tween(100, easing = LinearEasing)),
         ) {
