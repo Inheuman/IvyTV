@@ -334,6 +334,9 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     apps: List<AppEntry>?,
     showExit: Boolean,
     prefs: android.content.SharedPreferences,
+    loadError: String?,
+    loadInProgress: Boolean,
+    onRetryLoad: () -> Unit,
     pinnedGroups: List<String>,
     hiddenGroups: List<String>,
     onTogglePin: (String) -> Unit,
@@ -602,7 +605,11 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     // Up from the categories: the last card focused here, else the playing channel, else the first.
     fun toChannel(): Boolean {
         if (shownGroup != group) return true // the list is still changing
-        if (shownChannels.isEmpty()) return true
+        if (shownChannels.isEmpty()) {
+            // Nothing in this pane to focus while it fills; without a load error the key is left to the
+            // focus system (which finds nothing above), and with one it finds the Retry row above.
+            return loadError == null
+        }
         var index = shownChannels.indexOfUrl(lastByGroup[group] ?: "")
         if (index < 0) index = shownChannels.indexOfUrl(latestCurrentUrl)
         focusChannel(index.coerceAtLeast(0))
@@ -886,16 +893,28 @@ fun AnimatedVisibilityScope.TvNavigationUi(
 
                     // ── Pane 1: Categories ────────────────────────────────────────────────────
                     if (shownChannels.isEmpty()) {
-                        Text(
-                            when (shownGroup) {
-                                "Favourites" -> "No favourites yet: hold OK on a channel to add to favourites"
-                                "Recent" -> "Nothing watched yet"
-                                else -> "No channels here"
-                            },
-                            fontSize = TextSize.Title,
-                            color = Color(0xFFCCCCCC),
-                            modifier = Modifier.align(Alignment.Center).padding(horizontal = SAFE_H),
-                        )
+                        Column(
+                            Modifier.align(Alignment.Center).padding(horizontal = SAFE_H),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                when {
+                                    loadError != null -> loadError
+                                    loadInProgress -> "Loading channels\u2026"
+                                    shownGroup == "Favourites" -> "No favourites yet: hold OK on a channel to add to favourites"
+                                    shownGroup == "Recent" -> "Nothing watched yet"
+                                    else -> "No channels here"
+                                },
+                                fontSize = TextSize.Title,
+                                color = Color(0xFFCCCCCC),
+                            )
+                            if (loadError != null) {
+                                Spacer(Modifier.height(12.dp))
+                                Box(Modifier.width(320.dp)) {
+                                    Row2("Retry", false, fillWidth = true) { onRetryLoad() }
+                                }
+                            }
+                        }
                     }
                 }
                 CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {

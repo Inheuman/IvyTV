@@ -62,6 +62,9 @@ fun PlayerScreen(
     onExitApp: () -> Unit,
     startInNav: Boolean = false,
     onStarted: () -> Unit = {},
+    loadError: String? = null,
+    loadInProgress: Boolean = false,
+    onRetryLoad: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     var currentUrl by remember { mutableStateOf(prefs.getString("lasturl_$plIndex", null)) }
@@ -482,6 +485,9 @@ fun PlayerScreen(
                 apps = apps,
                 showExit = !plus,
                 prefs = prefs,
+                loadError = loadError,
+                loadInProgress = loadInProgress,
+                onRetryLoad = onRetryLoad,
                 pinnedGroups = pinnedGroups,
                 hiddenGroups = hiddenGroups,
                 onTogglePin = { g -> saveCategories(if (g in pinned) pinned - g else pinned + g, hidden) },

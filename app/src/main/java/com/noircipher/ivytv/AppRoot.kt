@@ -4,7 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -80,7 +80,7 @@ fun App(deepLink: String? = null) {
     var editIndex by remember { mutableStateOf<Int?>(null) }
     var channels by remember { mutableStateOf<ChannelTable?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
     var reload by remember { mutableIntStateOf(0) }
     val activePl = playlists.getOrNull(active)
 
@@ -115,6 +115,9 @@ fun App(deepLink: String? = null) {
 
     // A launch opens straight into the navigation UI. A home-screen card (deep link) still opens the player.
     var startInNav by remember { mutableStateOf(deepLink == null) }
+    // The navigation stays the default screen until the first load of this session succeeds, so the TV
+    // shows its rails instead of a spinner; a failed first attempt is retried from inside the navigation.
+    var bootNavPending by remember { mutableStateOf(deepLink == null) }
 
     fun commit(list: List<Playlist>, newActive: Int) {
         savePlaylists(prefs, list)
@@ -187,6 +190,7 @@ fun App(deepLink: String? = null) {
             } else {
                 keep(link, table)
                 channels = table
+                bootNavPending = false
             }
         } catch (e: Exception) {
             error = certificateMessage(e) ?: e.message ?: "Couldn't load the playlist"
@@ -230,11 +234,19 @@ fun App(deepLink: String? = null) {
         lastChannel?.let { ChannelTable.of(listOf(LastChannelStore.asChannel(it))) }
     }
     DisposableEffect(lastChannelTable) { onDispose { lastChannelTable?.close() } }
+    // The empty table the navigation runs on while the first playlist of the session loads.
+    val bootTable = remember { ChannelTable.of(emptyList()) }
+    DisposableEffect(bootTable) { onDispose { bootTable.close() } }
     val loaded = channels
     val channelsForPlayer: ChannelList? = when {
         loaded != null && loaded.size > 0 -> loaded.all()
-        // Not for the navigation UI: it needs the whole list, so the loading screen stays until then.
-        !startInNav && lastChannelTable != null && error == null -> lastChannelTable.all()
+        // Outside the boot flow a failed load brings up the retry screen; during it, the navigation
+        // stays and shows the error with its own Retry row.
+        error != null && !bootNavPending -> null
+        bootNavPending -> bootTable.all()
+        !startInNav && lastChannelTable != null -> lastChannelTable.all()
+        loading -> null
+        lastChannelTable != null -> lastChannelTable.all()
         else -> null
     }
 
@@ -271,6 +283,9 @@ fun App(deepLink: String? = null) {
                 deepLink = deepLink,
                 startInNav = startInNav,
                 onStarted = { startInNav = false },
+                loadError = error,
+                loadInProgress = loading,
+                onRetryLoad = { reload++ },
                 onSelectPlaylist = { i -> commit(playlists, i) },
                 onAddPlaylist = { adding = true },
                 onRemovePlaylist = { i -> remove(i) },
@@ -517,18 +532,21 @@ fun StatusScreen(
         Modifier.fillMaxSize().background(Color.Black).padding(64.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        AnimatedVisibility(visible = loading, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
-            BufferingBar()
-        }
-        AnimatedVisibility(visible = !loading, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(error ?: "Nothing to show", fontSize = TextSize.Title, color = Color.White)
-                Spacer(Modifier.height(24.dp))
-                Column(Modifier.width(320.dp)) {
-                    Row2("Retry", false, fillWidth = true) { onRetry() }
-                    Row2("Add playlist", false, fillWidth = true) { onAdd() }
-                    Row2("Edit playlist link", false, fillWidth = true) { onEdit() }
-                    Row2("Remove playlist", false, fillWidth = true) { onRemove() }
+        Crossfade(targetState = loading, animationSpec = tween(200), label = "status") { loadingNow ->
+            if (loadingNow) {
+                Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                    BufferingBar()
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(error ?: "Nothing to show", fontSize = TextSize.Title, color = Color.White)
+                    Spacer(Modifier.height(24.dp))
+                    Column(Modifier.width(320.dp)) {
+                        Row2("Retry", false, fillWidth = true) { onRetry() }
+                        Row2("Add playlist", false, fillWidth = true) { onAdd() }
+                        Row2("Edit playlist link", false, fillWidth = true) { onEdit() }
+                        Row2("Remove playlist", false, fillWidth = true) { onRemove() }
+                    }
                 }
             }
         }
