@@ -1,14 +1,13 @@
 package com.noircipher.ivytv
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import coil3.intercept.Interceptor
 import coil3.request.ImageResult
 import coil3.request.transformations
 import coil3.size.Dimension
 import coil3.size.Size
 import coil3.transform.Transformation
-import kotlin.math.abs
+import java.nio.ByteBuffer
 import kotlin.math.max
 
 /** Every logo is decoded at twice its slot, trimmed, then scaled back, so trimmed logos stay sharp. */
@@ -21,48 +20,52 @@ object LogoTrimInterceptor : Interceptor {
     }
 }
 
-/** Cuts away empty margins: transparent, near-white or near-black. Coloured backgrounds are part of a logo. */
+/** The native functions of rust/src/trim.rs. */
+private object NativeTrim {
+    init { System.loadLibrary("ivytv_core") }
+
+    /** [left, top, right, bottom, isClearBackground]; left is -1 when there is nothing to trim. */
+    @JvmStatic external fun rect(pixels: ByteBuffer, width: Int, height: Int): IntArray
+}
+
+/** One reusable direct buffer per decode thread, so steady-state logo decoding allocates nothing. */
+private val scanBuffers = ThreadLocal<ByteBuffer>()
+
+private fun scanBuffer(pixels: Int): ByteBuffer {
+    val bytes = pixels * 4
+    val buffer = scanBuffers.get()
+    if (buffer != null && buffer.capacity() >= bytes) return buffer
+    return ByteBuffer.allocateDirect(bytes).also { scanBuffers.set(it) }
+}
+
+/**
+ * Cuts away empty margins: transparent, near-white or near-black. Coloured backgrounds are part of a logo.
+ * The pixel scan runs in rust/src/trim.rs over the bitmap's own bytes, copied once into the thread's direct
+ * buffer, so the Java heap never holds a per-logo pixel array.
+ */
 private class TrimMargins(private val boxW: Int, private val boxH: Int) : Transformation() {
     override val cacheKey = "trim-margins-${boxW}x$boxH"
 
     override suspend fun transform(input: Bitmap, size: Size): Bitmap {
-        val w = input.width
-        val h = input.height
-        val px = IntArray(w * h)
-        input.getPixels(px, 0, w, 0, 0, w, h)
-
-        val bg = px[0]
-        val clear = Color.alpha(bg) < 16
-        val plain = clear || minOf(Color.red(bg), Color.green(bg), Color.blue(bg)) > 235 ||
-            maxOf(Color.red(bg), Color.green(bg), Color.blue(bg)) < 20
-
-        fun differs(p: Int): Boolean =
-            if (clear) Color.alpha(p) >= 16
-            else abs(Color.alpha(p) - Color.alpha(bg)) > 24 || abs(Color.red(p) - Color.red(bg)) > 24 ||
-                abs(Color.green(p) - Color.green(bg)) > 24 || abs(Color.blue(p) - Color.blue(bg)) > 24
-
-        var left = w
-        var top = h
-        var right = -1
-        var bottom = -1
-        // Only trim when all four corners agree on what the background is.
-        if (plain && !differs(px[w - 1]) && !differs(px[w * (h - 1)]) && !differs(px[w * h - 1])) {
-            for (y in 0 until h) for (x in 0 until w) {
-                if (!differs(px[y * w + x])) continue
-                if (x < left) left = x
-                if (x > right) right = x
-                if (y < top) top = y
-                bottom = y
-            }
-        }
+        // Coil hands transformations software bitmaps, and these requests decode as ARGB_8888; any other
+        // config (a request would have to opt into RGB_565) is copied over once, pixel-identical to what
+        // getPixels would have read.
+        val source = if (input.config == Bitmap.Config.ARGB_8888) input else input.copy(Bitmap.Config.ARGB_8888, false)
+        val w = source.width
+        val h = source.height
+        val buffer = scanBuffer(w * h)
+        buffer.clear()
+        source.copyPixelsToBuffer(buffer)
+        buffer.clear()
+        val rect = NativeTrim.rect(buffer, w, h)
 
         var out = input
-        if (right >= left && bottom >= top) {
+        if (rect[0] >= 0) {
             // A boxed logo keeps a thin border of its box.
-            val pad = if (clear) 0 else max(right - left, bottom - top) / 20 + 1
-            val x = (left - pad).coerceAtLeast(0)
-            val y = (top - pad).coerceAtLeast(0)
-            out = Bitmap.createBitmap(input, x, y, minOf(w, right + pad + 1) - x, minOf(h, bottom + pad + 1) - y)
+            val pad = if (rect[4] != 0) 0 else max(rect[2] - rect[0], rect[3] - rect[1]) / 20 + 1
+            val x = (rect[0] - pad).coerceAtLeast(0)
+            val y = (rect[1] - pad).coerceAtLeast(0)
+            out = Bitmap.createBitmap(source, x, y, minOf(w, rect[2] + pad + 1) - x, minOf(h, rect[3] + pad + 1) - y)
         }
         val scale = minOf(boxW.toFloat() / out.width, boxH.toFloat() / out.height)
         if (scale >= 1f) return out

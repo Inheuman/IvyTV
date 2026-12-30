@@ -1,4 +1,5 @@
-//! Ivy TV's native code: the playlist table, the equalizer and limiter, and search.
+//! Ivy TV's native code: the playlist table, the equalizer and limiter, search, and the logo
+//! margin-trim scan.
 
 mod eq;
 mod groups;
@@ -6,6 +7,7 @@ mod limiter;
 mod m3u;
 mod search;
 mod table;
+mod trim;
 
 use jni::EnvUnowned;
 use jni::errors::ThrowRuntimeExAndDefault;
@@ -345,6 +347,33 @@ pub extern "system" fn Java_com_noircipher_ivytv_NativeSearch_search<'local>(
             .map(|i| i.search(&String::from_utf8_lossy(&query), limit.max(0) as usize))
             .unwrap_or_default();
         int_array(env, &found)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// The artwork bounds in `pixels` (a direct buffer holding the RGBA bytes of one ARGB_8888 bitmap):
+/// left, top, right, bottom and 1 when the background is transparent. `left` is -1 when there is
+/// nothing to trim, or when the buffer does not hold width × height pixels.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTrim_rect<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    pixels: JByteBuffer<'local>,
+    width: i32,
+    height: i32,
+) -> JIntArray<'local> {
+    env.with_env(|env| -> jni::errors::Result<JIntArray<'local>> {
+        let (w, h) = (width.max(0) as usize, height.max(0) as usize);
+        let fits = env.get_direct_buffer_capacity(&pixels)? >= w * h * 4;
+        let rect = if fits {
+            let data = env.get_direct_buffer_address(&pixels)?;
+            // SAFETY: the capacity check above covers every byte the scan reads, and the scan
+            // only reads them.
+            trim::scan(unsafe { std::slice::from_raw_parts(data, w * h * 4) }, w, h)
+        } else {
+            [-1, -1, -1, -1, 0]
+        };
+        int_array(env, &rect)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
