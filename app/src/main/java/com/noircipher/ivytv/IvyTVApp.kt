@@ -15,6 +15,8 @@ class IvyTVApp : Application() {
     override fun onCreate() {
         super.onCreate()
 
+        applyHomeAlias(this, getSharedPreferences("iptv", MODE_PRIVATE).getBoolean("ivytv_plus", false))
+
         try {
             CrashLogger.install(this)
         } catch (t: Throwable) {

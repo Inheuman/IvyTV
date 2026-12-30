@@ -1,5 +1,13 @@
 package com.noircipher.ivytv
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.Lifecycle
+import androidx.core.content.ContextCompat
+import android.provider.Settings
+import android.content.IntentFilter
+import android.content.Context
+import android.content.BroadcastReceiver
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.padding
@@ -80,8 +88,57 @@ fun PlayerScreen(
 
     // IvyTV+ (Settings > IvyTV+): Ivy TV as the TV launcher. The navigation then has an Apps row.
     var plus by remember { mutableStateOf(prefs.getBoolean("ivytv_plus", false)) }
-    val apps by produceState<List<AppEntry>?>(null, plus) {
+    var appsVersion by remember { mutableIntStateOf(0) }
+    DisposableEffect(ctx, plus) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                appsVersion++
+            }
+        }
+        if (plus) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_CHANGED)
+                addDataScheme("package")
+            }
+            ContextCompat.registerReceiver(ctx, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        }
+        onDispose { if (plus) runCatching { ctx.unregisterReceiver(receiver) } }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { appsVersion++ }
+    val apps by produceState<List<AppEntry>?>(null, plus, appsVersion) {
         value = if (plus) withContext(Dispatchers.IO) { runCatching { tvApps(ctx) }.getOrNull() } else null
+    }
+
+    // Warn if the Home button service was working before and the TV has since switched it off or stopped it.
+    var homeWarning by remember { mutableStateOf<String?>(null) }
+    var resumes by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumes++ }
+    LaunchedEffect(plus, resumes) {
+        homeWarning = null
+        if (!plus || !prefs.getBoolean("home_override_used", false)) return@LaunchedEffect
+        delay(5_000) // give the service time to start after a boot
+        homeWarning = when {
+            !homeOverrideEnabled(ctx) -> "The TV has switched off Ivy TV's Home button override."
+            !HomeSignal.connected ->
+                "Ivy TV's Home button override is on but not running. Turn it off and on again."
+            else -> null
+        }
+    }
+    homeWarning?.let { message ->
+        HomeServiceWarning(
+            message,
+            onFix = {
+                homeWarning = null
+                runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            },
+            onDismiss = { homeWarning = null },
+            onStopAsking = {
+                homeWarning = null
+                prefs.edit().putBoolean("home_override_used", false).apply()
+            },
+        )
     }
 
     var voiceSearch by remember { mutableStateOf(false) }
@@ -476,6 +533,7 @@ fun PlayerScreen(
                 onTogglePlus = {
                     plus = it
                     prefs.edit().putBoolean("ivytv_plus", it).apply()
+                    applyHomeAlias(ctx, it)
                 },
                 confirm = confirmRemove,
                 onRefresh = onRefresh,

@@ -76,7 +76,7 @@ fun SettingsWindow(
     }
     var stayLive by remember { mutableStateOf(prefs.getBoolean("stay_live", true)) }
     var bootOn by remember { mutableStateOf(prefs.getBoolean("start_on_boot", false)) }
-    var overlayOk by remember { mutableStateOf(canOverlay(ctx)) }
+    var overlayOk by remember { mutableStateOf(canOverlay(ctx) || homeOverrideEnabled(ctx)) }
     var section by remember { mutableStateOf("Playlist") }
     var page by remember { mutableStateOf("main") }
     var returned by remember { mutableStateOf(false) }
@@ -92,7 +92,7 @@ fun SettingsWindow(
     DisposableEffect(ctx) {
         val lifecycle = (ctx as? ComponentActivity)?.lifecycle
         val observer = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_RESUME) overlayOk = canOverlay(ctx)
+            if (e == Lifecycle.Event.ON_RESUME) overlayOk = canOverlay(ctx) || homeOverrideEnabled(ctx)
         }
         lifecycle?.addObserver(observer)
         onDispose { lifecycle?.removeObserver(observer) }
@@ -321,7 +321,7 @@ private fun GeneralSection(
     if (bootOn) {
         Hint(
             if (overlayOk) "Ivy TV opens by itself when the TV starts up and plays your last channel. Works after a full start-up, not after a wake from standby."
-            else "Allow \"Display over other apps\" for Ivy TV in the TV's Settings > Apps > Special app access."
+            else "Turn on IvyTV+ and its Home button override, or allow \"Display over other apps\" for Ivy TV in the TV's Settings > Apps > Special app access."
         )
     }
     Spacer(Modifier.height(20.dp))
@@ -342,7 +342,11 @@ private fun PlusSection(plus: Boolean, autoFocusFirst: Boolean, onToggle: (Boole
         Row2("Home button override: ${if (homeOverrideEnabled(ctx)) "ON" else "OFF"}    ▶", false) {
             runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
-        Hint("Turn on Ivy TV under Accessibility so the Home button opens it.")
+        Hint(
+            "Turn on Ivy TV under Accessibility so the Home button opens it. If it was already on before this " +
+                "update, turn it off and on once. Hold Home to visit the TV's own home screen."
+        )
+        Row2("Open TV home screen", false) { openStockHome(ctx) }
     }
     Spacer(Modifier.height(12.dp))
     Hint(
