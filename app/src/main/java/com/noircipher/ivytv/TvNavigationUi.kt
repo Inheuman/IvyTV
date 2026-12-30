@@ -26,6 +26,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -123,7 +124,9 @@ import kotlinx.coroutines.launch
 private val CardColor = Surface1
 private val LOGO_SIZE_DP = CHANNEL_LOGO_DP.dp
 
-// Held-key pacing: one focus step per HELD_STEP_MS, animated over the same span (see GoogleTvPivotSpec).
+// Held-key pacing: one focus step per HELD_STEP_MS, animated over the same span (see GoogleTvPivotSpec). Compose
+// scales that glide by the animator duration scale, so the pacing is scaled with it (MotionScale.pace), and the
+// steps chain into one continuous glide at every scale instead of stopping and starting between them.
 private const val HELD_STEP_MS = 90L
 private const val HELD_STEP_VERTICAL_MS = 160L
 
@@ -202,7 +205,13 @@ private val PANE_PEEK = 30.dp
 /** Panes that have slid up past the top edge fade out over this distance instead of being cut off hard. */
 private val PANE_TOP_FADE = 44.dp
 
-private val PANE_SLIDE = tween<Float>(durationMillis = 320, easing = Motion.Standard)
+/**
+ * The stack slide. A spring, which the animator duration scale does not touch: at 0.5x the 320 ms tween
+ * had ten frames for the whole move and stepped. With animations removed (scale 0) it snaps.
+ */
+private val PANE_SLIDE: AnimationSpec<Float>
+    get() = if (MotionScale.factor <= 0f) snap()
+    else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
 
 /** Scroll position and measured geometry of the pane stack. Geometry is written during measure, read on focus. */
 private class PaneStack {
@@ -307,7 +316,8 @@ private class EdgeBounce {
     val offset = Animatable(0f)
 
     suspend fun play(direction: Int) {
-        offset.animateTo(direction * 9f, tween(60, easing = LinearEasing))
+        // The nudge snaps once the scale would leave it a frame or two; the spring return is not scaled anyway.
+        offset.animateTo(direction * 9f, motionTween(60))
         offset.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
     }
 }
@@ -458,7 +468,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val latestCurrentUrl by rememberUpdatedState(currentUrl)
     LaunchedEffect(group) {
         if (shownGroup != group) {
-            railAlpha.animateTo(0f, tween(RAIL_FADE_OUT_MS, easing = LinearEasing))
+            railAlpha.animateTo(0f, motionTween(RAIL_FADE_OUT_MS))
             shownGroup = group
             androidx.compose.runtime.withFrameNanos { } // let the new list compose while it can't be seen
             val list = latestChannels
@@ -608,7 +618,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     val held = now - holdStartAt[0]
                     // At most one extra card per step: every other step at first, then every step.
                     holdSteps[0]++
-                    val extra = held > ACCEL_SECOND_MS || (held > ACCEL_FIRST_MS && holdSteps[0] % 2 == 0)
+                    val extra = held > MotionScale.pace(ACCEL_SECOND_MS) ||
+                        (held > MotionScale.pace(ACCEL_FIRST_MS) && holdSteps[0] % 2 == 0)
                     if (extra) {
                         focusManager.moveFocus(if (dir > 0) FocusDirection.Right else FocusDirection.Left)
                     }
@@ -648,14 +659,14 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     when (e.nativeKeyEvent.keyCode) {
                         KEYCODE_DPAD_LEFT,
                         KEYCODE_DPAD_RIGHT -> {
-                            if (now - lastHorizontalRepeatAt < HELD_STEP_MS) {
+                            if (now - lastHorizontalRepeatAt < MotionScale.pace(HELD_STEP_MS)) {
                                 return@onPreviewKeyEvent true
                             }
                             lastHorizontalRepeatAt = now
                         }
                         KEYCODE_DPAD_UP,
                         KEYCODE_DPAD_DOWN -> {
-                            if (now - lastVerticalRepeatAt < HELD_STEP_VERTICAL_MS) {
+                            if (now - lastVerticalRepeatAt < MotionScale.pace(HELD_STEP_VERTICAL_MS)) {
                                 return@onPreviewKeyEvent true
                             }
                             lastVerticalRepeatAt = now
@@ -682,7 +693,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                 onSettings = onOpenSettings,
                 modifier = Modifier.animateEnterExit(
                     enter = fadeIn(tween(200, delayMillis = 40, easing = LinearEasing)),
-                    exit = fadeOut(tween(100, easing = LinearEasing)),
+                    exit = fadeOut(motionTween(100)),
                 ),
             )
 
@@ -695,7 +706,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     .animateEnterExit(
                         enter = fadeIn(tween(220, delayMillis = 30, easing = FastOutSlowInEasing)) +
                             slideInVertically(tween(260, easing = Motion.Decelerate)) { it / 14 },
-                        exit = fadeOut(tween(110, easing = LinearEasing)) +
+                        exit = fadeOut(motionTween(110)) +
                             slideOutVertically(tween(140, easing = FastOutLinearInEasing)) { it / 16 },
                     ),
             ) {

@@ -236,10 +236,11 @@ internal fun GlassButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(50)
+    // Focus colours: at 0.5x a 50 ms tween is two frames of a half-lit colour, a flicker; they snap instead.
     val fill by animateColorAsState(
-        if (focused) Color.White else if (grouped) Color.Transparent else GlassFill, tween(100), label = "fill")
+        if (focused) Color.White else if (grouped) Color.Transparent else GlassFill, motionTween(100), label = "fill")
     val tint by animateColorAsState(
-        if (focused) SelectedContent else Color.White, tween(100), label = "tint")
+        if (focused) SelectedContent else Color.White, motionTween(100), label = "tint")
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),

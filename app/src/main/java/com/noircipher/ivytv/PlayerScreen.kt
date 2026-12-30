@@ -608,7 +608,7 @@ fun PlayerScreen(
         AnimatedVisibility(
             visible = searchModeOpen,
             enter = fadeIn(tween(200, delayMillis = 40, easing = LinearEasing)),
-            exit = fadeOut(tween(100, easing = LinearEasing)),
+            exit = fadeOut(motionTween(100)),
         ) {
             Box(
                 Modifier

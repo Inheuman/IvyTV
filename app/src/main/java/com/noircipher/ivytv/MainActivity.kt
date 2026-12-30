@@ -49,6 +49,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         HomeSignal.visitingStock = false // back in Ivy TV
+        // Read the animator duration scale again: a change made in the developer options (or by the accessibility
+        // setting "Remove animations") reaches the app the moment it returns to the foreground, as Compose's own
+        // scaling does.
+        MotionScale.refresh(this)
     }
 
     override fun onNewIntent(intent: Intent) {
