@@ -6,9 +6,10 @@ import coil3.request.ImageRequest
 import coil3.size.Scale
 import kotlin.math.roundToInt
 
-/** Logo box used by the channel cards (dp). Prefetch decodes at exactly this size so it hits the memory cache. */
-const val CHANNEL_LOGO_DP = 68
-const val CHANNEL_LOGO_WIDTH_DP = 120 // wide logos get wide room
+/** Logo box used by the channel cards (dp), matching the recents cards. Prefetch decodes at exactly this
+ *  size so it hits the memory cache. */
+const val CHANNEL_LOGO_DP = 48
+const val CHANNEL_LOGO_WIDTH_DP = 96 // wide logos get wide room
 
 /**
  * Warms Coil's caches with channel logos so cards appear already decoded.

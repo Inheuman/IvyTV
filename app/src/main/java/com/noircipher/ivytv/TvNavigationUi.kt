@@ -847,7 +847,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 190.dp) // keeps the panes still when the list is empty
+                                .heightIn(min = 100.dp) // keeps the panes still when the list is empty
                                 .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_CHANNELS }
                                 .graphicsLayer {
                                     translationX = channelBounce.offset.value * density
@@ -947,7 +947,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             ) {
                                 // Divides the built-in and pinned categories from the rest.
                                 if (index == 1 + pinnedGroups.size) {
-                                    Box(Modifier.width(2.dp).height(26.dp).background(Color.White.copy(alpha = 0.35f)))
+                                    Box(Modifier.width(2.dp).height(20.dp).background(Color.White.copy(alpha = 0.35f)))
                                 }
                                 PillTile(
                                     label = label,
@@ -1327,8 +1327,8 @@ private fun ChannelCard(
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
-    val thumbWidth = 220.dp
-    val thumbHeight = 132.dp
+    val thumbWidth = 132.dp
+    val thumbHeight = 64.dp
     val logoSize = LOGO_SIZE_DP
     val logoPx = with(density) { logoSize.roundToPx() }
     val logoWidthPx = with(density) { CHANNEL_LOGO_WIDTH_DP.dp.roundToPx() }
@@ -1383,7 +1383,7 @@ private fun ChannelCard(
                     )
                 }
                 if (isCurrent) {
-                    StreamBadge(Modifier.align(Alignment.BottomStart).padding(8.dp))
+                    StreamBadge(Modifier.align(Alignment.BottomStart).padding(6.dp))
                 }
                 if (isFav) {
                     Icon(
@@ -1392,25 +1392,21 @@ private fun ChannelCard(
                         tint = Color.White,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .size(18.dp),
+                            .padding(6.dp)
+                            .size(16.dp),
                     )
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
-        // Always two lines tall (minLines): a LazyRow is as tall as its tallest *visible* card, so a name that
-        // wraps to two lines used to make the whole rail grow and shrink while scrolling, shifting it up and down.
+        // One line, like the recents cards: a rail is as tall as its tallest *visible* card, so a name that
+        // wraps would make the rail grow and shrink while scrolling, shifting it up and down.
         Text(
             channel.name,
-            fontSize = TextSize.Title,
-            fontWeight = FontWeight.Medium,
+            fontSize = TextSize.Label,
             color = Color.White,
-            minLines = 2,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 22.sp,
-            modifier = Modifier.padding(horizontal = 2.dp),
         )
 
     }
@@ -1511,24 +1507,24 @@ private fun PillTile(
         colors = pillColors(CardColor, if (isSelected) Color.White else Color(0xFFDDDDDD)),
         border = focusRingBorder(shape),
         modifier = Modifier
-            .height(44.dp)
+            .height(36.dp)
             .onFocusChanged { if (it.hasFocus) onFocused() }
             .then(modifier),
     ) {
         Row(
-            Modifier.fillMaxHeight().padding(horizontal = 18.dp),
+            Modifier.fillMaxHeight().padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (leadingIcon != null) {
-                Icon(leadingIcon, contentDescription = null, tint = androidx.tv.material3.LocalContentColor.current, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
+                Icon(leadingIcon, contentDescription = null, tint = androidx.tv.material3.LocalContentColor.current, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
             } else if (isSelected) {
-                Box(Modifier.size(7.dp).background(androidx.tv.material3.LocalContentColor.current, RoundedCornerShape(50)))
-                Spacer(Modifier.width(10.dp))
+                Box(Modifier.size(6.dp).background(androidx.tv.material3.LocalContentColor.current, RoundedCornerShape(50)))
+                Spacer(Modifier.width(8.dp))
             }
             Text(
                 label,
-                fontSize = TextSize.Title,
+                fontSize = TextSize.Label,
                 fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                 color = androidx.tv.material3.LocalContentColor.current,
                 maxLines = 1,
@@ -1555,14 +1551,14 @@ private fun IconPill(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         colors = pillColors(CardColor),
         border = focusRingBorder(shape),
-        modifier = modifier.size(44.dp),
+        modifier = modifier.size(36.dp),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
                 icon,
                 contentDescription = description,
                 tint = tint ?: androidx.tv.material3.LocalContentColor.current,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
     }
