@@ -97,7 +97,7 @@ internal fun UpdateControls(autoFocusFirst: Boolean) {
                 Row2("Install update", false, autoFocus = focus) {
                     try {
                         if (!UpdateChecker.installApk(ctx, apk)) {
-                            Updater.message = "Allow Ivy TV to install apps, then press Install again."
+                            Updater.message = "Allow Ivy TV to install apps — the installer opens when you come back."
                         }
                     } catch (t: Throwable) {
                         Updater.message = "Couldn't launch installer."

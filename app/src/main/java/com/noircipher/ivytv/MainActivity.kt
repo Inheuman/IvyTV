@@ -49,6 +49,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         HomeSignal.visitingStock = false // back in Ivy TV
+        // If an update install is waiting for the "install unknown apps" grant and it was just
+        // given, the installer opens now, without a second tap on "Install update".
+        UpdateChecker.resumeInstall(this)
         // Read the animator duration scale again: a change made in the developer options (or by the accessibility
         // setting "Remove animations") reaches the app the moment it returns to the foreground, as Compose's own
         // scaling does.

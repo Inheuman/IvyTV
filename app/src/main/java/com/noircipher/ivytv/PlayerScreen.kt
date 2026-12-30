@@ -580,7 +580,6 @@ fun PlayerScreen(
                 search = search,
                 table = table,
                 index = searchIndex,
-                currentUrl = currentUrl ?: "",
                 recentSearches = recentSearches,
                 onListening = { listening -> player.volume = if (listening) 0f else 1f },
                 favs = favs,

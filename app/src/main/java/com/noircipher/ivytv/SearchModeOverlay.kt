@@ -81,7 +81,6 @@ fun SearchModeOverlay(
     search: SearchState,
     table: ChannelTable,
     index: SearchIndex?,
-    currentUrl: String,
     recentSearches: List<String>,
     favs: Set<String>,
     onFavToggle: (Channel) -> Unit,
@@ -209,7 +208,6 @@ fun SearchModeOverlay(
                             items(shown, key = { it.url }) { ch ->
                                 SearchOverlayItem(
                                     channel = ch,
-                                    isSelected = ch.url == currentUrl,
                                     showGroup = !showingRecents,
                                     isFavorite = ch.url in favs,
                                     onClick = { onChannelPicked(ch) },
@@ -267,7 +265,6 @@ private fun CenteredHint(text: String) {
 @Composable
 private fun SearchOverlayItem(
     channel: Channel,
-    isSelected: Boolean,
     isFavorite: Boolean,
     showGroup: Boolean,
     onClick: () -> Unit,
@@ -316,13 +313,6 @@ private fun SearchOverlayItem(
                     contentDescription = "Favourite",
                     tint = tint,
                     modifier = Modifier.padding(horizontal = 8.dp).size(18.dp),
-                )
-            }
-            if (isSelected) {
-                Box(
-                    Modifier
-                        .size(8.dp)
-                        .background(tint, RoundedCornerShape(50))
                 )
             }
         }

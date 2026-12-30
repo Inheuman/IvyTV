@@ -107,15 +107,38 @@ object UpdateChecker {
 
     /**
      * Opens the system installer. If the app is not yet allowed to install APKs, opens that
-     * setting instead and returns false.
+     * setting instead, keeps the APK aside for [resumeInstall], and returns false.
      */
     fun installApk(ctx: Context, apkFile: File): Boolean {
         if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
             val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { ctx.startActivity(settings) }.isSuccess) {
+                pendingInstall = apkFile
+                return false
+            }
             // Some TVs have no such screen: then let the installer deal with it.
-            if (runCatching { ctx.startActivity(settings) }.isSuccess) return false
         }
+        return startInstaller(ctx, apkFile)
+    }
+
+    /** The APK waiting in [resumeInstall] while the viewer grants "install unknown apps". */
+    private var pendingInstall: File? = null
+
+    /**
+     * Called when the app returns to the foreground: if the APK set by [installApk] is waiting for
+     * the "install unknown apps" grant and it has just been given, the installer opens right away,
+     * so the viewer never has to tap Install a second time. One attempt per grant screen.
+     */
+    fun resumeInstall(ctx: Context): Boolean {
+        val apk = pendingInstall ?: return false
+        pendingInstall = null
+        if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) return false
+        // onResume has no error UI around it: a failed launch just leaves the button for another tap.
+        return runCatching { startInstaller(ctx, apk) }.getOrDefault(false)
+    }
+
+    private fun startInstaller(ctx: Context, apkFile: File): Boolean {
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apkFile)
         ctx.startActivity(
             Intent(Intent.ACTION_VIEW)
