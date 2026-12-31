@@ -164,12 +164,22 @@ fun PlayerControlsOverlay(
                                 .padding(end = Space.L),
                         )
                     }
-                    Text(channelName, color = Color.White, fontSize = TextSize.Headline, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column {
+                        Text(channelName, color = Color.White, fontSize = TextSize.Headline, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // The category sits under the name, the way the zapping banner shows it — not under the logo.
+                        if (channelGroup.isNotBlank()) {
+                            Text(
+                                channelGroup,
+                                color = TextSecondary,
+                                fontSize = TextSize.Label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
-                Text(channelGroup, color = TextSecondary, fontSize = TextSize.Label, maxLines = 1)
             }
-
             // The time, where the viewer looks for it: the browser's top bar shows it in the same corner.
             ClockText(Modifier.align(Alignment.TopEnd).padding(horizontal = SAFE_H, vertical = Space.Xxl))
 
@@ -253,8 +263,9 @@ internal val GlassEdge = Brush.verticalGradient(
 internal val SelectedContent = Surface1
 
 /**
- * Translucent with a top shine at rest; solid white with dark content when selected. An [active] button (the
- * favourite button while the channel is a favourite) is red at rest and keeps a red icon when selected.
+ * Translucent with a top shine at rest; solid white with dark content when selected, like every other button.
+ * An [active] button's icon is red — the favourite button while the channel is a favourite — and stays red
+ * while the button is selected.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -268,10 +279,10 @@ internal fun GlassButton(
     val shape = RoundedCornerShape(50)
     // Focus colours: at 0.5x a 50 ms tween is two frames of a half-lit colour, a flicker; they snap instead.
     val fill by animateColorAsState(
-        if (focused) Color.White else if (active) Destructive else GlassFill, motionTween(100), label = "fill")
+        if (focused) Color.White else GlassFill, motionTween(100), label = "fill")
     val tint by animateColorAsState(
         when {
-            focused && active -> Destructive
+            active -> Destructive
             focused -> SelectedContent
             else -> Color.White
         }, motionTween(100), label = "tint")
@@ -294,7 +305,7 @@ internal fun GlassButton(
     ) {
         Box(
             Modifier.fillMaxSize().background(fill).then(
-                if (!focused && !active) Modifier.background(GlassShine) else Modifier),
+                if (!focused) Modifier.background(GlassShine) else Modifier),
             contentAlignment = Alignment.Center,
         ) { CompositionLocalProvider(LocalContentColor provides tint, content = content) }
     }
