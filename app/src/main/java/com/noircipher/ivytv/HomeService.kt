@@ -52,17 +52,17 @@ class HomeService : AccessibilityService() {
         }
     }
 
-    private fun prefs() = getSharedPreferences("iptv", Context.MODE_PRIVATE)
-    private fun on() = prefs().getBoolean("ivytv_plus", false)
+    private fun prefs() = getSharedPreferences(Keys.FILE, Context.MODE_PRIVATE)
+    private fun on() = prefs().launcherMode
 
     override fun onServiceConnected() {
         HomeSignal.connected = true
-        prefs().edit().putBoolean("home_override_used", true).apply()
+        prefs().homeOverrideUsed = true
         homes = stockHomes(this).map { it.packageName }.toSet()
         registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
 
         // Just booted. The service may open the app without the "Display over other apps" permission.
-        val wanted = on() || prefs().getBoolean("start_on_boot", false)
+        val wanted = on() || prefs().startOnBoot
         if (wanted && SystemClock.elapsedRealtime() < 180_000L) open()
     }
 

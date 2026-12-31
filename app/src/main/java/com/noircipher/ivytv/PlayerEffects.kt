@@ -170,7 +170,7 @@ fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
 
 /** The "Stay at live" setting. */
 private fun stayAtLive(ctx: Context): Boolean =
-    ctx.getSharedPreferences("iptv", Context.MODE_PRIVATE).getBoolean("stay_live", true)
+    ctx.getSharedPreferences(Keys.FILE, Context.MODE_PRIVATE).stayLive
 
 /** Playback flags the UI reads. Backed by Compose state, so a change repaints the spinner and pause icon. */
 @Stable

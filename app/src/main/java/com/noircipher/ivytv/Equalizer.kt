@@ -211,14 +211,14 @@ object AppEqualizer {
     fun load(p: SharedPreferences) {
         // Earlier versions had an on/off switch. If it was off, start flat so the sound does not change.
         if (!p.getBoolean("eq_on", true) || !p.getBoolean("adv_features", true)) {
-            p.edit().remove("eq_gains2").apply()
+            p.edit().remove(Keys.EQ_GAINS).apply()
         }
         p.edit().remove("eq_on").remove("adv_features").apply()
-        update(parseGains(p.getString("eq_gains2", null)))
+        update(parseGains(p.getString(Keys.EQ_GAINS, null)))
         // There used to be an on/off switch. If it was off, start at 0 dB so nothing gets louder.
-        if (!p.getBoolean("lim_on", true)) p.edit().remove("lim_gain").apply()
+        if (!p.getBoolean("lim_on", true)) p.edit().remove(Keys.LIMITER_GAIN).apply()
         p.edit().remove("lim_on").apply()
-        limiterGainDb = p.getFloat("lim_gain", 0f).coerceIn(0f, MAX_GAIN_DB)
+        limiterGainDb = p.getFloat(Keys.LIMITER_GAIN, 0f).coerceIn(0f, MAX_GAIN_DB)
     }
 }
 

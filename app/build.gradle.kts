@@ -32,6 +32,11 @@ val fileVersionCode: Int = run {
 // Every GitHub build gets a higher number than the last, so it installs as an update.
 val appVersionCode: Int = maxOf(fileVersionCode, (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0) + 1)
 
+// Unit tests load the Rust library built for the computer running them.
+tasks.withType<Test>().configureEach {
+    systemProperty("java.library.path", rootDir.resolve("rust/target/debug").absolutePath)
+}
+
 android {
     namespace = "com.noircipher.ivytv"
     // Compose 1.13 needs API 37.1.

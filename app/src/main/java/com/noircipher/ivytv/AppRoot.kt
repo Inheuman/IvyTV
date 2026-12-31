@@ -1,5 +1,6 @@
 package com.noircipher.ivytv
 
+import android.widget.Toast
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -73,9 +74,9 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 fun App(deepLink: String? = null) {
     val ctx = LocalContext.current
-    val prefs = remember { ctx.getSharedPreferences("iptv", Context.MODE_PRIVATE) }
+    val prefs = remember { ctx.getSharedPreferences(Keys.FILE, Context.MODE_PRIVATE) }
     var playlists by remember { mutableStateOf(loadPlaylists(prefs)) }
-    var active by remember { mutableIntStateOf(prefs.getInt("active", 0).coerceIn(0, maxOf(0, playlists.lastIndex))) }
+    var active by remember { mutableIntStateOf(prefs.getInt(Keys.ACTIVE_PLAYLIST, 0).coerceIn(0, maxOf(0, playlists.lastIndex))) }
     var adding by remember { mutableStateOf(false) }
     var editIndex by remember { mutableStateOf<Int?>(null) }
     var channels by remember { mutableStateOf<ChannelTable?>(null) }
@@ -123,7 +124,7 @@ fun App(deepLink: String? = null) {
         savePlaylists(prefs, list)
         playlists = list
         active = newActive.coerceIn(0, maxOf(0, list.lastIndex))
-        prefs.edit().putInt("active", active).apply()
+        prefs.edit().putInt(Keys.ACTIVE_PLAYLIST, active).apply()
     }
 
     /** Keeps a parsed playlist for its link, letting go of the one it replaces and of the least recently used beyond two. */
@@ -143,28 +144,31 @@ fun App(deepLink: String? = null) {
         if (l.none { it.url == gone }) {
             File(ctx.filesDir, "pl_${gone.hashCode()}.m3u").delete()
             retire(cache.remove(gone))
+            forgetPlaylist(prefs, gone)
         }
         commit(l, if (active > i) active - 1 else if (active == i) 0 else active)
     }
 
     fun editPlaylist(i: Int, newName: String, newUrl: String) {
         val old = playlists.getOrNull(i) ?: return
-        if (newUrl != old.url && playlists.count { it.url == old.url } == 1) {
+        val link = newUrl.trim()
+        // Two playlists with one link would crash the lists, so the edit is refused.
+        if (duplicatePlaylist(playlists, link, except = i) >= 0) {
+            Toast.makeText(ctx, "That link is already used by another playlist", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (link != old.url && playlists.count { it.url == old.url } == 1) {
             val oh = old.url.hashCode()
-            val nh = newUrl.hashCode()
-            val e = prefs.edit()
-            prefs.getString("lasturl_$oh", null)?.let { e.putString("lasturl_$nh", it) }
-            prefs.getString("ctx_$oh", null)?.let { e.putString("ctx_$nh", it) }
-            e.remove("lasturl_$oh").remove("ctx_$oh").remove("fetched_$oh").apply()
+            movePlaylistSettings(prefs, oh, playlistId(link))
             File(ctx.filesDir, "pl_$oh.m3u").delete()
             retire(cache.remove(old.url))
         }
-        commit(playlists.toMutableList().also { it[i] = Playlist(newName.ifBlank { old.name }, newUrl) }, active)
+        commit(playlists.toMutableList().also { it[i] = Playlist(newName.ifBlank { old.name }, link) }, active)
     }
 
     suspend fun refreshActive(): Boolean {
         val link = activePl?.url ?: return false
-        val key = "fetched_${link.hashCode()}"
+        val key = Keys.fetched(link.hashCode())
         val before = prefs.getLong(key, 0L)
         val table = runCatching { loadChannels(ctx, prefs, link, force = true) }.getOrNull() ?: return false
         val ok = table.size > 0 && prefs.getLong(key, 0L) > before
@@ -207,7 +211,7 @@ fun App(deepLink: String? = null) {
         val link = activePl?.url ?: return@LaunchedEffect
         while (true) {
             delay(5 * 60 * 1000L)
-            if (System.currentTimeMillis() - prefs.getLong("fetched_${link.hashCode()}", 0L) >= SIX_HOURS) {
+            if (System.currentTimeMillis() - prefs.getLong(Keys.fetched(link.hashCode()), 0L) >= SIX_HOURS) {
                 val table = runCatching { loadChannels(ctx, prefs, link, force = true) }.getOrNull()
                 if (table != null) {
                     if (table.size > 0) {
@@ -267,9 +271,9 @@ fun App(deepLink: String? = null) {
             defaultAction = useDefault
         ) { name, url ->
             // Two entries with the same link would look identical; open the one that exists instead.
-            val existing = playlists.indexOfFirst { it.url == url }
+            val existing = duplicatePlaylist(playlists, url)
             if (existing >= 0) commit(playlists, existing)
-            else commit(playlists + Playlist(name.ifBlank { "Playlist ${playlists.size + 1}" }, url), playlists.size)
+            else commit(playlists + Playlist(name.ifBlank { "Playlist ${playlists.size + 1}" }, url.trim()), playlists.size)
             adding = false
         }
         channelsForPlayer == null ->

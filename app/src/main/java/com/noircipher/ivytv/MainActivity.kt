@@ -25,7 +25,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         read(intent)
 
-        val prefs = getSharedPreferences("iptv", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences(Keys.FILE, Context.MODE_PRIVATE)
         try {
             AppEqualizer.load(prefs)
         } catch (t: Throwable) {

@@ -68,14 +68,14 @@ fun SettingsWindow(
     val ctx = LocalContext.current
     val target = confirm?.let { playlists.getOrNull(it) }
 
-    var gains by remember { mutableStateOf(parseGains(prefs.getString("eq_gains2", null))) }
+    var gains by remember { mutableStateOf(parseGains(prefs.getString(Keys.EQ_GAINS, null))) }
     var limGain by remember { mutableStateOf(AppEqualizer.limiterGainDb) }
     fun saveLimiter() {
         AppEqualizer.limiterGainDb = limGain
-        prefs.edit().putFloat("lim_gain", limGain).apply()
+        prefs.edit().putFloat(Keys.LIMITER_GAIN, limGain).apply()
     }
-    var stayLive by remember { mutableStateOf(prefs.getBoolean("stay_live", true)) }
-    var bootOn by remember { mutableStateOf(prefs.getBoolean("start_on_boot", false)) }
+    var stayLive by remember { mutableStateOf(prefs.stayLive) }
+    var bootOn by remember { mutableStateOf(prefs.startOnBoot) }
     var overlayAllowed by remember { mutableStateOf(canOverlay(ctx)) }
     var overlayOk by remember { mutableStateOf(canOverlay(ctx) || homeOverrideEnabled(ctx)) }
     var section by remember { mutableStateOf("Playlist") }
@@ -85,7 +85,7 @@ fun SettingsWindow(
     fun save() {
         prefs.edit()
             .remove("audio_delay_ms")
-            .putString("eq_gains2", formatGains(gains))
+            .putString(Keys.EQ_GAINS, formatGains(gains))
             .apply()
         AppEqualizer.update(gains)
     }
@@ -197,11 +197,11 @@ fun SettingsWindow(
                             stayLive = stayLive,
                             onToggleStayLive = {
                                 stayLive = !stayLive
-                                prefs.edit().putBoolean("stay_live", stayLive).apply()
+                                prefs.stayLive = stayLive
                             },
                             onToggleBoot = {
                                 bootOn = !bootOn
-                                prefs.edit().putBoolean("start_on_boot", bootOn).apply()
+                                prefs.startOnBoot = bootOn
                                 if (bootOn && !overlayOk) {
                                     try {
                                         ctx.startActivity(

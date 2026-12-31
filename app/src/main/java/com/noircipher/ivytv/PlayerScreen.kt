@@ -67,14 +67,14 @@ fun PlayerScreen(
     onRetryLoad: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
-    var currentUrl by remember { mutableStateOf(prefs.getString("lasturl_$plIndex", null)) }
-    var group by remember { mutableStateOf(prefs.getString("ctx_$plIndex", "All") ?: "All") }
-    var favs by remember { mutableStateOf(prefs.getStringSet("favs", emptySet()) ?: emptySet()) }
-    var recent by remember {
-        mutableStateOf(
-            prefs.getString("recent", "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
-        )
-    }
+    // Stored under the playlist's link, not its position, so removing another playlist changes nothing.
+    val playlistId = playlistId(playlists.getOrNull(plIndex)?.url.orEmpty())
+    var currentUrl by remember { mutableStateOf(prefs.getString(Keys.lastUrl(playlistId), null)) }
+    var group by remember { mutableStateOf(prefs.getString(Keys.context(playlistId), "All") ?: "All") }
+    val library = remember(prefs) { UserLibrary(prefs) }
+    val favs = library.favourites
+    val recent = library.recent
+    val recentSearches = library.searchPicks
 
     // navOpen / searchModeOpen survive the process being killed and restored while a screen is up.
     var navOpen by rememberSaveable { mutableStateOf(startInNav) }
@@ -92,7 +92,7 @@ fun PlayerScreen(
     var lastInteractionTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     // IvyTV+ (Settings > IvyTV+): Ivy TV as the TV launcher. The navigation then has an Apps row.
-    var plus by remember { mutableStateOf(prefs.getBoolean("ivytv_plus", false)) }
+    var plus by remember { mutableStateOf(prefs.launcherMode) }
     var appsVersion by remember { mutableIntStateOf(0) }
     DisposableEffect(ctx, plus) {
         val receiver = object : BroadcastReceiver() {
@@ -122,7 +122,7 @@ fun PlayerScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumes++ }
     LaunchedEffect(plus, resumes) {
         homeWarning = null
-        if (!plus || !prefs.getBoolean("home_override_used", false)) return@LaunchedEffect
+        if (!plus || !prefs.homeOverrideUsed) return@LaunchedEffect
         delay(5_000) // give the service time to start after a boot
         homeWarning = when {
             !homeOverrideEnabled(ctx) -> "The TV has switched off Ivy TV's Home button override."
@@ -141,7 +141,7 @@ fun PlayerScreen(
             onDismiss = { homeWarning = null },
             onStopAsking = {
                 homeWarning = null
-                prefs.edit().putBoolean("home_override_used", false).apply()
+                prefs.homeOverrideUsed = false
             },
         )
     }
@@ -192,17 +192,13 @@ fun PlayerScreen(
     LaunchedEffect(currentChannel) {
         currentChannel?.let {
             LastChannelStore.save(prefs, it)
-            prefs.edit().putString("lasturl_$plIndex", it.url).apply()
+            prefs.edit().putString(Keys.lastUrl(playlistId), it.url).apply()
         }
     }
 
     LaunchedEffect(currentUrl) {
         val url = currentUrl ?: return@LaunchedEffect
-        val updated = (listOf(url) + recent).distinct().take(50)
-        if (updated != recent) {
-            recent = updated
-            prefs.edit().putString("recent", updated.joinToString("\n")).apply()
-        }
+        library.watched(url)
     }
 
     val (player, retries) = rememberAppPlayer()
@@ -275,16 +271,16 @@ fun PlayerScreen(
     // Pinned and hidden categories are saved per playlist.
     val categoryKey = playlists.getOrNull(plIndex)?.url.orEmpty()
     var pinned by remember(categoryKey) {
-        mutableStateOf(prefs.getStringSet("pinned_$categoryKey", null).orEmpty().toSet())
+        mutableStateOf(prefs.getStringSet(Keys.pinned(categoryKey), null).orEmpty().toSet())
     }
     var hidden by remember(categoryKey) {
-        mutableStateOf(prefs.getStringSet("hidden_$categoryKey", null).orEmpty().toSet())
+        mutableStateOf(prefs.getStringSet(Keys.hidden(categoryKey), null).orEmpty().toSet())
     }
     fun saveCategories(newPinned: Set<String>, newHidden: Set<String>) {
         pinned = newPinned
         hidden = newHidden
-        prefs.edit().putStringSet("pinned_$categoryKey", newPinned)
-            .putStringSet("hidden_$categoryKey", newHidden).apply()
+        prefs.edit().putStringSet(Keys.pinned(categoryKey), newPinned)
+            .putStringSet(Keys.hidden(categoryKey), newHidden).apply()
     }
 
     val builtIn = listOf("All", "Favourites", "Recent")
@@ -314,18 +310,7 @@ fun PlayerScreen(
         onDispose { built?.close() }
     }
 
-    // Channels picked from the search screen, newest first (URLs). Held in state so a pick shows up at once.
-    var recentSearches by remember {
-        mutableStateOf(
-            prefs.getString("recent_searches", "")
-                ?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
-        )
-    }
-
-    fun toggleFavorite(url: String) {
-        favs = if (url in favs) favs - url else favs + url
-        prefs.edit().putStringSet("favs", favs).apply()
-    }
+    fun toggleFavorite(url: String) = library.toggleFavourite(url)
 
     // Previous / next walk the selected category, or every channel if the current one isn't in it.
     fun zap(step: Int) {
@@ -498,7 +483,7 @@ fun PlayerScreen(
                 active = plIndex,
                 onGroupSelect = { g ->
                     group = g
-                    prefs.edit().putString("ctx_$plIndex", g).apply()
+                    prefs.edit().putString(Keys.context(playlistId), g).apply()
                 },
                 onChannelSelected = { ch ->
                     currentUrl = ch.url
@@ -551,7 +536,7 @@ fun PlayerScreen(
                 plus = plus,
                 onTogglePlus = {
                     plus = it
-                    prefs.edit().putBoolean("ivytv_plus", it).apply()
+                    prefs.launcherMode = it
                     applyHomeAlias(ctx, it)
                 },
                 confirm = confirmRemove,
@@ -585,8 +570,7 @@ fun PlayerScreen(
                 favs = favs,
                 onFavToggle = { ch -> toggleFavorite(ch.url) },
                 onClearRecent = {
-                    recentSearches = emptyList()
-                    prefs.edit().remove("recent_searches").apply()
+                    library.clearSearchPicks()
                 },
                 onChannelPicked = { ch ->
                     currentUrl = ch.url
@@ -600,12 +584,10 @@ fun PlayerScreen(
                     // added to it right away.)
                     if (activeGroup != "Recent" && filteredChannels.indexOfUrl(ch.url) < 0) {
                         group = "All"
-                        prefs.edit().putString("ctx_$plIndex", "All").apply()
+                        prefs.edit().putString(Keys.context(playlistId), "All").apply()
                     }
 
-                    val updated = (listOf(ch.url) + recentSearches).distinct().take(6)
-                    recentSearches = updated
-                    prefs.edit().putString("recent_searches", updated.joinToString("\n")).apply()
+                    library.pickedInSearch(ch.url)
                 },
                 autoVoice = voiceSearch,
                 onClose = { searchModeOpen = false }

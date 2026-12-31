@@ -188,16 +188,21 @@ fun filterChannels(
 }
 
 fun loadPlaylists(p: SharedPreferences): List<Playlist> {
-    val raw = p.getString("playlists", "") ?: ""
+    val raw = p.getString(Keys.PLAYLISTS, "") ?: ""
     val list = raw.lines().filter { it.contains("\t") }
         .map { Playlist(it.substringBefore("\t"), it.substringAfter("\t")) }
-    if (list.isNotEmpty()) return list
-    val old = p.getString("url", "") ?: ""
-    return if (old.isNotBlank()) listOf(Playlist("Playlist 1", old)) else emptyList()
+    if (list.isNotEmpty()) {
+        moveMemoryToLinks(p, list)
+        return distinctPlaylists(list) // older versions could save a link twice
+    }
+    val old = p.getString(Keys.LEGACY_URL, "") ?: ""
+    val single = if (old.isNotBlank()) listOf(Playlist("Playlist 1", old)) else emptyList()
+    moveMemoryToLinks(p, single)
+    return single
 }
 
 fun savePlaylists(p: SharedPreferences, l: List<Playlist>) {
-    p.edit().putString("playlists", l.joinToString("\n") {
+    p.edit().putString(Keys.PLAYLISTS, l.joinToString("\n") {
         it.name.replace(Regex("[\t\n]"), " ") + "\t" + it.url.trim()
-    }).remove("url").apply()
+    }).remove(Keys.LEGACY_URL).apply()
 }

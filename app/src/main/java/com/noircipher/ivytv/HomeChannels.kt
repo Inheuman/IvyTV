@@ -27,7 +27,7 @@ object HomeChannels {
      */
     fun sync(ctx: Context, key: String, title: String, list: List<Channel>) {
         if (Build.VERSION.SDK_INT < 26) return
-        val prefs = ctx.getSharedPreferences("iptv", Context.MODE_PRIVATE)
+        val prefs = ctx.getSharedPreferences(Keys.FILE, Context.MODE_PRIVATE)
         try {
             var id = prefs.getLong("home_$key", -1L)
 
