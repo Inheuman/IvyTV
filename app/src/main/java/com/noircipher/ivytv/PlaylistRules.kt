@@ -19,6 +19,14 @@ fun movePlaylistSettings(prefs: SharedPreferences, oldHash: Int, newHash: Int) {
     e.remove(Keys.lastUrl(oldHash)).remove(Keys.context(oldHash)).remove(Keys.fetched(oldHash)).apply()
 }
 
+/** Carries the pinned and hidden channel sets of a category over to its new link. */
+fun moveCategorySets(prefs: SharedPreferences, oldUrl: String, newUrl: String) {
+    val e = prefs.edit()
+    prefs.getStringSet(Keys.pinned(oldUrl), null)?.let { e.putStringSet(Keys.pinned(newUrl), it) }
+    prefs.getStringSet(Keys.hidden(oldUrl), null)?.let { e.putStringSet(Keys.hidden(newUrl), it) }
+    e.remove(Keys.pinned(oldUrl)).remove(Keys.hidden(oldUrl)).apply()
+}
+
 /** [value] moved to the front of [list], without repeats, keeping at most [max]. */
 fun pushFront(list: List<String>, value: String, max: Int): List<String> =
     (listOf(value) + list).distinct().take(max)
@@ -51,5 +59,8 @@ fun moveMemoryToLinks(prefs: SharedPreferences, saved: List<Playlist>) {
 /** Drops what was remembered about a removed playlist. */
 fun forgetPlaylist(prefs: SharedPreferences, url: String) {
     val id = playlistId(url)
-    prefs.edit().remove(Keys.lastUrl(id)).remove(Keys.context(id)).apply()
+    prefs.edit()
+        .remove(Keys.lastUrl(id)).remove(Keys.context(id)).remove(Keys.fetched(id))
+        .remove(Keys.pinned(url)).remove(Keys.hidden(url))
+        .apply()
 }

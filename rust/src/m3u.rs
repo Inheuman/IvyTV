@@ -72,7 +72,8 @@ fn read_line(line: &str, pending: &mut Pending, seen: &mut HashSet<String>, out:
 }
 
 /// Splits at the first comma that is not inside quotes, so names may contain commas.
-/// If the quotes are unbalanced, the last comma is used.
+/// If the quotes are unbalanced, the last comma is used. A directive with attributes but
+/// no comma carries no name at all, so it yields an empty one, which read_line drops.
 fn split_info(line: &str) -> (&str, &str) {
     let mut quoted = false;
     let comma = line
@@ -87,7 +88,7 @@ fn split_info(line: &str) -> (&str, &str) {
         .or_else(|| line.rfind(','));
     match comma {
         Some(i) => (&line[..i], &line[i + 1..]),
-        None => (line, line),
+        None => (line, ""),
     }
 }
 
@@ -128,6 +129,12 @@ mod tests {
     fn keeps_commas_in_names_and_attributes() {
         let got = fields("\u{feff}#EXTINF:-1 group-title=\"A, B\" tvg-logo=\"l\",News, Sports HD\r\nHTTP://x/1\r\n");
         assert_eq!(got, ["News, Sports HD", "HTTP://x/1", "A, B", "l"]);
+    }
+
+    #[test]
+    fn drops_extinf_without_a_name() {
+        // Attributes but no comma: the directive itself must not become the channel name.
+        assert!(fields("#EXTINF:-1 tvg-id=\"x\" tvg-logo=\"l\"\nhttp://x/1\n").is_empty());
     }
 
     #[test]

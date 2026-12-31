@@ -160,6 +160,7 @@ fun App(deepLink: String? = null) {
         if (link != old.url && playlists.count { it.url == old.url } == 1) {
             val oh = old.url.hashCode()
             movePlaylistSettings(prefs, oh, playlistId(link))
+            moveCategorySets(prefs, old.url, link)
             File(ctx.filesDir, "pl_$oh.m3u").delete()
             retire(cache.remove(old.url))
         }

@@ -1,6 +1,8 @@
 //! Gain stage with a peak limiter, plus L/R peak and momentary loudness (LUFS) metering.
 //! Works in place on interleaved 16-bit PCM.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 pub const METERS: usize = 7; // in L, in R, out L, out R (dBFS), LUFS, reduction dB, update count
 const FLOOR_DB: f32 = -70.0;
 const CEILING: f64 = 0.891_250_938; // -1 dBFS
@@ -142,7 +144,20 @@ impl Limiter {
             output[1] = output[0];
         }
         self.updates = (self.updates + 1) % 1_000_000;
-        *meters = [db(input[0]), db(input[1]), db(output[0]), db(output[1]), self.lufs, -db(lowest), self.updates as f32];
+        // The meter values are written first; the update counter that vouches for them is then
+        // published through an atomic release store, so a reader that observes a new counter also
+        // observes the values written before it. (Kotlin reads the meters twice and compares, to
+        // skip copies the audio thread tore mid-way; see LimiterView.kt.)
+        let values = [db(input[0]), db(input[1]), db(output[0]), db(output[1]), self.lufs, -db(lowest)];
+        // SAFETY: `meters` is the direct ByteBuffer Kotlin passed in — plain memory the audio
+        // thread alone writes and the UI thread only reads (the JNI entry in lib.rs has checked
+        // its capacity and 4-byte alignment). Element 6 is written atomically, typed as u32 with
+        // the same bit pattern the f32 would have, so getFloat on the Kotlin side decodes it.
+        unsafe {
+            std::ptr::copy_nonoverlapping(values.as_ptr(), meters.as_mut_ptr(), 6);
+            let counter = meters.as_mut_ptr().add(6).cast::<AtomicU32>();
+            (*counter).store((self.updates as f32).to_bits(), Ordering::Release);
+        }
     }
 }
 

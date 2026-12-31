@@ -55,13 +55,19 @@ fun LimiterView(
     }
     LaunchedEffect(Unit) {
         val read = FloatArray(NativeLimiter.METERS)
+        val check = FloatArray(NativeLimiter.METERS)
         var last = -1f
         var stale = 0
         while (true) {
+            // The audio thread rewrites the meters while they are being copied out. Rust publishes
+            // the update counter (element 6) last, so a copy that is torn mid-way can be caught by
+            // reading everything twice and comparing: a torn sample is skipped, and the next tick
+            // (50 ms) simply redraws.
             val ok = AppEqualizer.readMeters(read)
-            stale = if (ok && read[6] != last) 0 else stale + 1
-            last = read[6]
-            levels = if (ok && stale < 8) read.copyOf() else null
+            val torn = ok && !(AppEqualizer.readMeters(check) && check.contentEquals(read))
+            stale = if (ok && !torn && read[6] != last) 0 else stale + 1
+            if (ok && !torn) last = read[6]
+            levels = if (ok && !torn && stale < 8) read.copyOf() else null
             delay(50)
         }
     }

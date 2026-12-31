@@ -114,7 +114,12 @@ fun SearchModeOverlay(
             value = "" to emptyList()
         } else if (index != null) {
             delay(100) // wait for a pause in typing
-            value = asked to withContext(Dispatchers.Default) { index.search(asked, MAX_RESULTS) }
+            value = asked to withContext(Dispatchers.Default) {
+                // The index reads channels out of a table that a playlist refresh can retire and
+                // close underneath it. That race is near-impossible but would throw here, and an
+                // exception in produceState takes the app down — so it degrades to no results.
+                runCatching { index.search(asked, MAX_RESULTS) }.getOrDefault(emptyList())
+            }
         }
     }
     val results = found.second

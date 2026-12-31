@@ -190,9 +190,15 @@ fun PlayerScreen(
     val showControls = controlsVisible && !overlayOpen
 
     LaunchedEffect(currentChannel) {
-        currentChannel?.let {
-            LastChannelStore.save(prefs, it)
-            prefs.edit().putString(Keys.lastUrl(playlistId), it.url).apply()
+        val ch = currentChannel ?: return@LaunchedEffect
+        val url = currentUrl ?: return@LaunchedEffect
+        // Only a channel the list really has is remembered. The first channel can be a stand-in
+        // (nothing saved yet, or a refresh dropped the saved link): playing it is fine, but
+        // writing it down would replace the memory of what was actually watched last — and a
+        // later refresh that brings the link back could then no longer restore it.
+        if (channels.indexOfUrl(url) >= 0) {
+            LastChannelStore.save(prefs, ch)
+            prefs.edit().putString(Keys.lastUrl(playlistId), ch.url).apply()
         }
     }
 
