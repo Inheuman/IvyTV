@@ -59,7 +59,7 @@ fun migrateHashIds(prefs: SharedPreferences, filesDir: File, saved: List<Playlis
     if (prefs.getBoolean(Keys.HASHED_IDS, false)) return
     for (playlist in distinctPlaylists(saved)) {
         val link = playlist.url.trim()
-        val oldId = link.hashCode()
+        val oldId = link.hashCode().toString()
         val newId = playlistId(link)
         val e = prefs.edit()
         prefs.getString(Keys.lastUrl(oldId), null)?.let { e.putString(Keys.lastUrl(newId), it) }
