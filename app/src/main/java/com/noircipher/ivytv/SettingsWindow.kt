@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -46,9 +47,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
@@ -56,17 +59,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val SECTIONS = listOf("Playlist", "General", "Audio", "IvyTV+", "About")
+/** Where the app's source code lives, opened from About. */
+private const val SOURCE_URL = "https://github.com/Inheuman/IvyTV"
 
 @Composable
 fun SettingsWindow(
     prefs: SharedPreferences, playlists: List<Playlist>, active: Int, confirm: Int?,
     plus: Boolean, onTogglePlus: (Boolean) -> Unit,
     onRefresh: suspend () -> Boolean, onEdit: () -> Unit, onAskRemove: (Int) -> Unit,
-    onCancel: () -> Unit, onConfirm: (Int) -> Unit
+    onCancel: () -> Unit, onConfirm: (Int) -> Unit,
+    channelCount: Int, hiddenGroups: List<String>, onUnhide: (String) -> Unit, onClearRecent: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val target = confirm?.let { playlists.getOrNull(it) }
+    val focusManager = LocalFocusManager.current
 
     var gains by remember { mutableStateOf(parseGains(prefs.getString(Keys.EQ_GAINS, null))) }
     var limGain by remember { mutableStateOf(AppEqualizer.limiterGainDb) }
@@ -81,6 +87,14 @@ fun SettingsWindow(
     var section by remember { mutableStateOf("Playlist") }
     var page by remember { mutableStateOf("main") }
     var returned by remember { mutableStateOf(false) }
+    // The section changed because focus moved down the tab list. The section's first row must not take focus
+    // then, or the tabs could not be browsed: the pane is entered with Right, or with OK on a tab.
+    var viaTab by remember { mutableStateOf(false) }
+    // Which explanatory dialog is open ("startup" or "plus"), if any, and whether the licences are showing.
+    var help by remember { mutableStateOf<String?>(null) }
+    var licences by remember { mutableStateOf(false) }
+    var askClearRecent by remember { mutableStateOf(false) }
+    var askHidden by remember { mutableStateOf(false) }
 
     fun save() {
         prefs.edit()
@@ -105,15 +119,13 @@ fun SettingsWindow(
     BackHandler(enabled = page != "main") { page = "main"; returned = true }
 
     if (confirm != null && target != null) {
-        Box(Modifier.fillMaxSize().background(Color(0xDD000000))) {
-            RemoveConfirm(target.name, onCancel = onCancel, onRemove = { onConfirm(confirm) })
-        }
+        RemoveConfirm(target.name, onCancel = onCancel, onRemove = { onConfirm(confirm) })
         return
     }
 
     if (page == "limiter") {
-        Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
-            Text("Limiter", fontSize = TextSize.Display, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 24.dp))
+        Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = Space.Page, vertical = Space.Xxl)) {
+            PageTitle(stringResource(R.string.limiter_title), modifier = Modifier.padding(bottom = Space.Xl))
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 LimiterView(
                     limGain,
@@ -126,8 +138,8 @@ fun SettingsWindow(
     }
 
     if (page == "eq") {
-        Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
-            Text("Equalizer", fontSize = TextSize.Display, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 24.dp))
+        Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = Space.Page, vertical = Space.Xxl)) {
+            PageTitle(stringResource(R.string.equalizer_title), modifier = Modifier.padding(bottom = Space.Xl))
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 EqualizerView(
                     gains,
@@ -139,15 +151,10 @@ fun SettingsWindow(
         return
     }
 
-    Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 48.dp, vertical = 32.dp)) {
-        Text(
-            "Settings",
-            fontSize = TextSize.Display,
-            modifier = Modifier.padding(bottom = 24.dp),
-            fontWeight = FontWeight.Medium
-        )
+    Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = Space.Page, vertical = Space.Xxl)) {
+        PageTitle(stringResource(R.string.settings_title), modifier = Modifier.padding(bottom = Space.Xl))
 
-        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.Page)) {
             val sectionFocus = remember { FocusRequester() }
             LazyColumn(
                 Modifier
@@ -161,12 +168,17 @@ fun SettingsWindow(
             ) {
                 items(SECTIONS, key = { it }) { s ->
                     SettingsSectionTab(
-                        label = s,
+                        label = stringResource(sectionLabel(s)),
                         isSelected = s == section,
                         autoFocus = !returned && s == section,
                         focusRequester = if (s == section) sectionFocus else null,
-                        onFocus = { if (s != section) { section = s; returned = false } },
-                        onClick = { section = s; returned = false }
+                        onFocus = { if (s != section) { section = s; returned = false; viaTab = true } },
+                        onClick = {
+                            section = s
+                            returned = false
+                            // OK on a tab enters its section, the same way Right does.
+                            focusManager.moveFocus(FocusDirection.Right)
+                        }
                     )
                 }
             }
@@ -182,10 +194,13 @@ fun SettingsWindow(
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                 ) {
+                    val focusFirst = !returned && !viaTab
                     when (section) {
                         "Playlist" -> PlaylistSection(
                             playlists.getOrNull(active)?.name ?: "",
-                            focusFirst = !returned,
+                            channelCount = channelCount,
+                            refreshedAt = prefs.getLong(Keys.fetched(playlistId(playlists.getOrNull(active)?.url.orEmpty())), 0L),
+                            focusFirst = focusFirst,
                             onRefresh = onRefresh,
                             onEdit = onEdit,
                             onRemove = { onAskRemove(active) }
@@ -195,6 +210,7 @@ fun SettingsWindow(
                             overlayOk = overlayOk,
                             ctx = ctx,
                             stayLive = stayLive,
+                            hiddenCount = hiddenGroups.size,
                             onToggleStayLive = {
                                 stayLive = !stayLive
                                 prefs.stayLive = stayLive
@@ -212,25 +228,94 @@ fun SettingsWindow(
                                         )
                                     } catch (_: Exception) { }
                                 }
-                            }
+                            },
+                            onExplainStartup = { help = "startup" },
+                            onClearRecent = { askClearRecent = true },
+                            onManageHidden = { askHidden = true },
                         )
                         "Audio" -> {
-                            SectionTitle("Audio")
-                            Row2("Equalizer", false, autoFocus = returned) { page = "eq" }
-                            Row2("Limiter", false) { page = "limiter" }
+                            SectionTitle(stringResource(R.string.settings_audio))
+                            Row2(stringResource(R.string.equalizer_title), false, autoFocus = returned) { page = "eq" }
+                            Row2(stringResource(R.string.limiter_title), false) { page = "limiter" }
                         }
                         "IvyTV+" -> PlusSection(
                             plus = plus,
-                            autoFocusFirst = !returned,
+                            autoFocusFirst = focusFirst,
                             overlayAllowed = overlayAllowed,
-                            onToggle = onTogglePlus
+                            onToggle = onTogglePlus,
+                            onExplain = { help = "plus" }
                         )
-                        "About" -> AboutSection(autoFocusFirst = !returned)
+                        "About" -> AboutSection(autoFocusFirst = focusFirst, onLicences = { licences = true })
                     }
                 }
             }
         }
     }
+
+    // Explanations and confirmations, drawn over the settings and closed by Back before it reaches the settings.
+    BackHandler(enabled = help != null || licences) { help = null; licences = false }
+    when (help) {
+        "startup" -> AppDialog(stringResource(R.string.help_startup_title)) {
+            DialogText(stringResource(R.string.help_startup_body))
+            Spacer(Modifier.height(Space.Xl))
+            Row2(stringResource(R.string.action_close), false, autoFocus = true, fillWidth = true) { help = null }
+        }
+        "plus" -> AppDialog(stringResource(R.string.help_plus_title)) {
+            DialogText(stringResource(R.string.help_plus_body_1))
+            Spacer(Modifier.height(Space.S))
+            DialogText(stringResource(R.string.help_plus_body_2))
+            Spacer(Modifier.height(Space.Xl))
+            Row2(stringResource(R.string.action_close), false, autoFocus = true, fillWidth = true) { help = null }
+        }
+    }
+    if (licences) {
+        AppDialog(stringResource(R.string.about_licences)) {
+            DialogText(stringResource(R.string.about_licences_body))
+            Spacer(Modifier.height(Space.Xl))
+            Row2(stringResource(R.string.action_close), false, autoFocus = true, fillWidth = true) { licences = false }
+        }
+    }
+    if (askClearRecent) {
+        val cancelFocus = remember { FocusRequester() }
+        BackHandler { askClearRecent = false }
+        LaunchedEffect(Unit) { cancelFocus.requestFocusWhenAttached() }
+        AppDialog(stringResource(R.string.clear_recent_title)) {
+            DialogText(stringResource(R.string.clear_recent_body))
+            Spacer(Modifier.height(Space.Xl))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.M)) {
+                DialogButton(
+                    stringResource(R.string.action_cancel), { askClearRecent = false },
+                    Modifier.weight(1f).focusRequester(cancelFocus).focusProperties { left = FocusRequester.Cancel },
+                )
+                DialogButton(
+                    stringResource(R.string.clear_recent_action),
+                    {
+                        askClearRecent = false
+                        onClearRecent()
+                    },
+                    Modifier.weight(1f).focusProperties { right = FocusRequester.Cancel },
+                    destructive = true,
+                )
+            }
+        }
+    }
+    if (askHidden && hiddenGroups.isNotEmpty()) {
+        CategoryMenu(
+            title = stringResource(R.string.menu_show_hidden),
+            options = hiddenGroups.map { g -> MenuOption(g) { onUnhide(g); askHidden = false } },
+            onDismiss = { askHidden = false },
+        )
+    }
+}
+
+private val SECTIONS = listOf("Playlist", "General", "Audio", "IvyTV+", "About")
+
+private fun sectionLabel(s: String): Int = when (s) {
+    "Playlist" -> R.string.settings_playlist
+    "General" -> R.string.settings_general
+    "Audio" -> R.string.settings_audio
+    "IvyTV+" -> R.string.settings_plus
+    else -> R.string.settings_about
 }
 
 @Composable
@@ -256,7 +341,7 @@ private fun SettingsSectionTab(
         Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .padding(vertical = 4.dp)
+            .padding(vertical = Space.Xs)
             .drawBehind {
                 val fill = when {
                     focused -> Color.White
@@ -274,18 +359,18 @@ private fun SettingsSectionTab(
         Row(
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = Space.M),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(Space.S)
         ) {
-            Text(
+            androidx.tv.material3.Text(
                 label,
                 fontSize = TextSize.Label,
                 fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                 color = when {
                     focused -> Color.Black
                     isSelected -> Color.White
-                    else -> Color(0xFFAAAAAA)
+                    else -> TextSecondary
                 }
             )
             if (isSelected) {
@@ -301,122 +386,145 @@ private fun SettingsSectionTab(
 
 @Composable
 private fun PlaylistSection(
-    name: String, focusFirst: Boolean,
+    name: String, channelCount: Int, refreshedAt: Long, focusFirst: Boolean,
     onRefresh: suspend () -> Boolean, onEdit: () -> Unit, onRemove: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<String?>(null) }
-    SectionTitle("Playlist")
-    Text(name, fontSize = TextSize.Body, modifier = Modifier.padding(vertical = 4.dp), color = Color(0xFFCCCCCC))
+    var refreshing by remember { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    SectionTitle(stringResource(R.string.settings_playlist))
+    Text(name, fontSize = TextSize.Body, fontWeight = FontWeight.Medium, modifier = Modifier.padding(vertical = Space.Xs))
+    // What the playlist holds and when it was last fetched, so "Refresh" has a visible result.
+    Text(pluralStringResource(R.plurals.nav_channel_count, channelCount, channelCount), fontSize = TextSize.Label, color = TextSecondary)
+    if (refreshedAt > 0L) {
+        Text(
+            stringResource(
+                R.string.settings_last_updated,
+                android.text.format.DateUtils.formatDateTime(ctx, refreshedAt, android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME),
+            ),
+            fontSize = TextSize.Label,
+            color = TextSecondary,
+        )
+    }
     status?.let { Hint(it) }
-    Spacer(Modifier.height(12.dp))
-    Row2("Refresh playlist", false, autoFocus = focusFirst) {
+    Spacer(Modifier.height(Space.M))
+    Row2(stringResource(R.string.settings_refresh), false, autoFocus = focusFirst) {
         scope.launch {
-            status = "Refreshing…"
-            status = if (onRefresh()) "Playlist updated" else "Couldn't refresh. Using the saved copy."
+            refreshing = true
+            status = null
+            status = if (onRefresh()) ctx.getString(R.string.settings_refresh_done) else ctx.getString(R.string.settings_refresh_failed)
+            refreshing = false
         }
     }
-    Row2("Edit playlist link", false) { onEdit() }
-    Row2("Remove playlist", false) { onRemove() }
+    if (refreshing) {
+        Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.Center) { BufferingBar() }
+    }
+    Row2(stringResource(R.string.settings_edit_link), false) { onEdit() }
+    Row2(stringResource(R.string.settings_remove), false) { onRemove() }
 }
 
 @Composable
 private fun GeneralSection(
     bootOn: Boolean, overlayOk: Boolean, ctx: android.content.Context,
-    stayLive: Boolean, onToggleStayLive: () -> Unit, onToggleBoot: () -> Unit
+    stayLive: Boolean, hiddenCount: Int,
+    onToggleStayLive: () -> Unit, onToggleBoot: () -> Unit,
+    onExplainStartup: () -> Unit, onClearRecent: () -> Unit, onManageHidden: () -> Unit,
 ) {
-    SectionTitle("Startup")
-    ToggleRow("Start last channel when TV turns on", bootOn, autoFocus = true) { onToggleBoot() }
-    if (bootOn) {
-        Hint(
-            if (overlayOk) "Ivy TV opens by itself when the TV starts up and plays your last channel. Works after a full start-up, not after a wake from standby."
-            else "Turn on IvyTV+ and its Home button override, or allow \"Display over other apps\" for Ivy TV in the TV's Settings > Apps > Special app access."
-        )
-    }
-    Spacer(Modifier.height(20.dp))
-    SectionTitle("Live TV")
-    ToggleRow("Stay at live", stayLive) { onToggleStayLive() }
+    SectionTitle(stringResource(R.string.settings_startup))
+    ToggleRow(stringResource(R.string.settings_start_on_boot), bootOn, autoFocus = true) { onToggleBoot() }
     Hint(
-        if (stayLive) "After a long stall, a reconnect or returning to the app, playback jumps to live."
-        else "Playback carries on where it stopped, when the stream allows it."
+        if (bootOn && !overlayOk) stringResource(R.string.settings_start_on_boot_needs)
+        else stringResource(R.string.settings_start_on_boot_hint)
     )
+    Row2(stringResource(R.string.help_startup_title), false) { onExplainStartup() }
+    Spacer(Modifier.height(Space.Row))
+    SectionTitle(stringResource(R.string.settings_live_tv))
+    ToggleRow(stringResource(R.string.settings_stay_live), stayLive) { onToggleStayLive() }
+    Hint(stringResource(if (stayLive) R.string.settings_stay_live_on else R.string.settings_stay_live_off))
+    Spacer(Modifier.height(Space.M))
+    Row2(stringResource(R.string.settings_hidden_categories), false) { onManageHidden() }
+    Hint(pluralStringResource(R.plurals.settings_hidden_count, hiddenCount, hiddenCount))
+    Row2(stringResource(R.string.clear_recent_title), false) { onClearRecent() }
 }
 
 @Composable
 private fun PlusSection(
-    plus: Boolean, autoFocusFirst: Boolean, overlayAllowed: Boolean, onToggle: (Boolean) -> Unit
+    plus: Boolean, autoFocusFirst: Boolean, overlayAllowed: Boolean, onToggle: (Boolean) -> Unit, onExplain: () -> Unit
 ) {
-    SectionTitle("IvyTV+")
-    ToggleRow("TV launcher mode", plus, autoFocus = autoFocusFirst) { onToggle(!plus) }
     val ctx = LocalContext.current
+    SectionTitle(stringResource(R.string.settings_plus))
+    ToggleRow(stringResource(R.string.settings_launcher_mode), plus, autoFocus = autoFocusFirst) { onToggle(!plus) }
+    Hint(stringResource(if (plus) R.string.settings_launcher_on else R.string.settings_launcher_off))
     if (plus) {
-        Row2("Home button override: ${if (homeOverrideEnabled(ctx)) "ON" else "OFF"}    ▶", false) {
+        // Rows that lead to the TV's own settings: the current state sits on the right, in its own place.
+        ValueRow(stringResource(R.string.settings_home_override), stringResource(if (homeOverrideEnabled(ctx)) R.string.state_on else R.string.state_off)) {
             runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
-        Row2("Display over other apps: ${if (overlayAllowed) "allowed" else "not allowed"}    ▶", false) {
+        ValueRow(stringResource(R.string.settings_overlay), stringResource(if (overlayAllowed) R.string.settings_overlay_allowed else R.string.settings_overlay_denied)) {
             openOverlaySettings(ctx)
         }
-        Hint("Lets Ivy TV open itself when the TV starts, without needing the Home button override.")
-        Hint(
-            "Turn on Ivy TV under Accessibility so the Home button opens it. If it was already on before this " +
-                "update, turn it off and on once. Hold Home to visit the TV's own home screen."
-        )
-        Row2("Open TV home screen", false) { openStockHome(ctx) }
+        Row2(stringResource(R.string.settings_open_tv_home), false) { openStockHome(ctx) }
     }
-    Spacer(Modifier.height(12.dp))
-    Hint(
-        if (plus)
-            "The navigation has an Apps row with your TV apps and Android Settings."
-        else
-            "Turn on to add an Apps row with the TV's Android apps and Android Settings, and to open Ivy TV " +
-            "when the TV starts. The home button on the remote then offers Ivy TV as the launcher."
-    )
+    Spacer(Modifier.height(Space.M))
+    Row2(stringResource(R.string.help_plus_title), false) { onExplain() }
 }
 
 @Composable
-private fun AboutSection(autoFocusFirst: Boolean) {
+private fun AboutSection(autoFocusFirst: Boolean, onLicences: () -> Unit) {
     val ctx = LocalContext.current
-    SectionTitle("About")
-    Text(
-        "Ivy TV",
+    SectionTitle(stringResource(R.string.settings_about))
+    androidx.compose.material3.Text(
+        stringResource(R.string.app_name),
         fontSize = TextSize.Title,
         fontWeight = FontWeight.Medium,
         color = Color.White,
-        modifier = Modifier.padding(vertical = 4.dp)
+        modifier = Modifier.padding(vertical = Space.Xs)
     )
-    Text(
-        "Version ${UpdateChecker.installedVersionName(ctx)}",
+    androidx.compose.material3.Text(
+        stringResource(R.string.about_version, UpdateChecker.installedVersionName(ctx)),
         fontSize = TextSize.Label,
-        color = Color(0xFFAAAAAA),
-        modifier = Modifier.padding(vertical = 4.dp)
+        color = TextSecondary,
+        modifier = Modifier.padding(vertical = Space.Xs)
     )
 
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(Space.L))
 
     UpdateControls(autoFocusFirst)
 
-    Spacer(Modifier.height(12.dp))
-    Hint("Ivy TV checks for updates only when you ask. Nothing is downloaded in the background.")
+    Spacer(Modifier.height(Space.M))
+    Hint(stringResource(R.string.about_update_hint))
+    Spacer(Modifier.height(Space.S))
+    Row2(stringResource(R.string.about_source), false) {
+        val opened = runCatching {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SOURCE_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (!opened) Notices.show(ctx.getString(R.string.about_no_browser))
+    }
+    Row2(stringResource(R.string.about_licences), false) { onLicences() }
 }
 
+/**
+ * "Remove playlist?" Cancel holds focus when it opens, and neither button answers for the first moment, while
+ * the OK that opened the settings row might still be down.
+ */
 @Composable
-private fun RemoveConfirm(name: String, onCancel: () -> Unit, onRemove: () -> Unit) {
+internal fun RemoveConfirm(name: String, onCancel: () -> Unit, onRemove: () -> Unit) {
     var armed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(600); armed = true }
+    val cancelFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        cancelFocus.requestFocusWhenAttached()
+        delay(600)
+        armed = true
+    }
+    BackHandler { onCancel() }
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier
-                .width(560.dp)
-                .background(Surface1, shape = RoundedCornerShape(Corner.Large))
-                .padding(32.dp)
-        ) {
-            Text("Remove playlist?", fontSize = TextSize.Headline, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.height(8.dp))
-            Text("Only the playlist link for \"$name\" is removed from the app.", color = Color(0xFFAAAAAA), fontSize = TextSize.Body)
-            Spacer(Modifier.height(24.dp))
-            Row2("Cancel", false, autoFocus = true) { if (armed) onCancel() }
-            Row2("Remove", false) { if (armed) onRemove() }
+    AppDialog(stringResource(R.string.remove_title)) {
+        DialogText(stringResource(R.string.remove_body, name))
+        Spacer(Modifier.height(Space.Xl))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.M)) {
+            DialogButton(stringResource(R.string.action_cancel), { if (armed) onCancel() }, Modifier.weight(1f).focusRequester(cancelFocus).focusProperties { left = FocusRequester.Cancel })
+            DialogButton(stringResource(R.string.settings_remove), { if (armed) onRemove() }, Modifier.weight(1f).focusProperties { right = FocusRequester.Cancel }, destructive = true)
         }
     }
 }

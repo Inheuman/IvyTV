@@ -47,6 +47,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -57,6 +58,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import coil3.compose.AsyncImage
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -98,12 +101,14 @@ fun PlayerControlsOverlay(
     progress: PlaybackProgress,
     channelName: String,
     channelGroup: String,
+    channelLogo: String? = null,
     favorite: Boolean,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onFavoriteClick: () -> Unit,
     onPlayPauseClick: () -> Unit,
-    onTracksClick: () -> Unit,
+    onAudioClick: () -> Unit,
+    onSubtitlesClick: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onGoLive: () -> Unit,
 ) {
@@ -146,11 +151,27 @@ fun PlayerControlsOverlay(
                     .background(BottomVignette)
             )
 
-            Column(Modifier.align(Alignment.TopStart).padding(horizontal = SAFE_H, vertical = 32.dp)) {
-                Text(channelName, color = Color.White, fontSize = TextSize.Headline, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(channelGroup, color = Color(0xFFCCCCCC), fontSize = TextSize.Label, maxLines = 1)
+            Column(Modifier.align(Alignment.TopStart).padding(horizontal = SAFE_H, vertical = Space.Xxl)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // The channel's logo beside its name, as everywhere else the app names a channel.
+                    if (channelLogo != null) {
+                        AsyncImage(
+                            model = channelLogo,
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .size(CHANNEL_LOGO_WIDTH_DP.dp, CHANNEL_LOGO_DP.dp)
+                                .padding(end = Space.L),
+                        )
+                    }
+                    Text(channelName, color = Color.White, fontSize = TextSize.Headline, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(channelGroup, color = TextSecondary, fontSize = TextSize.Label, maxLines = 1)
             }
+
+            // The time, where the viewer looks for it: the browser's top bar shows it in the same corner.
+            ClockText(Modifier.align(Alignment.TopEnd).padding(horizontal = SAFE_H, vertical = Space.Xxl))
 
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -163,39 +184,45 @@ fun PlayerControlsOverlay(
                     onGoLive = onGoLive,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Space.S))
                 Box(Modifier.fillMaxWidth().height(60.dp)) {
                     Row(
                         Modifier.align(Alignment.Center),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(Space.L),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         GlassButton(onPrevious, Modifier.size(48.dp)) {
-                            ControlIcon(R.drawable.ic_previous, "Previous channel")
+                            ControlIcon(R.drawable.ic_previous, stringResource(R.string.controls_previous))
                         }
                         GlassButton(onPlayPauseClick, Modifier.size(60.dp).focusRequester(playPauseFocus)) {
                             ControlIcon(if (paused) R.drawable.ic_play else R.drawable.ic_pause,
-                                if (paused) "Play" else "Pause", 30)
+                                stringResource(if (paused) R.string.controls_play else R.string.controls_pause), 30)
                         }
                         GlassButton(onNext, Modifier.size(48.dp)) {
-                            ControlIcon(R.drawable.ic_next, "Next channel")
+                            ControlIcon(R.drawable.ic_next, stringResource(R.string.controls_next))
                         }
                     }
-                    // Grouped pill: its own translucent backing, with transparent buttons inside.
+                    // Audio and subtitles at the left, each its own button; 48dp, the smallest size that is comfortable
+                    // to land on with a remote.
                     Row(
-                        Modifier.align(Alignment.CenterEnd)
-                            .background(GlassFill, RoundedCornerShape(50))
-                            .background(GlassShine, RoundedCornerShape(50))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        Modifier.align(Alignment.CenterStart),
+                        horizontalArrangement = Arrangement.spacedBy(Space.M),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        GlassButton(onFavoriteClick, Modifier.size(40.dp), grouped = true) {
-                            ControlIcon(if (favorite) R.drawable.ic_heart_filled else R.drawable.ic_heart,
-                                if (favorite) "Remove from favourites" else "Add to favourites", 22)
+                        GlassButton(onSubtitlesClick, Modifier.size(48.dp)) {
+                            ControlIcon(R.drawable.ic_subtitles, stringResource(R.string.controls_subtitles), 22)
                         }
-                        GlassButton(onTracksClick, Modifier.size(40.dp), grouped = true) {
-                            ControlIcon(R.drawable.ic_subtitles, "Audio and subtitles", 22)
+                        GlassButton(onAudioClick, Modifier.size(48.dp)) {
+                            ControlIcon(R.drawable.ic_audio, stringResource(R.string.controls_audio), 22)
                         }
+                    }
+                    // Favourite at the right. It is red while the channel is a favourite, so the state can be seen at a glance.
+                    GlassButton(onFavoriteClick, Modifier.align(Alignment.CenterEnd).size(48.dp), active = favorite) {
+                        ControlIcon(
+                            if (favorite) R.drawable.ic_heart_filled else R.drawable.ic_heart,
+                            stringResource(if (favorite) R.string.controls_unfavourite else R.string.controls_favourite),
+                            22,
+                        )
                     }
                 }
             }
@@ -225,22 +252,29 @@ internal val GlassEdge = Brush.verticalGradient(
     listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.05f)))
 internal val SelectedContent = Surface1
 
-/** Translucent with a top shine at rest; solid white with dark content when selected. */
+/**
+ * Translucent with a top shine at rest; solid white with dark content when selected. An [active] button (the
+ * favourite button while the channel is a favourite) is red at rest and keeps a red icon when selected.
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun GlassButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    grouped: Boolean = false,
+    active: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(50)
     // Focus colours: at 0.5x a 50 ms tween is two frames of a half-lit colour, a flicker; they snap instead.
     val fill by animateColorAsState(
-        if (focused) Color.White else if (grouped) Color.Transparent else GlassFill, motionTween(100), label = "fill")
+        if (focused) Color.White else if (active) Destructive else GlassFill, motionTween(100), label = "fill")
     val tint by animateColorAsState(
-        if (focused) SelectedContent else Color.White, motionTween(100), label = "tint")
+        when {
+            focused && active -> Destructive
+            focused -> SelectedContent
+            else -> Color.White
+        }, motionTween(100), label = "tint")
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
@@ -253,14 +287,14 @@ internal fun GlassButton(
             focusedContentColor = Color.White,
         ),
         border = ClickableSurfaceDefaults.border(
-            border = if (grouped) Border.None else Border(BorderStroke(1.dp, GlassEdge), shape = shape),
+            border = Border(BorderStroke(1.dp, GlassEdge), shape = shape),
             focusedBorder = Border.None,
         ),
         modifier = modifier.onFocusChanged { focused = it.isFocused },
     ) {
         Box(
             Modifier.fillMaxSize().background(fill).then(
-                if (!focused && !grouped) Modifier.background(GlassShine) else Modifier),
+                if (!focused && !active) Modifier.background(GlassShine) else Modifier),
             contentAlignment = Alignment.Center,
         ) { CompositionLocalProvider(LocalContentColor provides tint, content = content) }
     }
@@ -351,7 +385,7 @@ private fun TimeRow(progress: PlaybackProgress, scrub: () -> Long?, onGoLive: ()
         if (progress.live) {
             LiveChip(atLive = atLive, onClick = if (canSeek) onGoLive else null)
         } else if (duration > 0) {
-            Text(formatTime(duration), color = Color(0xFFCCCCCC), fontSize = TextSize.Body)
+            Text(formatTime(duration), color = TextSecondary, fontSize = TextSize.Body)
         }
     }
 }
@@ -404,9 +438,9 @@ private fun SeekBar(
         val top = cy - h / 2f
         val corner = CornerRadius(h / 2f, h / 2f)
 
-        drawRoundRect(Color(0x40FFFFFF), Offset(0f, top), Size(size.width, h), corner)
+        drawRoundRect(SeekTrack, Offset(0f, top), Size(size.width, h), corner)
         if (buffered > 0f) {
-            drawRoundRect(Color(0x66FFFFFF), Offset(0f, top), Size(size.width * buffered, h), corner)
+            drawRoundRect(SeekBuffered, Offset(0f, top), Size(size.width * buffered, h), corner)
         }
         if (played > 0f) {
             drawRoundRect(Color.White, Offset(0f, top), Size(size.width * played, h), corner)
@@ -423,15 +457,15 @@ private fun SeekBar(
 @Composable
 private fun LiveChip(atLive: Boolean, onClick: (() -> Unit)?) {
     val shape = RoundedCornerShape(50)
-    val dot = if (atLive) Color(0xFFE53935) else Color(0xFF9E9E9E)
+    val dot = if (atLive) LiveColor else LiveBehind
     val content: @Composable () -> Unit = {
         Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            Modifier.padding(horizontal = Space.L, vertical = Space.S),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(8.dp).background(dot, RoundedCornerShape(50)))
-            Spacer(Modifier.width(8.dp))
-            Text("Live", fontSize = TextSize.Label, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(Space.S))
+            Text(stringResource(R.string.controls_live), fontSize = TextSize.Label, fontWeight = FontWeight.Bold)
         }
     }
     if (onClick == null) {

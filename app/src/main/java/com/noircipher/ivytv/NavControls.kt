@@ -129,42 +129,34 @@ internal fun TopBar(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(60_000L - now % 60_000L)
-        }
-    }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val fmt = remember {
-        SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(ctx)) "HH:mm" else "hh:mm a", Locale.getDefault())
-    }
+    val searchLabel = androidx.compose.ui.res.stringResource(R.string.top_search)
+    val voiceLabel = androidx.compose.ui.res.stringResource(R.string.top_voice_search)
+    val settingsLabel = androidx.compose.ui.res.stringResource(R.string.top_settings)
 
     Row(
         modifier.fillMaxWidth().padding(horizontal = SAFE_H, vertical = SearchBarSpec.VerticalMargin)
             .height(SearchBarSpec.Height),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.M),
     ) {
         androidx.compose.foundation.Image(
             androidx.compose.ui.res.painterResource(R.drawable.ivytv_logo),
-            contentDescription = "Ivy TV",
+            contentDescription = androidx.compose.ui.res.stringResource(R.string.app_name),
             modifier = Modifier.height(48.dp),
         )
-        Box(Modifier.width(1.dp).height(24.dp).background(Color(0x55FFFFFF)))
-        TopButton("Search", { onSearch(false) }) { Icon(Icons.Default.Search, "Search") }
-        TopButton("Voice search", { onSearch(true) }) {
-            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_mic), "Voice search")
+        Box(Modifier.width(1.dp).height(24.dp).background(DividerFaint))
+        TopButton(searchLabel, { onSearch(false) }) { Icon(Icons.Default.Search, searchLabel) }
+        TopButton(voiceLabel, { onSearch(true) }) {
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_mic), voiceLabel)
         }
         Spacer(Modifier.weight(1f))
-        TopButton("Settings", onSettings) {
+        TopButton(settingsLabel, onSettings) {
             Icon(Icons.Default.Settings, null)
-            Spacer(Modifier.width(8.dp))
-            androidx.tv.material3.Text("Settings")
+            Spacer(Modifier.width(Space.S))
+            androidx.tv.material3.Text(settingsLabel)
         }
-        Text(fmt.format(Date(now)), fontSize = 18.sp, color = Color.White)
-    }
+        ClockText()
+        }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -183,7 +175,7 @@ internal fun TopButton(label: String, onClick: () -> Unit, content: @Composable 
         ),
         modifier = Modifier.height(40.dp),
     ) {
-        Row(Modifier.fillMaxHeight().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxHeight().padding(horizontal = Space.M), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.runtime.CompositionLocalProvider(
                 androidx.compose.material3.LocalContentColor provides androidx.tv.material3.LocalContentColor.current
             ) { content() }
@@ -219,7 +211,7 @@ internal fun PillTile(
         onLongClick = onLongClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = pillColors(CardColor, if (isSelected) Color.White else Color(0xFFDDDDDD)),
+        colors = pillColors(CardColor, if (isSelected) Color.White else TextPill),
         border = focusRingBorder(shape),
         modifier = Modifier
             .height(36.dp)
@@ -227,15 +219,15 @@ internal fun PillTile(
             .then(modifier),
     ) {
         Row(
-            Modifier.fillMaxHeight().padding(horizontal = 14.dp),
+            Modifier.fillMaxHeight().padding(horizontal = Space.L),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (leadingIcon != null) {
                 Icon(leadingIcon, contentDescription = null, tint = androidx.tv.material3.LocalContentColor.current, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(Space.S))
             } else if (isSelected) {
                 Box(Modifier.size(6.dp).background(androidx.tv.material3.LocalContentColor.current, RoundedCornerShape(50)))
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(Space.S))
             }
             Text(
                 label,

@@ -122,7 +122,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-/** What the viewer has done to the apps row. Apps taken off stay in it, dimmed, so they can be put back. */
+/** What the viewer has done to the apps row. Apps taken off the rail leave it; an "Add apps" tile at the end brings them back. */
 @androidx.compose.runtime.Stable
 internal class AppRailState(private val prefs: android.content.SharedPreferences) {
     var hidden by mutableStateOf(prefs.getStringSet(Keys.APPS_HIDDEN, emptySet()).orEmpty().toSet())
@@ -133,15 +133,23 @@ internal class AppRailState(private val prefs: android.content.SharedPreferences
         private set
     var menu by mutableStateOf<AppMenu?>(null)
 
+    /** True while the list of apps taken off the rail is open, to put one back. */
+    var picking by mutableStateOf(false)
+
     /** The app being moved with the remote, if any. */
     var moving by mutableStateOf<String?>(null)
-
     fun visible(apps: List<AppEntry>): List<AppEntry> = arranged(
         apps.filter { it.packageName !in hidden && it.packageName !in disabled }, order
     ) { it.packageName }
 
     fun removed(apps: List<AppEntry>): List<AppEntry> =
         apps.filter { it.packageName in hidden && it.packageName !in disabled }
+
+    /** Puts an app back on the rail. */
+    fun add(packageName: String) {
+        hidden = hidden - packageName
+        save()
+    }
 
     fun move(shown: List<AppEntry>, by: Int) {
         val app = moving ?: return
@@ -153,12 +161,16 @@ internal class AppRailState(private val prefs: android.content.SharedPreferences
         prefs.edit().putStringSet(Keys.APPS_HIDDEN, hidden).putStringSet(Keys.APPS_DISABLED, disabled).apply()
     }
 
-    fun options(open: AppMenu, ctx: android.content.Context, shown: List<AppEntry>): List<Pair<String, () -> Unit>> {
+    /**
+     * The long-press menu of an app: the everyday actions first, then App info, then a rule, then the
+     * destructive ones in red. Actions that change something far from the menu say so in a notice.
+     */
+    fun options(open: AppMenu, ctx: android.content.Context, shown: List<AppEntry>): List<MenuOption> {
         val app = open.app
-        val options = mutableListOf<Pair<String, () -> Unit>>()
+        val options = mutableListOf<MenuOption>()
         if (!open.hidden && !open.disabled) {
-            options += "Move" to { menu = null; moving = app.packageName }
-            options += "Move to front" to {
+            options += MenuOption(ctx.getString(R.string.app_move)) { menu = null; moving = app.packageName }
+            options += MenuOption(ctx.getString(R.string.app_move_to_front)) {
                 moving = app.packageName
                 move(shown, -shown.size)
                 moving = null
@@ -166,35 +178,41 @@ internal class AppRailState(private val prefs: android.content.SharedPreferences
             }
         }
         if (open.disabled) {
-            options += "Enable" to {
+            options += MenuOption(ctx.getString(R.string.app_enable)) {
                 if (app.enable(ctx)) {
                     disabled = disabled - app.packageName
                     save()
-                } else {
-                    app.openInfo(ctx)
-                }
+                    Notices.show(ctx.getString(R.string.notice_app_enabled, app.label))
+                } else app.openInfo(ctx)
                 menu = null
             }
         }
         if (open.hidden) {
-            options += "Add to rail" to { hidden = hidden - app.packageName; save(); menu = null }
+            options += MenuOption(ctx.getString(R.string.app_add_to_rail)) { add(app.packageName); menu = null }
         } else {
-            options += "Remove from rail" to { hidden = hidden + app.packageName; save(); menu = null }
-        }
-        options += "Force stop" to { forceStop(ctx, app.packageName); menu = null }
-        if (!open.disabled) {
-            options += "Disable" to {
-                if (app.disable(ctx)) {
-                    disabled = disabled + app.packageName
-                    save()
-                } else {
-                    app.openInfo(ctx)
-                }
+            options += MenuOption(ctx.getString(R.string.app_remove_from_rail)) {
+                hidden = hidden + app.packageName
+                save()
                 menu = null
             }
         }
-        options += "Uninstall" to { app.uninstall(ctx); menu = null }
-        options += "App info" to { app.openInfo(ctx); menu = null }
+        options += MenuOption(ctx.getString(R.string.app_info)) { app.openInfo(ctx); menu = null }
+        options += MenuOption(ctx.getString(R.string.app_force_stop), destructive = true) {
+            forceStop(ctx, app.packageName)
+            Notices.show(ctx.getString(R.string.notice_app_stopped, app.label))
+            menu = null
+        }
+        if (!open.disabled) {
+            options += MenuOption(ctx.getString(R.string.app_disable), destructive = true) {
+                if (app.disable(ctx)) {
+                    disabled = disabled + app.packageName
+                    save()
+                    Notices.show(ctx.getString(R.string.notice_app_disabled, app.label))
+                } else app.openInfo(ctx)
+                menu = null
+            }
+        }
+        options += MenuOption(ctx.getString(R.string.app_uninstall), destructive = true) { app.uninstall(ctx); menu = null }
         return options
     }
 }
@@ -211,6 +229,8 @@ internal fun AppsRail(
     bounce: EdgeBounce,
     focused: IntArray,
     settingsFocus: FocusRequester,
+    /** The "Add apps" tile at the end of the row, to put an app back after the list of them closes. */
+    addAppsFocus: FocusRequester,
     keys: Modifier,
     onPaneFocus: () -> Unit,
     onOpenApp: (AppEntry) -> Unit,
@@ -219,7 +239,13 @@ internal fun AppsRail(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val moveFocus = remember { FocusRequester() }
     val finishing = remember { BooleanArray(1) }
-    val total = 1 + visible.size + removed.size + extra.size
+    // Item numbers in the row: the settings tile, the apps, then the "Add apps" tile when there are any to add,
+    // then the apps that are switched off.
+    val addTile = 1 + visible.size
+    val addAppsTile = removed.isNotEmpty()
+    val total = addTile + (if (addAppsTile) 1 else 0) + extra.size
+    val addAppsLabel = androidx.compose.ui.res.stringResource(R.string.apps_add)
+    val disabledLabel = androidx.compose.ui.res.stringResource(R.string.apps_disabled)
 
     // Keeps the card being moved on screen and focused.
     LaunchedEffect(rail.moving, rail.order) {
@@ -263,7 +289,8 @@ internal fun AppsRail(
             },
     ) {
         Text(
-            if (rail.moving != null) "Apps: move with left and right, then press OK" else "Apps",
+            if (rail.moving != null) androidx.compose.ui.res.stringResource(R.string.apps_moving_hint)
+            else androidx.compose.ui.res.stringResource(R.string.apps_title),
             fontSize = TextSize.Title,
             fontWeight = FontWeight.Medium,
             color = Color.White,
@@ -271,8 +298,8 @@ internal fun AppsRail(
         )
         LazyRow(
             state = listState,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(start = SAFE_H, end = SAFE_H, top = 6.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.M),
+            contentPadding = PaddingValues(start = SAFE_H, end = SAFE_H, top = Space.S, bottom = Space.S),
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer { translationX = bounce.offset.value * density }
@@ -295,27 +322,32 @@ internal fun AppsRail(
                     onLongClick = { rail.menu = AppMenu(app, hidden = false, disabled = false) },
                     modifier = Modifier
                         .then(if (rail.moving == app.packageName) Modifier.focusRequester(moveFocus) else Modifier)
-                        .then(edgeLock(first = false, last = index == visible.lastIndex && removed.isEmpty() && extra.isEmpty())),
+                        .then(edgeLock(first = false, last = index == visible.lastIndex && !addAppsTile && extra.isEmpty())),
                 )
             }
-            itemsIndexed(removed, key = { _, app -> app.packageName }) { index, app ->
-                AppTile(
-                    app = app,
-                    onClick = { onOpenApp(app) },
-                    onFocused = { focused[0] = 1 + visible.size + index },
-                    onLongClick = { rail.menu = AppMenu(app, hidden = true, disabled = false) },
-                    dimmed = true,
-                    modifier = Modifier.then(edgeLock(first = false, last = index == removed.lastIndex && extra.isEmpty())),
-                )
+            // Apps taken off the rail are not shown here; this tile lists them, to put one back.
+            if (addAppsTile) {
+                item(key = "__add_apps__") {
+                    IconTile(
+                        icon = Icons.Default.Add,
+                        label = addAppsLabel,
+                        onClick = { rail.picking = true },
+                        onFocused = { focused[0] = addTile },
+                        modifier = Modifier
+                            .focusRequester(addAppsFocus)
+                            .then(edgeLock(first = false, last = extra.isEmpty())),
+                    )
+                }
             }
             itemsIndexed(extra, key = { _, app -> app.packageName }) { index, app ->
                 AppTile(
                     app = app,
                     // A disabled app cannot be started; App info is where it is turned back on.
                     onClick = { app.openInfo(ctx) },
-                    onFocused = { focused[0] = 1 + visible.size + removed.size + index },
+                    onFocused = { focused[0] = addTile + (if (addAppsTile) 1 else 0) + index },
                     onLongClick = { rail.menu = AppMenu(app, hidden = app.packageName in rail.hidden, disabled = true) },
                     dimmed = true,
+                    caption = disabledLabel,
                     modifier = Modifier.then(edgeLock(first = false, last = index == extra.lastIndex)),
                 )
             }

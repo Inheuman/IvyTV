@@ -32,7 +32,7 @@ class VoiceSearch(private val ctx: Context, private val onText: (String) -> Unit
     fun toggle() {
         when {
             listening -> stop()
-            !SpeechRecognizer.isRecognitionAvailable(ctx) -> status = "Voice search isn't available on this TV"
+            !SpeechRecognizer.isRecognitionAvailable(ctx) -> status = ctx.getString(R.string.voice_unavailable)
             ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
                 askPermission()
             else -> start()
@@ -40,7 +40,7 @@ class VoiceSearch(private val ctx: Context, private val onText: (String) -> Unit
     }
 
     fun permissionResult(granted: Boolean) {
-        if (granted) start() else status = "Allow the microphone for Ivy TV to use voice search"
+        if (granted) start() else status = ctx.getString(R.string.voice_allow_microphone)
     }
 
     private fun start() {
@@ -53,10 +53,10 @@ class VoiceSearch(private val ctx: Context, private val onText: (String) -> Unit
                     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             )
             listening = true
-            status = "Listening\u2026"
+            status = ctx.getString(R.string.search_listening)
         } catch (_: Exception) {
             listening = false
-            status = "Voice search couldn't start"
+            status = ctx.getString(R.string.voice_could_not_start)
         }
     }
 
@@ -84,15 +84,15 @@ class VoiceSearch(private val ctx: Context, private val onText: (String) -> Unit
 
         override fun onResults(results: Bundle?) {
             listening = false
-            status = if (deliver(results)) null else "Didn't catch that"
+            status = if (deliver(results)) null else ctx.getString(R.string.voice_didnt_catch)
         }
 
         override fun onError(error: Int) {
             listening = false
             status = when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that"
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "The microphone is not allowed"
-                else -> "Voice search failed (error $error)"
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> ctx.getString(R.string.voice_didnt_catch)
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> ctx.getString(R.string.voice_mic_not_allowed)
+                else -> ctx.getString(R.string.voice_failed, error)
             }
         }
 

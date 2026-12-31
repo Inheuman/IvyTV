@@ -44,4 +44,10 @@ class UserLibrary(private val prefs: SharedPreferences) {
         searchPicks = emptyList()
         prefs.edit().remove(Keys.RECENT_SEARCHES).apply()
     }
+
+    /** Forgets every watched channel: the "Recent" row and category empty out. */
+    fun clearRecent() {
+        recent = emptyList()
+        prefs.edit().remove(Keys.RECENT).apply()
+    }
 }

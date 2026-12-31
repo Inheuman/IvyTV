@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -42,6 +43,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -63,6 +65,7 @@ fun PlayerScreen(
     startInNav: Boolean = false,
     onStarted: () -> Unit = {},
     loadError: String? = null,
+    loadErrorDetail: String? = null,
     loadInProgress: Boolean = false,
     onRetryLoad: () -> Unit = {},
 ) {
@@ -86,7 +89,10 @@ fun PlayerScreen(
     val searchQuery = rememberSaveable { mutableStateOf("") }
     val search = remember { SearchState(searchQuery) }
     var confirmRemove by remember { mutableStateOf<Int?>(null) }
-    var tracksOpen by remember { mutableStateOf(false) }
+    // The track picker that is open, by track type (audio or subtitles); null when none is.
+    var trackType by remember { mutableStateOf<Int?>(null) }
+    // The channel just tuned to, for the banner that names it while the controls are down.
+    var zapBannerUrl by remember { mutableStateOf<String?>(null) }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var lastInteractionTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -125,25 +131,10 @@ fun PlayerScreen(
         if (!plus || !prefs.homeOverrideUsed) return@LaunchedEffect
         delay(5_000) // give the service time to start after a boot
         homeWarning = when {
-            !homeOverrideEnabled(ctx) -> "The TV has switched off Ivy TV's Home button override."
-            !HomeSignal.connected ->
-                "Ivy TV's Home button override is on but not running. Turn it off and on again."
+            !homeOverrideEnabled(ctx) -> ctx.getString(R.string.home_warning_off)
+            !HomeSignal.connected -> ctx.getString(R.string.home_warning_not_running)
             else -> null
         }
-    }
-    homeWarning?.let { message ->
-        HomeServiceWarning(
-            message,
-            onFix = {
-                homeWarning = null
-                runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            },
-            onDismiss = { homeWarning = null },
-            onStopAsking = {
-                homeWarning = null
-                prefs.homeOverrideUsed = false
-            },
-        )
     }
 
     LaunchedEffect(Unit) {
@@ -183,10 +174,7 @@ fun PlayerScreen(
     // Key presses only reach the handler below if something in this screen has focus. While no overlay is
     // open and the controls are hidden, nothing else does, so the screen keeps one focus target of its own.
     val root = remember { FocusRequester() }
-    val overlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen || tracksOpen
-    LaunchedEffect(overlayOpen, controlsVisible) {
-        if (!overlayOpen && !controlsVisible) root.requestWhenReady()
-    }
+    val overlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen || trackType != null || homeWarning != null
     val showControls = controlsVisible && !overlayOpen
 
     LaunchedEffect(currentChannel) {
@@ -202,14 +190,38 @@ fun PlayerScreen(
         }
     }
 
+    // Every channel change is remembered, and named for a moment by the banner (see ZapBanner).
     LaunchedEffect(currentUrl) {
         val url = currentUrl ?: return@LaunchedEffect
         library.watched(url)
+        zapBannerUrl = url
+    }
+    LaunchedEffect(zapBannerUrl) {
+        if (zapBannerUrl != null) {
+            delay(ZAP_BANNER_MS)
+            zapBannerUrl = null
+        }
     }
 
     val (player, retries) = rememberAppPlayer()
     val playerUi = rememberPlayerUiState(player, active = showControls)
     val progress = rememberPlaybackProgress(player, active = showControls)
+
+    // A failed stream is not announced at once: a short drop and its first retry stay quiet, and only a failure
+    // that lasts brings the banner with its ways out.
+    val failing = playerUi.error != null
+    var errorBannerUp by remember { mutableStateOf(false) }
+    LaunchedEffect(failing, currentChannel) {
+        if (failing) {
+            delay(ERROR_BANNER_DELAY_MS)
+            errorBannerUp = true
+        } else errorBannerUp = false
+    }
+
+    LaunchedEffect(overlayOpen, controlsVisible, errorBannerUp) {
+        if (!overlayOpen && !controlsVisible && !errorBannerUp) root.requestWhenReady()
+    }
+
 
     // One place for every way of pausing/resuming (OK, the remote's play/pause key, the on-screen button).
     fun setPlaying(play: Boolean) {
@@ -330,6 +342,8 @@ fun PlayerScreen(
 
     BackHandler(enabled = true) {
         when {
+            trackType != null -> trackType = null
+            homeWarning != null -> homeWarning = null
             exitConfirmOpen -> {
                 exitConfirmOpen = false
                 navStartOnExit = true
@@ -347,8 +361,12 @@ fun PlayerScreen(
         }
     }
 
-    // OK was consumed on key-down while the controls were hidden; its key-up must not reach anything either.
+    // OK was consumed on the bare player; its key-up must not reach anything either.
     val okSwallowed = remember { BooleanArray(1) }
+    // OK has gone down on the bare player and is waiting to be settled on its release.
+    val okArmed = remember { BooleanArray(1) }
+    // OK was held until it opened the channel list; it is ignored until it is let go.
+    val okLong = remember { BooleanArray(1) }
     // True while the screen's own focus target (not a control in the overlay) has focus, e.g. in the quarter
     // second after the controls appear and before the play button has taken focus.
     val rootFocused = remember { BooleanArray(1) }
@@ -383,27 +401,58 @@ fun PlayerScreen(
                             kc == KeyEvent.KEYCODE_ENTER ||
                             kc == KeyEvent.KEYCODE_NUMPAD_ENTER
 
+                    // OK on the bare player is settled on its release: a press plays or pauses, a hold opens the
+                    // channel list. Until then nothing below may see the key, whichever opened.
+                    if (okLong[0] && isOk) {
+                        if (event.type == KeyEventType.KeyUp) okLong[0] = false
+                        return@onPreviewKeyEvent true
+                    }
                     if (event.type == KeyEventType.KeyUp && isOk && okSwallowed[0]) {
                         okSwallowed[0] = false
+                        if (okArmed[0]) {
+                            okArmed[0] = false
+                            togglePlayback()
+                        }
                         return@onPreviewKeyEvent true
                     }
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
-                    val anyOverlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen
+                    val anyOverlayOpen = navOpen || settingsOpen || searchModeOpen || exitConfirmOpen || trackType != null ||
+                        homeWarning != null
                     if (anyOverlayOpen) return@onPreviewKeyEvent false
 
-                    // Controls hidden: OK pauses/resumes straight away. This is decided here, ahead of whatever
-                    // still holds focus below (e.g. an overlay button while it fades out), so a stale
-                    // focus can never turn OK into a button press.
-                    if (isOk && (!controlsVisible || rootFocused[0])) {
-                        if (event.nativeKeyEvent.repeatCount == 0) togglePlayback()
-                        okSwallowed[0] = true
+                    // Controls hidden: a press of OK pauses or resumes; holding it opens the channel list. This is
+                    // decided here, ahead of whatever still holds focus below (e.g. an overlay button while it fades
+                    // out), so a stale focus can never turn OK into a button press. The error banner is the exception:
+                    // its buttons must receive OK.
+                    if (isOk && !errorBannerUp && (!controlsVisible || rootFocused[0])) {
+                        if (event.nativeKeyEvent.repeatCount == 0) {
+                            okSwallowed[0] = true
+                            okArmed[0] = true
+                        } else if (okArmed[0]) {
+                            // Still held past the TV's long-press time.
+                            okArmed[0] = false
+                            okLong[0] = true
+                            navOpen = true
+                        }
                         return@onPreviewKeyEvent true
                     }
 
-                    val isRevealKey = kc == KeyEvent.KEYCODE_DPAD_UP ||
-                            kc == KeyEvent.KEYCODE_DPAD_DOWN ||
-                            kc == KeyEvent.KEYCODE_DPAD_LEFT ||
+                    // The channel keys, and Up/Down while the controls are down: the next or the previous channel,
+                    // named by the banner. Holding the key steps through the channels.
+                    val step = when {
+                        kc == KeyEvent.KEYCODE_CHANNEL_UP -> 1
+                        kc == KeyEvent.KEYCODE_CHANNEL_DOWN -> -1
+                        !controlsVisible && kc == KeyEvent.KEYCODE_DPAD_DOWN -> 1
+                        !controlsVisible && kc == KeyEvent.KEYCODE_DPAD_UP -> -1
+                        else -> 0
+                    }
+                    if (step != 0) {
+                        if (event.nativeKeyEvent.repeatCount == 0) zap(step)
+                        return@onPreviewKeyEvent true
+                    }
+
+                    val isRevealKey = kc == KeyEvent.KEYCODE_DPAD_LEFT ||
                             kc == KeyEvent.KEYCODE_DPAD_RIGHT
 
                     if (!controlsVisible && isRevealKey) {
@@ -427,7 +476,16 @@ fun PlayerScreen(
         ) {
             VideoSurface(exo = player, visible = !videoHidden)
 
-            BufferingOverlay(visible = playerUi.buffering)
+            // A still picture while the app reconnects: the activity indicator stays up, so the screen isn't simply frozen.
+            BufferingOverlay(visible = playerUi.buffering || (failing && playerUi.playWhenReady && !errorBannerUp))
+
+            AnimatedVisibility(
+                visible = zapBannerUrl != null && !showControls && !errorBannerUp,
+                enter = fadeIn(tween(200, easing = LinearEasing)),
+                exit = fadeOut(motionTween(150)),
+            ) {
+                currentChannel?.let { ZapBanner(it) }
+            }
 
             PlayerControlsOverlay(
                 visible = showControls,
@@ -435,6 +493,7 @@ fun PlayerScreen(
                 progress = progress,
                 channelName = currentChannel?.name.orEmpty(),
                 channelGroup = currentChannel?.group.orEmpty(),
+                channelLogo = currentChannel?.logo,
                 favorite = currentChannel?.url in favs,
                 onPrevious = { zap(-1) },
                 onNext = { zap(1) },
@@ -443,9 +502,13 @@ fun PlayerScreen(
                     lastInteractionTime = System.currentTimeMillis()
                 },
                 onPlayPauseClick = { togglePlayback() },
-                onTracksClick = {
+                onSubtitlesClick = {
                     controlsVisible = false
-                    tracksOpen = true
+                    trackType = C.TRACK_TYPE_TEXT
+                },
+                onAudioClick = {
+                    controlsVisible = false
+                    trackType = C.TRACK_TYPE_AUDIO
                 },
                 onSeekTo = { ms ->
                     player.seekTo(ms)
@@ -457,9 +520,23 @@ fun PlayerScreen(
                     lastInteractionTime = System.currentTimeMillis()
                 },
             )
+
+            // A channel that stays failed: the reason and three ways out, in place of the controls.
+            if (errorBannerUp && failing && !overlayOpen && !controlsVisible && playerUi.playWhenReady) {
+                PlaybackErrorBanner(
+                    detail = playerUi.error.orEmpty(),
+                    onRetry = {
+                        retries[0] = 0
+                        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                        player.play()
+                    },
+                    onNext = { zap(1) },
+                    onList = { navOpen = true },
+                )
+            }
         }
 
-        if (tracksOpen) TrackPicker(player, onClose = { tracksOpen = false })
+        trackType?.let { type -> TrackPicker(player, type, onClose = { trackType = null }) }
 
         // Stays composed for the duration of the exit animation; TvNavigationUi animates its own children.
         AnimatedVisibility(
@@ -477,6 +554,7 @@ fun PlayerScreen(
                 showExit = !plus,
                 prefs = prefs,
                 loadError = loadError,
+                loadErrorDetail = loadErrorDetail,
                 loadInProgress = loadInProgress,
                 onRetryLoad = onRetryLoad,
                 pinnedGroups = pinnedGroups,
@@ -540,6 +618,10 @@ fun PlayerScreen(
                 playlists = playlists,
                 active = plIndex,
                 plus = plus,
+                channelCount = channels.size,
+                hiddenGroups = hiddenGroups,
+                onUnhide = { g -> saveCategories(pinned, hidden - g) },
+                onClearRecent = { library.clearRecent() },
                 onTogglePlus = {
                     plus = it
                     prefs.launcherMode = it
@@ -637,5 +719,24 @@ fun PlayerScreen(
                 onConfirm = onExitApp
             )
         }
+
+        // Drawn after the navigation and the other screens, so it is in front of them and Back reaches it first.
+        homeWarning?.let { message ->
+            HomeServiceWarning(
+                message,
+                onFix = {
+                    homeWarning = null
+                    runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                },
+                onDismiss = { homeWarning = null },
+                onStopAsking = {
+                    homeWarning = null
+                    prefs.homeOverrideUsed = false
+                },
+            )
+        }
+
+        // Short messages (favourites, app actions) above the browser's hint line.
+        NoticeHost(Modifier.align(Alignment.BottomCenter).padding(bottom = 56.dp))
     }
 }

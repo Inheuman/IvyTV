@@ -193,12 +193,12 @@ internal const val PANE_COUNT = 5
 
 internal const val MAX_RECENTS = 10
 
-internal val PANE_GAP = 12.dp // plus 6dp padding in each row = 24dp between rows
+internal val PANE_GAP = 8.dp // plus 8dp padding in each row = 24dp between rows
 
 internal val RAIL_END_FADE = 48.dp
 
 /** How much of the next pane shows below the last fully visible one. */
-internal val PANE_PEEK = 30.dp
+internal val PANE_PEEK = 32.dp
 
 /** Panes that have slid up past the top edge fade out over this distance instead of being cut off hard. */
 internal val PANE_TOP_FADE = 44.dp

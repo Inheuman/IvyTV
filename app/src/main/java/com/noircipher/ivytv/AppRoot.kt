@@ -1,6 +1,5 @@
 package com.noircipher.ivytv
 
-import android.widget.Toast
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -55,7 +54,10 @@ import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -82,6 +84,10 @@ fun App(deepLink: String? = null) {
     var editIndex by remember { mutableStateOf<Int?>(null) }
     var channels by remember { mutableStateOf<ChannelTable?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // The technical reason behind [error], shown small under it for anyone who wants it.
+    var errorDetail by remember { mutableStateOf<String?>(null) }
+    // Removing the playlist from the status screen asks first, as it does in Settings.
+    var askRemove by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var reload by remember { mutableIntStateOf(0) }
     val activePl = playlists.getOrNull(active)
@@ -150,14 +156,11 @@ fun App(deepLink: String? = null) {
         commit(l, if (active > i) active - 1 else if (active == i) 0 else active)
     }
 
-    fun editPlaylist(i: Int, newName: String, newUrl: String) {
-        val old = playlists.getOrNull(i) ?: return
+    fun editPlaylist(i: Int, newName: String, newUrl: String): Boolean {
+        val old = playlists.getOrNull(i) ?: return false
         val link = newUrl.trim()
-        // Two playlists with one link would crash the lists, so the edit is refused.
-        if (duplicatePlaylist(playlists, link, except = i) >= 0) {
-            Toast.makeText(ctx, "That link is already used by another playlist", Toast.LENGTH_LONG).show()
-            return
-        }
+        // Two playlists with one link would crash the lists, so the edit is refused. The screen says why.
+        if (duplicatePlaylist(playlists, link, except = i) >= 0) return false
         if (link != old.url && playlists.count { it.url == old.url } == 1) {
             movePlaylistSettings(prefs, playlistId(old.url), playlistId(link))
             moveCategorySets(prefs, old.url, link)
@@ -165,7 +168,8 @@ fun App(deepLink: String? = null) {
             retire(cache.remove(old.url))
         }
         commit(playlists.toMutableList().also { it[i] = Playlist(newName.ifBlank { old.name }, link) }, active)
-    }
+        return true
+        }
 
     suspend fun refreshActive(): Boolean {
         val link = activePl?.url ?: return false
@@ -185,12 +189,15 @@ fun App(deepLink: String? = null) {
     LaunchedEffect(activePl?.url, reload) {
         val link = activePl?.url ?: run { channels = null; return@LaunchedEffect }
         error = null
+        errorDetail = null
         cache[link]?.let { channels = it; return@LaunchedEffect }
         loading = true
         try {
             val table = loadChannels(ctx, prefs, link, force = reload > 0)
             if (table.size == 0) {
-                error = "No channels found in this playlist"
+                // A link that leads to something with no channels in it is usually a web page, not a playlist.
+                error = ctx.getString(R.string.error_not_a_playlist)
+                errorDetail = null
                 table.close()
             } else {
                 keep(link, table)
@@ -198,7 +205,10 @@ fun App(deepLink: String? = null) {
                 bootNavPending = false
             }
         } catch (e: Exception) {
-            error = certificateMessage(e) ?: e.message ?: "Couldn't load the playlist"
+            // What went wrong in words the viewer can act on; the raw reason sits under it.
+            val (headline, detail) = playlistError(ctx, e)
+            error = headline
+            errorDetail = detail
         }
         loading = false
     }
@@ -261,10 +271,13 @@ fun App(deepLink: String? = null) {
             val p = playlists[i]
             AddPlaylistScreen(
                 canCancel = true, onCancel = { editIndex = null },
-                title = "Edit playlist", initialName = p.name, initialUrl = p.url, actionLabel = "Save"
+                title = stringResource(R.string.add_edit_title), initialName = p.name, initialUrl = p.url,
+                actionLabel = stringResource(R.string.add_save),
             ) { name, url ->
-                editPlaylist(i, name, url)
-                editIndex = null
+                // A refused link (already used by another playlist) keeps the screen up and says so.
+                val saved = editPlaylist(i, name, url)
+                if (saved) editIndex = null
+                saved
             }
         }
         adding || playlists.isEmpty() -> AddPlaylistScreen(
@@ -274,11 +287,27 @@ fun App(deepLink: String? = null) {
             // Two entries with the same link would look identical; open the one that exists instead.
             val existing = duplicatePlaylist(playlists, url)
             if (existing >= 0) commit(playlists, existing)
-            else commit(playlists + Playlist(name.ifBlank { "Playlist ${playlists.size + 1}" }, url.trim()), playlists.size)
+            else commit(
+                playlists + Playlist(name.ifBlank { ctx.getString(R.string.add_default_name, playlists.size + 1) }, url.trim()),
+                playlists.size,
+            )
             adding = false
-        }
+            true
+            }
         channelsForPlayer == null ->
-            StatusScreen(loading, error, { reload++ }, { adding = true }, { editIndex = active }, { remove(active) })
+            StatusScreen(
+                loading = loading,
+                playlistName = activePl?.name,
+                error = error,
+                errorDetail = errorDetail,
+                onRetry = { reload++ },
+                onAdd = { adding = true },
+                onEdit = { editIndex = active },
+                onAskRemove = { askRemove = true },
+                confirmRemove = askRemove,
+                onCancelRemove = { askRemove = false },
+                onConfirmRemove = { askRemove = false; remove(active) },
+            )
         else -> key(activePl!!.url) {
             PlayerScreen(
                 channels = channelsForPlayer,
@@ -289,6 +318,7 @@ fun App(deepLink: String? = null) {
                 startInNav = startInNav,
                 onStarted = { startInNav = false },
                 loadError = error,
+                loadErrorDetail = errorDetail,
                 loadInProgress = loading,
                 onRetryLoad = { reload++ },
                 onSelectPlaylist = { i -> commit(playlists, i) },
@@ -306,16 +336,33 @@ fun App(deepLink: String? = null) {
 @Composable
 fun AddPlaylistScreen(
     canCancel: Boolean, onCancel: () -> Unit,
-    title: String = "Add playlist", initialName: String = "", initialUrl: String = "",
-    actionLabel: String = "Add",
+    title: String = "", initialName: String = "", initialUrl: String = "",
+    actionLabel: String = "",
     defaultAction: (() -> Unit)? = null,
-    onAdd: (String, String) -> Unit
-) {
+    /** Returns false when the link is refused, which keeps this screen up so it can say why. */
+    onAdd: (String, String) -> Boolean
+    ) {
     var name by remember { mutableStateOf(initialName) }
     var url by remember { mutableStateOf(initialUrl) }
+    // What is wrong with the link, under the field, while something is.
+    var linkError by remember { mutableStateOf<String?>(null) }
     val nameFocus = remember { FocusRequester() }
     val urlFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val clipboard = LocalClipboardManager.current
+    val ctx = LocalContext.current
+    val addTitle = stringResource(R.string.add_title)
+    val invalidLink = stringResource(R.string.add_link_invalid)
+    val addAction = stringResource(R.string.add_action)
+    val namePlaceholder = stringResource(R.string.add_name_placeholder)
+
+    fun submit() {
+        val link = url.trim()
+        linkError = if (isPlaylistLink(link)) null else invalidLink
+        if (linkError != null) return
+        keyboard?.hide()
+        onAdd(name.trim(), link)
+    }
 
     BackHandler(enabled = canCancel) { onCancel() }
     LaunchedEffect(Unit) { nameFocus.requestWhenReady() }
@@ -328,7 +375,7 @@ fun AddPlaylistScreen(
         Row(
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 48.dp, vertical = 48.dp),
+                .padding(horizontal = Space.Page, vertical = Space.Page),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -339,7 +386,7 @@ fun AddPlaylistScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ivytv_logo),
-                    contentDescription = "IVY TV",
+                    contentDescription = stringResource(R.string.app_name),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -356,21 +403,21 @@ fun AddPlaylistScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(Corner.Large))
                         .background(Surface1)
-                        .padding(28.dp)
+                        .padding(Space.Xxl)
                 ) {
                     Text(
-                        text = title,
-                        fontSize = TextSize.Headline,
+                        text = if (title.isEmpty()) addTitle else title,
+                        fontSize = TextSize.DialogTitle,
                         fontWeight = FontWeight.Medium,
                         color = Color.White,
-                        modifier = Modifier.padding(bottom = 20.dp)
+                        modifier = Modifier.padding(bottom = Space.Row)
                     )
 
-                    FieldLabel("Name")
+                    FieldLabel(stringResource(R.string.add_name))
                     TvTextField(
                         value = name,
                         onValueChange = { name = it },
-                        placeholder = "For example: Home TV (optional)",
+                        placeholder = namePlaceholder,
                         focusRequester = nameFocus,
                         keyboard = keyboard,
                         imeAction = ImeAction.Next,
@@ -378,46 +425,57 @@ fun AddPlaylistScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(Space.L))
 
-                    FieldLabel("Playlist link")
+                    FieldLabel(stringResource(R.string.add_link))
                     TvTextField(
                         value = url,
-                        onValueChange = { url = it },
-                        placeholder = "https://...",
+                        // Typing starts the link again: an error under the field belongs to the link that was refused.
+                        onValueChange = { url = it; linkError = null },
+                        placeholder = "https://…",
                         focusRequester = urlFocus,
                         keyboard = keyboard,
                         imeAction = ImeAction.Done,
-                        onImeAction = {
-                            keyboard?.hide()
-                            if (url.isNotBlank()) onAdd(name.trim(), url.trim())
-                        },
+                        onImeAction = { submit() },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    linkError?.let {
+                        Spacer(Modifier.height(Space.S))
+                        Text(it, fontSize = TextSize.Label, color = Destructive, modifier = Modifier.padding(start = Space.Xs))
+                    }
 
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(Space.M))
+
+                    // A link is usually copied from somewhere; pasting it beats typing it with a remote.
+                    TvSecondaryButton(label = stringResource(R.string.add_paste)) {
+                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                        if (pasted.isNotEmpty()) {
+                            url = pasted
+                            linkError = null
+                        }
+                    }
+
+                    Spacer(Modifier.height(Space.M))
 
                     TvPrimaryButton(
-                        label = actionLabel,
-                        enabled = url.isNotBlank(),
-                        onClick = {
-                            keyboard?.hide()
-                            if (url.isNotBlank()) onAdd(name.trim(), url.trim())
-                        }
+                        label = if (actionLabel.isEmpty()) addAction else actionLabel,
+                        // Only a well-formed link can be added, so a bad one is never saved and found later.
+                        enabled = isPlaylistLink(url),
+                        onClick = { submit() }
                     )
 
                     val useDefault = defaultAction
                     if (useDefault != null) {
-                        Spacer(Modifier.height(10.dp))
-                        TvSecondaryButton(label = "Continue with default playlist") {
+                        Spacer(Modifier.height(Space.S))
+                        TvSecondaryButton(label = stringResource(R.string.add_use_default)) {
                             keyboard?.hide()
                             useDefault()
                         }
                     }
 
                     if (canCancel) {
-                        Spacer(Modifier.height(10.dp))
-                        TvSecondaryButton(label = "Cancel", onClick = {
+                        Spacer(Modifier.height(Space.S))
+                        TvSecondaryButton(label = stringResource(R.string.action_cancel), onClick = {
                             keyboard?.hide()
                             onCancel()
                         })
@@ -433,8 +491,8 @@ private fun FieldLabel(text: String) {
     Text(
         text = text,
         fontSize = TextSize.Label,
-        color = Color(0xFFBBBBBB),
-        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+        color = TextSecondary,
+        modifier = Modifier.padding(start = Space.Xs, bottom = Space.S)
     )
 }
 
@@ -451,17 +509,17 @@ private fun TvTextField(
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(Corner.Small)
-    val borderColor = if (focused) Color.White else Color(0x33FFFFFF)
+    val borderColor = if (focused) Color.White else OutlineFaint
 
     Box(
         modifier = modifier
             .clip(shape)
             .background(Surface2)
             .border(BorderStroke(2.dp, borderColor), shape)
-            .padding(horizontal = 14.dp, vertical = 14.dp)
+            .padding(horizontal = Space.L, vertical = Space.L)
     ) {
         if (value.isEmpty() && placeholder.isNotEmpty()) {
-            Text(placeholder, color = Color(0x99FFFFFF), fontSize = TextSize.Label)
+            Text(placeholder, color = TextDisabled, fontSize = TextSize.Label)
         }
         BasicTextField(
             value = value,
@@ -469,7 +527,8 @@ private fun TvTextField(
             singleLine = true,
             textStyle = TextStyle(color = Color.White, fontSize = TextSize.Label, fontFamily = Roboto),
             cursorBrush = SolidColor(Color.White),
-            keyboardOptions = KeyboardOptions(imeAction = imeAction),
+            // The URL layout of the TV keyboard: slashes, dots and colons to hand, no autocorrect.
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = imeAction, autoCorrect = false),
             keyboardActions = KeyboardActions(
                 onNext = { onImeAction() },
                 onDone = { onImeAction() }
@@ -497,10 +556,7 @@ private fun TvPrimaryButton(
         onClick = { if (enabled) onClick() },
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = pillColors(
-            if (enabled) Surface2 else Surface2,
-            if (enabled) Color.White else Color(0xFF777777),
-        ),
+        colors = pillColors(Surface2, if (enabled) Color.White else TextDisabled),
         border = focusRingBorder(shape),
         modifier = Modifier.fillMaxWidth().height(52.dp)
     ) {
@@ -518,7 +574,7 @@ private fun TvSecondaryButton(label: String, onClick: () -> Unit) {
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = pillColors(Color.Transparent, Color(0xFFBBBBBB)),
+        colors = pillColors(Color.Transparent, TextSecondary),
         border = focusRingBorder(shape),
         modifier = Modifier.fillMaxWidth().height(44.dp)
     ) {
@@ -529,31 +585,60 @@ private fun TvSecondaryButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
+/**
+ * The whole screen while the playlist loads, or when it could not be loaded: what is happening, what went
+ * wrong in words the viewer can act on, and the ways forward. Removing the playlist asks first.
+ */
 fun StatusScreen(
-    loading: Boolean, error: String?,
-    onRetry: () -> Unit, onAdd: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit
+    loading: Boolean, playlistName: String?, error: String?, errorDetail: String?,
+    onRetry: () -> Unit, onAdd: () -> Unit, onEdit: () -> Unit, onAskRemove: () -> Unit,
+    confirmRemove: Boolean, onCancelRemove: () -> Unit, onConfirmRemove: () -> Unit,
 ) {
+    val loadingLabel = stringResource(R.string.status_loading)
+    val nothingLabel = stringResource(R.string.status_nothing)
     Column(
         Modifier.fillMaxSize().background(Color.Black).padding(64.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Crossfade(targetState = loading, animationSpec = tween(200), label = "status") { loadingNow ->
             if (loadingNow) {
-                Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
-                    BufferingBar()
+                // The moving bar alone says nothing; name what is being loaded.
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(playlistName.orEmpty(), fontSize = TextSize.Label, color = TextSecondary)
+                    Spacer(Modifier.height(Space.M))
+                    Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                        BufferingBar()
+                    }
+                    Text(loadingLabel, fontSize = TextSize.Title, color = TextSecondary)
                 }
             } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(error ?: "Nothing to show", fontSize = TextSize.Title, color = Color.White)
-                    Spacer(Modifier.height(24.dp))
+                    Text(error ?: nothingLabel, fontSize = TextSize.Title, fontWeight = FontWeight.Medium, color = Color.White)
+                    errorDetail?.let {
+                        Spacer(Modifier.height(Space.S))
+                        Text(it, fontSize = TextSize.Label, color = TextSecondary)
+                    }
+                    Spacer(Modifier.height(Space.Xl))
                     Column(Modifier.width(320.dp)) {
-                        Row2("Retry", false, fillWidth = true) { onRetry() }
-                        Row2("Add playlist", false, fillWidth = true) { onAdd() }
-                        Row2("Edit playlist link", false, fillWidth = true) { onEdit() }
-                        Row2("Remove playlist", false, fillWidth = true) { onRemove() }
+                        Row2(stringResource(R.string.action_retry), false, fillWidth = true) { onRetry() }
+                        Row2(stringResource(R.string.nav_add_playlist), false, fillWidth = true) { onAdd() }
+                        Row2(stringResource(R.string.settings_edit_link), false, fillWidth = true) { onEdit() }
+                        // Destructive, so it comes last and apart.
+                        Spacer(Modifier.height(Space.S))
+                        Row2(stringResource(R.string.settings_remove), false, fillWidth = true) { onAskRemove() }
                     }
                 }
             }
         }
     }
+    if (confirmRemove) {
+        RemoveConfirm(
+            playlistName.orEmpty(),
+            onCancel = onCancelRemove,
+            onRemove = onConfirmRemove,
+        )
+    }
 }
+
+/** A link a playlist can be fetched from: a web address, and nothing else. */
+internal fun isPlaylistLink(link: String): Boolean = Regex("^https?://\\S+$").matches(link.trim())

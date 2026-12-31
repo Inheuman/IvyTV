@@ -74,17 +74,20 @@ fun LimiterView(
 
     Column {
         GainSlider(gainDb, onGain)
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(Space.Row))
 
-        val names = listOf("In  L", "In  R", "Out L", "Out R")
+        val names = listOf(
+            androidx.compose.ui.res.stringResource(R.string.limiter_in_l), androidx.compose.ui.res.stringResource(R.string.limiter_in_r),
+            androidx.compose.ui.res.stringResource(R.string.limiter_out_l), androidx.compose.ui.res.stringResource(R.string.limiter_out_r),
+        )
         names.forEachIndexed { i, name ->
             MeterBar(name, levels?.get(i))
             Spacer(Modifier.height(if (i == 1) 16.dp else 6.dp))
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(Space.S))
         val now = levels
         Text(
-            if (now == null) "No audio to measure"
+            if (now == null) androidx.compose.ui.res.stringResource(R.string.limiter_no_audio)
             else String.format(
                 Locale.US, "%s LUFS    limiting %.1f dB",
                 if (now[4] <= -69.9f) "—" else String.format(Locale.US, "%.1f", now[4]), maxOf(0f, now[5])
@@ -92,8 +95,8 @@ fun LimiterView(
             fontSize = TextSize.Title,
             color = Color.White,
         )
-        Spacer(Modifier.height(12.dp))
-        Row2("Back", false) { onBack() }
+        Spacer(Modifier.height(Space.M))
+        Row2(androidx.compose.ui.res.stringResource(R.string.action_back), false) { onBack() }
     }
 }
 
@@ -105,7 +108,7 @@ private fun GainSlider(gainDb: Float, onGain: (Float) -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val content = if (focused) Color.Black else Color.White
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp)
+        Modifier.fillMaxWidth().padding(vertical = Space.Xs)
             .drawBehind {
                 if (focused) drawRoundRect(Color.White, cornerRadius = CornerRadius(size.height / 2f))
             }
@@ -121,11 +124,11 @@ private fun GainSlider(gainDb: Float, onGain: (Float) -> Unit) {
             }
             .focusRequester(focus)
             .focusable()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = Space.Row, vertical = Space.M),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.L),
     ) {
-        Text("Gain", color = content)
+        Text(androidx.compose.ui.res.stringResource(R.string.limiter_gain), color = content)
         Canvas(Modifier.weight(1f).height(8.dp)) {
             val r = CornerRadius(size.height / 2f)
             drawRoundRect(content.copy(alpha = 0.25f), cornerRadius = r)
@@ -140,12 +143,12 @@ private fun GainSlider(gainDb: Float, onGain: (Float) -> Unit) {
 private fun MeterBar(name: String, db: Float?) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(name, color = Color.White, fontSize = TextSize.Label, modifier = Modifier.width(56.dp))
-        Canvas(Modifier.weight(1f).height(14.dp).background(Color(0x33FFFFFF), RoundedCornerShape(Corner.Small))) {
+        Canvas(Modifier.weight(1f).height(14.dp).background(OutlineFaint, RoundedCornerShape(Corner.Small))) {
             val level = (((db ?: MIN_DB) - MIN_DB) / -MIN_DB).coerceIn(0f, 1f)
-            drawRect(if ((db ?: MIN_DB) > -1f) Color(0xFFE53935) else Color.White,
+            drawRect(if ((db ?: MIN_DB) > -1f) LiveColor else Color.White,
                 size = Size(size.width * level, size.height))
             // The limiter's ceiling, -1 dBFS.
-            drawRect(Color(0xFFE53935), Offset(size.width * (-1f - MIN_DB) / -MIN_DB, 0f), Size(2.dp.toPx(), size.height))
+            drawRect(LiveColor, Offset(size.width * (-1f - MIN_DB) / -MIN_DB, 0f), Size(2.dp.toPx(), size.height))
         }
     }
 }

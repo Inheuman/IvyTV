@@ -32,6 +32,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,10 +50,10 @@ object SearchBarSpec {
     val Width = 560.dp
     val Height = 56.dp
     val VerticalMargin = 24.dp
-    val ContentPadding = 22.dp
+    val ContentPadding = 24.dp
     val IconSize = 22.dp
-    val IconGap = 14.dp
-    val FontSize = 18.sp
+    val IconGap = 16.dp
+    val FontSize = TextSize.Title
 }
 
 /** The bar itself: icon + the typed [text], or the placeholder while [text] is empty. */
@@ -62,19 +63,21 @@ fun SearchBar(
     text: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
-    placeholder: String = "Search channels…",
+    placeholder: String = "",
 ) {
-    val shape = RoundedCornerShape(50)
+val shape = RoundedCornerShape(50)
+val placeholderText = if (placeholder.isEmpty()) stringResource(R.string.search_placeholder) else placeholder
+val searchLabel = stringResource(R.string.top_search)
     Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(shape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        colors = pillColors(Surface1),
-        border = focusRingBorder(shape),
-        modifier = modifier
-            .width(SearchBarSpec.Width)
-            .height(SearchBarSpec.Height),
-    ) {
+    onClick = onClick,
+    shape = ClickableSurfaceDefaults.shape(shape),
+    scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+    colors = pillColors(Surface1),
+    border = focusRingBorder(shape),
+    modifier = modifier
+        .width(SearchBarSpec.Width)
+        .height(SearchBarSpec.Height),
+) {
         val tint = androidx.tv.material3.LocalContentColor.current
         Row(
             Modifier
@@ -84,14 +87,14 @@ fun SearchBar(
         ) {
             Icon(
                 Icons.Default.Search,
-                contentDescription = "Search",
-                tint = tint.copy(alpha = 0.6f),
+                contentDescription = searchLabel,
+                tint = TextSecondary,
                 modifier = Modifier.size(SearchBarSpec.IconSize),
             )
             Spacer(Modifier.width(SearchBarSpec.IconGap))
             Text(
-                text = if (text.isEmpty()) placeholder else text,
-                color = if (text.isEmpty()) tint.copy(alpha = 0.6f) else tint,
+                text = if (text.isEmpty()) placeholderText else text,
+                color = if (text.isEmpty()) TextSecondary else tint,
                 fontSize = SearchBarSpec.FontSize,
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,
@@ -123,9 +126,9 @@ fun SharedSearchBar(state: SearchState, navOpen: Boolean, searchOpen: Boolean, o
     SearchBar(
         text = if (searchOpen) state.query.value else "",
         placeholder = when {
-            !searchOpen -> "Search channels…"
-            state.listening -> "Listening…"
-            else -> "Press OK to speak"
+            !searchOpen -> stringResource(R.string.search_placeholder)
+            state.listening -> stringResource(R.string.search_listening)
+            else -> stringResource(R.string.search_speak)
         },
         onClick = { if (searchOpen) state.onVoice() else onOpenSearch() },
         modifier = Modifier

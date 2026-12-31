@@ -245,7 +245,7 @@ fun ToggleRow(label: String, checked: Boolean, autoFocus: Boolean = false, onCli
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(label, maxLines = 1, color = tint)
-            Spacer(Modifier.width(20.dp))
+            Spacer(Modifier.width(Space.Row))
             SliderSwitch(checked, tint)
         }
     }

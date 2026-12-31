@@ -38,8 +38,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -225,8 +227,9 @@ private fun rememberedIcon(app: AppEntry): AppIcon? {
 }
 
 /**
- * One app of the launcher row: a full-bleed icon tile and its name, shaped like the other cards. A long press
- * opens the app's menu. Apps taken off the rail stay in it, dimmed, until they are put back.
+ * One app of the launcher row: a full-bleed icon tile and its name, drawn as the channel cards are (the same
+ * shape, colour, label size and spacing, so the rows read as one family). A long press opens the app's menu.
+ * An app that can't be started is dimmed, and [caption] says why.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -237,13 +240,14 @@ internal fun AppTile(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     dimmed: Boolean = false,
+    caption: String? = null,
 ) {
     val icon = rememberedIcon(app)
     Column(
         Modifier
             .onFocusChanged { if (it.hasFocus) onFocused() }
             .width(APP_TILE_WIDTH)
-            .graphicsLayer { alpha = if (dimmed) 0.4f else 1f }
+            .graphicsLayer { alpha = if (dimmed) 0.55f else 1f }
             .then(modifier),
     ) {
         Surface(
@@ -251,7 +255,7 @@ internal fun AppTile(
             onLongClick = onLongClick,
             shape = ClickableSurfaceDefaults.shape(APP_TILE_SHAPE),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-            colors = focusRingColors(container = AppTileColor),
+            colors = focusRingColors(container = Surface1),
             border = focusRingBorder(APP_TILE_SHAPE),
             modifier = Modifier.width(APP_TILE_WIDTH).height(APP_TILE_HEIGHT),
         ) {
@@ -261,76 +265,83 @@ internal fun AppTile(
                     // Full bleed: the artwork fills the tile and the tile's shape masks it, like a launcher icon.
                     icon.fullBleed -> Image(
                         bitmap = icon.bitmap,
-                        contentDescription = app.label,
+                        contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize().clip(APP_TILE_SHAPE),
                     )
                     else -> Image(
                         bitmap = icon.bitmap,
-                        contentDescription = app.label,
+                        contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.size(64.dp),
                     )
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(app.label, fontSize = 13.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(Space.S))
+        Text(app.label, fontSize = TextSize.Label, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (caption != null) {
+            Text(caption, fontSize = TextSize.Small, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
-/** The tile that opens the TV's own settings, sitting beside the apps. */
+/**
+ * A tile of the launcher row that carries one of the app's own icons instead of an app: Android settings,
+ * which comes first, and "Add apps", which comes last. The label under the tile names it.
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-internal fun SettingsTile(
+internal fun IconTile(
+    icon: ImageVector,
+    label: String,
     onClick: () -> Unit,
     onFocused: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(10.dp)
-    Column(Modifier.onFocusChanged { if (it.hasFocus) onFocused() }.width(132.dp).then(modifier)) {
+    Column(Modifier.onFocusChanged { if (it.hasFocus) onFocused() }.width(APP_TILE_WIDTH).then(modifier)) {
         Surface(
             onClick = onClick,
-            shape = ClickableSurfaceDefaults.shape(shape),
+            shape = ClickableSurfaceDefaults.shape(APP_TILE_SHAPE),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-            colors = focusRingColors(container = AppTileColor),
-            border = focusRingBorder(shape),
-            modifier = Modifier.width(132.dp).height(76.dp),
+            colors = focusRingColors(container = Surface1),
+            border = focusRingBorder(APP_TILE_SHAPE),
+            modifier = Modifier.width(APP_TILE_WIDTH).height(APP_TILE_HEIGHT),
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Default.Settings,
-                    contentDescription = "Android settings",
-                    tint = Color.White,
-                    modifier = Modifier.size(40.dp),
-                )
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text("Android settings", fontSize = 13.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(Space.S))
+        Text(label, fontSize = TextSize.Label, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
+/** The tile that opens the TV's own settings, sitting first in the apps row. */
+@Composable
+internal fun SettingsTile(onClick: () -> Unit, onFocused: () -> Unit, modifier: Modifier = Modifier) =
+    IconTile(Icons.Default.Settings, stringResource(R.string.apps_android_settings), onClick, onFocused, modifier)
+
+/** Shown until the app's icon has been drawn: its initial on a raised tile, in the card's shape. */
 @Composable
 private fun PlaceholderTile(label: String) {
     Box(
-        Modifier.size(56.dp).background(Color(0xFF2A2A2A), RoundedCornerShape(12.dp)),
+        Modifier.size(56.dp).background(Surface2, RoundedCornerShape(Corner.Card)),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label.trim().take(1).uppercase(),
-            fontSize = 22.sp,
+            fontSize = TextSize.Headline,
             fontWeight = FontWeight.Bold,
             color = Color.White,
         )
     }
 }
 
-private val AppTileColor = Color(0xFF0D0D0D)
-
-// The launcher row's tiles. Their rounded shape doubles as the mask for full-bleed icons, the way a launcher
-// masks adaptive icons; the icon bitmaps are rendered at the tile's width so they are drawn 1:1.
-private val APP_TILE_SHAPE = RoundedCornerShape(10.dp)
+// The launcher row's tiles are the channel cards' size, shape and colour, so both rows read as one family. The
+// shape doubles as the mask for full-bleed icons, the way a launcher masks adaptive icons; the icon bitmaps are
+// rendered at the tile's width so they are drawn 1:1.
+private val APP_TILE_SHAPE = RoundedCornerShape(Corner.Card)
 private val APP_TILE_WIDTH = 132.dp
 private val APP_TILE_HEIGHT = 76.dp
 

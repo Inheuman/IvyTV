@@ -100,6 +100,8 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -146,6 +148,7 @@ private const val RAIL_RISE_DP = 14f
 fun AnimatedVisibilityScope.TvNavigationUi(
     channels: ChannelList,
     currentUrl: String,
+
     favs: Set<String>,
     groupNames: List<String>,
     recentChannels: ChannelList,
@@ -153,6 +156,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     showExit: Boolean,
     prefs: android.content.SharedPreferences,
     loadError: String?,
+    loadErrorDetail: String? = null,
     loadInProgress: Boolean,
     onRetryLoad: () -> Unit,
     pinnedGroups: List<String>,
@@ -282,7 +286,10 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     }
     val visibleApps = rail.visible(apps.orEmpty())
     val removedApps = rail.removed(apps.orEmpty())
-    val appRowsCount = 1 + visibleApps.size + removedApps.size + extraApps.size
+    // Item numbers in the apps row: its settings tile, the apps, the "Add apps" tile when there are any to add, then the apps that are switched off.
+    val appRowsCount = 1 + visibleApps.size + (if (removedApps.isNotEmpty()) 1 else 0) + extraApps.size
+    val addAppsFocus = remember { FocusRequester() }
+
 
     // Picking another category: the channel rail changes like Google TV's tab switches (a fade-through). The old
     // row fades out quickly, the new list is swapped in while the row is invisible and put where a viewer
@@ -539,7 +546,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     enter = fadeIn(tween(180, easing = LinearEasing)),
                     exit = fadeOut(tween(140, easing = LinearEasing)),
                 )
-                .background(Color(0xFF000000))
+                .background(Color.Black)
         )
 
         Column(Modifier.fillMaxSize()) {
@@ -571,17 +578,17 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                 } else {
                     Column {
                         Text(
-                            "Recent",
+                            stringResource(R.string.nav_recent),
                             fontSize = TextSize.Title,
                             fontWeight = FontWeight.Medium,
                             color = Color.White,
-                            modifier = Modifier.padding(start = SAFE_H, bottom = 6.dp),
+                            modifier = Modifier.padding(start = SAFE_H, bottom = Space.S),
                         )
                     CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
                         LazyRow(
                             state = recentRowState,
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
-                            contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(Space.Row),
+                            contentPadding = PaddingValues(horizontal = SAFE_H, vertical = Space.S),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_RECENTS }
@@ -612,79 +619,120 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                 }
 
                 // ── Pane 0: Channels ──────────────────────────────────────────────────────
-                Box {
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
-                        LazyRow(
-                            state = channelRowState,
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
-                            contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 100.dp) // keeps the panes still when the list is empty
-                                .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_CHANNELS }
-                                .graphicsLayer {
-                                    translationX = channelBounce.offset.value * density
-                                    translationY = railRise.value * density
-                                    alpha = railAlpha.value
-                                }
-                                .onPreviewKeyEvent(
-                                    railKeys(
-                                        bounce = channelBounce,
-                                        focused = focusedChannel,
-                                        lastIndex = { shownChannels.lastIndex },
-                                        accelerate = true,
-                                        up = if (recents.isEmpty()) null else ::toRecents,
-                                        down = ::toCategory,
+                Column {
+                    // The row's heading names what it shows: the category, and how many channels are in it.
+                    val rowName = if (shownGroup == "All") stringResource(R.string.nav_all_channels) else shownGroup
+                    val rowSize = shownChannels.size
+                    Text(
+                        "$rowName · " + pluralStringResource(R.plurals.nav_channel_count, rowSize, rowSize),
+                        fontSize = TextSize.Title,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        modifier = Modifier.padding(start = SAFE_H, bottom = Space.S),
+                    )
+                    Box {
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+                            LazyRow(
+                                state = channelRowState,
+                                horizontalArrangement = Arrangement.spacedBy(Space.Row),
+                                contentPadding = PaddingValues(horizontal = SAFE_H, vertical = Space.S),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 100.dp) // keeps the panes still when the list is empty
+                                    .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_CHANNELS }
+                                    .graphicsLayer {
+                                        translationX = channelBounce.offset.value * density
+                                        translationY = railRise.value * density
+                                        alpha = railAlpha.value
+                                    }
+                                    .onPreviewKeyEvent(
+                                        railKeys(
+                                            bounce = channelBounce,
+                                            focused = focusedChannel,
+                                            lastIndex = { shownChannels.lastIndex },
+                                            accelerate = true,
+                                            up = if (recents.isEmpty()) null else ::toRecents,
+                                            down = ::toCategory,
+                                        )
+                                    ),
+                            ) {
+                                items(
+                                    count = shownChannels.size,
+                                    contentType = { "channel" },
+                                ) { index ->
+                                    // Copied out of the table once per card, and kept until the list changes.
+                                    val channel = remember(shownChannels, index) { shownChannels[index] }
+                                    val isLast = index == shownChannels.lastIndex
+                                    ChannelCard(
+                                        channel = channel,
+                                        isCurrent = channel.url == currentUrl,
+                                        isFav = channel.url in favs,
+                                        onFocused = {
+                                            focusedChannel[0] = index
+                                            lastByGroup[shownGroup] = channel.url
+                                        },
+                                        onClick = { onChannelSelected(channel) },
+                                        onLong = { onFavToggle(channel) },
+                                        modifier = (
+                                            if (channel.url == targetUrl) Modifier.focusRequester(currentChannelFocus)
+                                            else Modifier
+                                            ).then(edgeLock(first = index == 0, last = isLast)),
                                     )
-                                ),
-                        ) {
-                            items(
-                                count = shownChannels.size,
-                                contentType = { "channel" },
-                            ) { index ->
-                                // Copied out of the table once per card, and kept until the list changes.
-                                val channel = remember(shownChannels, index) { shownChannels[index] }
-                                val isLast = index == shownChannels.lastIndex
-                                ChannelCard(
-                                    channel = channel,
-                                    isCurrent = channel.url == currentUrl,
-                                    isFav = channel.url in favs,
-                                    onFocused = {
-                                        focusedChannel[0] = index
-                                        lastByGroup[shownGroup] = channel.url
-                                    },
-                                    onClick = { onChannelSelected(channel) },
-                                    onLong = { onFavToggle(channel) },
-                                    modifier = (
-                                        if (channel.url == targetUrl) Modifier.focusRequester(currentChannelFocus)
-                                        else Modifier
-                                        ).then(edgeLock(first = index == 0, last = isLast)),
-                                )
+                                }
                             }
                         }
-                    }
 
-                    // ── Pane 1: Categories ────────────────────────────────────────────────────
-                    if (shownChannels.isEmpty()) {
-                        Column(
-                            Modifier.align(Alignment.Center).padding(horizontal = SAFE_H),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(
+                        // ── Pane 1: Categories ────────────────────────────────────────────────────
+                        // While the first playlist of the session loads, the row shows empty cards in its own size,
+                        // so the rail is in place before its channels arrive.
+                        if (loadInProgress && shownChannels.isEmpty() && loadError == null) {
+                            SkeletonCards()
+                        }
+                        if (shownChannels.isEmpty() && !loadInProgress) {
+                            Column(
+                                Modifier.align(Alignment.Center).padding(horizontal = SAFE_H),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
                                 when {
-                                    loadError != null -> loadError
-                                    loadInProgress -> "Loading channels\u2026"
-                                    shownGroup == "Favourites" -> "No favourites yet: hold OK on a channel to add to favourites"
-                                    shownGroup == "Recent" -> "Nothing watched yet"
-                                    else -> "No channels here"
-                                },
-                                fontSize = TextSize.Title,
-                                color = Color(0xFFCCCCCC),
-                            )
-                            if (loadError != null) {
-                                Spacer(Modifier.height(12.dp))
-                                Box(Modifier.width(320.dp)) {
-                                    Row2("Retry", false, fillWidth = true) { onRetryLoad() }
+                                    loadError != null -> {
+                                        Text(
+                                            loadError,
+                                            fontSize = TextSize.Title,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color.White,
+                                        )
+                                        loadErrorDetail?.let {
+                                            Spacer(Modifier.height(Space.S))
+                                            Text(it, fontSize = TextSize.Label, color = TextSecondary, maxLines = 2)
+                                        }
+                                        Spacer(Modifier.height(Space.M))
+                                        Box(Modifier.width(320.dp)) {
+                                            Row2(stringResource(R.string.action_retry), false, fillWidth = true) { onRetryLoad() }
+                                        }
+                                    }
+                                    else -> Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(Space.M),
+                                    ) {
+                                        // What is missing, and the way to fix it, instead of a bare sentence.
+                                        Icon(
+                                            if (shownGroup == "Favourites") Icons.Filled.Favorite else Icons.Filled.Search,
+                                            contentDescription = null,
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(28.dp),
+                                        )
+                                        Text(
+                                            stringResource(
+                                                when (shownGroup) {
+                                                    "Favourites" -> R.string.nav_empty_favourites
+                                                    "Recent" -> R.string.nav_empty_recent
+                                                    else -> R.string.nav_empty_group
+                                                }
+                                            ),
+                                            fontSize = TextSize.Title,
+                                            color = TextSecondary,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -693,8 +741,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                 CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
                     LazyRow(
                         state = categoryRowState,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(horizontal = SAFE_H, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(Space.M),
+                        contentPadding = PaddingValues(horizontal = SAFE_H, vertical = Space.S),
                         modifier = Modifier
                             .fillMaxWidth()
                             .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_CATEGORIES }
@@ -711,16 +759,22 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             ),
                     ) {
                         itemsIndexed(groupNames, key = { _, g -> g }, contentType = { _, _ -> "pill" }) { index, g ->
-                            val label = g
-                            val isLast = index == groupNames.lastIndex
+                            // The built-in categories are stored under English keys; their names come from resources.
+                            val label = when (g) {
+                                "All" -> stringResource(R.string.nav_all)
+                                "Favourites" -> stringResource(R.string.nav_favourites)
+                                "Recent" -> stringResource(R.string.nav_recent)
+                                else -> g
+                            }
+val isLast = index == groupNames.lastIndex
                             val manageable = g != "All" && g != "Favourites"
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(Space.M),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 // Divides the built-in and pinned categories from the rest.
                                 if (index == 1 + pinnedGroups.size) {
-                                    Box(Modifier.width(2.dp).height(20.dp).background(Color.White.copy(alpha = 0.35f)))
+                                    Box(Modifier.width(2.dp).height(20.dp).background(DividerFaint))
                                 }
                                 PillTile(
                                     label = label,
@@ -737,7 +791,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                         if (hiddenGroups.isNotEmpty()) {
                             item(key = "__hidden__") {
                                 PillTile(
-                                    label = "Hidden",
+                                    label = stringResource(R.string.nav_hidden),
                                     isSelected = false,
                                     leadingIcon = null,
                                     onFocused = { focusedCategory[0] = groupNames.size },
@@ -759,8 +813,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
                         LazyRow(
                             state = playlistRowState,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(start = SAFE_H, end = RAIL_END_FADE, top = 6.dp, bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(Space.M),
+                            contentPadding = PaddingValues(start = SAFE_H, end = RAIL_END_FADE, top = Space.S, bottom = Space.S),
                             modifier = Modifier
                                 .weight(1f)
                                 // Pills fade out as they reach the fixed buttons.
@@ -806,7 +860,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             }
                             item(key = "__add__") {
                                 PillTile(
-                                    label = "Add playlist",
+                                    label = stringResource(R.string.nav_add_playlist),
                                     isSelected = false,
                                     leadingIcon = Icons.Default.Add,
                                     onFocused = { focusedPlaylist[0] = playlists.size },
@@ -821,10 +875,10 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(Space.M),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .padding(start = 8.dp, end = SAFE_H)
+                            .padding(start = Space.S, end = SAFE_H)
                             .onPreviewKeyEvent { e ->
                                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when (e.nativeKeyEvent.keyCode) {
@@ -844,9 +898,10 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                         if (showExit) {
                             IconPill(
                                 icon = Icons.AutoMirrored.Filled.ExitToApp,
-                                description = "Exit",
-                                tint = Color(0xFFFF3B30),
+                                description = stringResource(R.string.nav_exit),
+                                tint = Destructive,
                                 onClick = onOpenExit,
+
                                 modifier = Modifier
                                     .focusRequester(exitFocus)
                                     .focusProperties { right = FocusRequester.Cancel },
@@ -867,6 +922,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             bounce = appsBounce,
                             focused = focusedApp,
                             settingsFocus = appsFocus,
+                            addAppsFocus = addAppsFocus,
                             keys = Modifier.onPreviewKeyEvent(
                                 railKeys(
                                             bounce = appsBounce,
@@ -885,14 +941,20 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                 }
             }
         }
+        // The number being typed goes to a channel's place in the row; it reads as part of the UI, on a chip.
         if (typedNumber.isNotEmpty()) {
-            Text(
-                typedNumber,
-                fontSize = TextSize.Display,
-                color = Color.White,
-                modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = SAFE_H, vertical = 24.dp),
-            )
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(horizontal = SAFE_H, vertical = Space.Xl)
+                    .background(Surface2, RoundedCornerShape(Corner.Card))
+                    .padding(horizontal = Space.L, vertical = Space.S),
+            ) {
+                Text(typedNumber, fontSize = TextSize.Display, fontWeight = FontWeight.Medium, color = Color.White)
+            }
+
         }
+
     }
 
     // While the exit animation plays, Back belongs to the player screen again.
@@ -904,19 +966,19 @@ fun AnimatedVisibilityScope.TvNavigationUi(
         CategoryMenu(
             title = managed,
             options = listOf(
-                (if (managed in pinnedGroups) "Unpin" else "Pin to front") to {
+                MenuOption(stringResource(if (managed in pinnedGroups) R.string.menu_unpin else R.string.menu_pin)) {
                     onTogglePin(managed); managedGroup = null
                 },
-                "Hide category" to { onHide(managed); managedGroup = null },
-                "Cancel" to { managedGroup = null },
-            ),
+                MenuOption(stringResource(R.string.menu_hide)) { onHide(managed); managedGroup = null },
+                MenuOption(stringResource(R.string.action_cancel)) { managedGroup = null },
+                ),
             onDismiss = { managedGroup = null },
         )
     } else if (showHidden && hiddenGroups.isNotEmpty()) {
         CategoryMenu(
-            title = "Show a hidden category",
+            title = stringResource(R.string.menu_show_hidden),
             options = hiddenGroups.map { g ->
-                g to { onUnhide(g); if (hiddenGroups.size == 1) showHidden = false }
+                MenuOption(g) { onUnhide(g); if (hiddenGroups.size == 1) showHidden = false }
             },
             onDismiss = { showHidden = false },
         )
@@ -931,6 +993,26 @@ fun AnimatedVisibilityScope.TvNavigationUi(
             options = rail.options(openMenu, prefetchCtx, visibleApps),
             onDismiss = { rail.menu = null },
         )
+    }
+
+    // The list of apps taken off the rail, opened from the "Add apps" tile.
+    val picking = rail.picking
+    var pickingWasOpen by remember { mutableStateOf(false) }
+    if (picking && removedApps.isNotEmpty()) {
+        CategoryMenu(
+            title = stringResource(R.string.apps_add),
+            options = removedApps.map { app -> MenuOption(app.label) { rail.add(app.packageName); rail.picking = false } },
+            onDismiss = { rail.picking = false },
+        )
+    }
+    LaunchedEffect(picking) {
+        if (picking) {
+            pickingWasOpen = true
+        } else if (pickingWasOpen) {
+            pickingWasOpen = false
+            repeat(2) { androidx.compose.runtime.withFrameNanos { } }
+            addAppsFocus.requestFocusWhenAttached()
+        }
     }
 
     val menuOpen = managedGroup != null || (showHidden && hiddenGroups.isNotEmpty())

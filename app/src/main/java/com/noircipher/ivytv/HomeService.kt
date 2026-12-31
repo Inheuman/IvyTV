@@ -13,7 +13,6 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
-import android.widget.Toast
 import androidx.compose.runtime.mutableIntStateOf
 
 /** What the Home button service and the screens share. */
@@ -136,7 +135,7 @@ private fun stockHomes(ctx: Context): List<ComponentName> {
 fun openStockHome(ctx: Context) {
     val target = stockHomes(ctx).firstOrNull()
     if (target == null) {
-        Toast.makeText(ctx, "No other home screen was found", Toast.LENGTH_SHORT).show()
+        Notices.show(ctx.getString(R.string.notice_no_stock_home))
         return
     }
     HomeSignal.visitingStock = true

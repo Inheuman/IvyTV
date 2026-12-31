@@ -93,6 +93,27 @@ private val playlistLocks = Array(16) { Mutex() }
 
 private fun lockFor(url: String): Mutex = playlistLocks[url.hashCode() and 15]
 
+/**
+ * A playlist that could not be loaded, as the viewer needs it: a sentence to act on, and the technical reason
+ * beside it for anyone who wants it. A certificate problem has its own explanation.
+ */
+internal fun playlistError(ctx: Context, e: Throwable): Pair<String, String?> {
+    certificateMessage(e)?.let { return it to null }
+    val detail = e.message?.takeIf { it.isNotBlank() }
+    return when {
+        e is java.net.UnknownHostException -> ctx.getString(R.string.error_no_network) to detail
+        e is java.net.SocketTimeoutException -> ctx.getString(R.string.error_timeout) to detail
+        e is IllegalArgumentException -> ctx.getString(R.string.error_bad_link) to detail
+        e is IOException && detail?.startsWith("HTTP 404") == true -> ctx.getString(R.string.error_not_found, "404") to null
+        e is IOException && detail?.startsWith("HTTP 4") == true ->
+            ctx.getString(R.string.error_not_found, detail.removePrefix("HTTP ")) to null
+        e is IOException && detail?.startsWith("HTTP 5") == true ->
+            ctx.getString(R.string.error_server, detail.removePrefix("HTTP ")) to null
+        e is IOException -> ctx.getString(R.string.error_unreachable) to detail
+        else -> ctx.getString(R.string.error_generic) to detail
+    }
+}
+
 /** The playlists.db that an earlier version left behind has been cleaned up once. */
 private val legacyDbRemoved = AtomicBoolean(false)
 

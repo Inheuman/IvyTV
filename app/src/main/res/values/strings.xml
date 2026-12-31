@@ -1,3 +1,220 @@
 <resources>
+    <!-- The accessibility service that makes the Home button open Ivy TV -->
     <string name="home_service">Opens Ivy TV when you press Home or wake the TV. It only acts on the Home button and does not read screen content.</string>
+
+    <!-- Shared -->
+    <string name="app_name">Ivy TV</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_close">Close</string>
+    <string name="action_back">Back</string>
+    <string name="state_on">On</string>
+    <string name="state_off">Off</string>
+    <string name="card_favourite">Favourite</string>
+
+    <!-- Messages shown at the bottom of the screen -->
+    <string name="notice_app_stopped">%1$s stopped</string>
+    <string name="notice_app_disabled">%1$s disabled</string>
+    <string name="notice_app_enabled">%1$s enabled</string>
+    <string name="notice_no_stock_home">No other home screen was found</string>
+
+    <!-- Menus -->
+    <string name="menu_pin">Pin to front</string>
+    <string name="menu_unpin">Unpin</string>
+    <string name="menu_hide">Hide category</string>
+    <string name="menu_show_hidden">Show a hidden category</string>
+
+    <!-- The channel browser -->
+    <string name="top_search">Search</string>
+    <string name="top_voice_search">Voice search</string>
+    <string name="top_settings">Settings</string>
+    <string name="nav_recent">Recent</string>
+    <string name="nav_all">All</string>
+    <string name="nav_all_channels">All channels</string>
+    <string name="nav_favourites">Favourites</string>
+    <string name="nav_hidden">Hidden</string>
+    <string name="nav_add_playlist">Add playlist</string>
+    <string name="nav_exit">Exit</string>
+    <string name="nav_empty_favourites">No favourites yet. Hold OK on a channel to add it.</string>
+    <string name="nav_empty_recent">Nothing watched yet. Pick a channel below.</string>
+    <string name="nav_empty_group">No channels in this category</string>
+    <plurals name="nav_channel_count">
+        <item quantity="one">%d channel</item>
+        <item quantity="other">%d channels</item>
+    </plurals>
+
+    <!-- The apps row (IvyTV+) -->
+    <string name="apps_title">Apps</string>
+    <string name="apps_moving_hint">Apps: move with left and right, then press OK</string>
+    <string name="apps_android_settings">Android settings</string>
+    <string name="apps_add">Add apps</string>
+    <string name="apps_disabled">Disabled</string>
+    <string name="app_move">Move</string>
+    <string name="app_move_to_front">Move to front</string>
+    <string name="app_enable">Enable</string>
+    <string name="app_add_to_rail">Add to rail</string>
+    <string name="app_remove_from_rail">Remove from rail</string>
+    <string name="app_info">App info</string>
+    <string name="app_force_stop">Force stop</string>
+    <string name="app_disable">Disable</string>
+    <string name="app_uninstall">Uninstall</string>
+
+    <!-- Playback -->
+    <string name="controls_previous">Previous channel</string>
+    <string name="controls_next">Next channel</string>
+    <string name="controls_play">Play</string>
+    <string name="controls_pause">Pause</string>
+    <string name="controls_favourite">Add to favourites</string>
+    <string name="controls_unfavourite">Remove from favourites</string>
+    <string name="controls_live">Live</string>
+    <string name="play_error_title">This channel isn\'t responding</string>
+    <string name="play_error_retry">Retry</string>
+    <string name="play_error_next">Next channel</string>
+    <string name="play_error_list">Channel list</string>
+    <string name="controls_subtitles">Subtitles</string>
+    <string name="controls_audio">Audio</string>
+    <string name="play_error_http">The stream\'s server answered with an error. The app keeps retrying.</string>
+    <string name="play_error_network">The TV can\'t reach the stream. Check the connection. The app keeps retrying.</string>
+    <string name="play_error_not_found">The stream is no longer at this address.</string>
+    <string name="play_error_not_a_stream">This link doesn\'t carry a video stream.</string>
+    <string name="play_error_format">This TV can\'t play this kind of stream.</string>
+    <string name="play_error_unknown">The stream stopped. The app keeps retrying.</string>
+    <string name="tracks_audio">Audio</string>
+    <string name="tracks_subtitles">Subtitles</string>
+    <string name="tracks_off">Off</string>
+    <string name="tracks_none">None in this stream</string>
+    <string name="tracks_track">Track %1$d</string>
+    <string name="home_row_recent">Recently Watched</string>
+
+    <!-- Search -->
+    <string name="search_placeholder">Search channels…</string>
+    <string name="search_listening">Listening…</string>
+    <string name="search_speak">Press OK to speak</string>
+    <string name="search_start">Start typing to search</string>
+    <string name="search_searching">Searching…</string>
+    <string name="search_no_match">No channels match \"%1$s\"</string>
+    <string name="search_many_results">%1$d+ results</string>
+    <string name="search_clear_recent">Clear recent</string>
+    <string name="search_hint">Type with the remote, or press OK on the search bar to speak</string>
+    <string name="keyboard_space">Space</string>
+    <string name="keyboard_delete">Delete</string>
+    <string name="keyboard_clear">Clear</string>
+    <plurals name="search_results">
+        <item quantity="one">%d result</item>
+        <item quantity="other">%d results</item>
+    </plurals>
+    <string name="voice_unavailable">Voice search isn\'t available on this TV</string>
+    <string name="voice_allow_microphone">Allow the microphone for Ivy TV to use voice search</string>
+    <string name="voice_could_not_start">Voice search couldn\'t start</string>
+    <string name="voice_didnt_catch">Didn\'t catch that</string>
+    <string name="voice_mic_not_allowed">The microphone is not allowed</string>
+    <string name="voice_failed">Voice search failed (error %1$d)</string>
+
+    <!-- Dialogs -->
+    <string name="exit_title">Exit Ivy TV?</string>
+    <string name="exit_body">Playback will stop and the app will close.</string>
+    <string name="remove_title">Remove playlist?</string>
+    <string name="remove_body">The playlist \"%1$s\" is removed from the app. Its link is the only thing deleted.</string>
+    <string name="home_warning_title">Home button override stopped</string>
+    <string name="home_warning_off">The TV has switched off Ivy TV\'s Home button override.</string>
+    <string name="home_warning_not_running">Ivy TV\'s Home button override is on but not running. Turn it off and on again.</string>
+    <string name="home_warning_open_settings">Open accessibility settings</string>
+    <string name="home_warning_not_now">Not now</string>
+    <string name="home_warning_stop_asking">Don\'t warn me again</string>
+    <string name="clear_recent_title">Clear recently watched?</string>
+    <string name="clear_recent_body">The Recent row and category empty out. Favourites are kept.</string>
+    <string name="clear_recent_action">Clear</string>
+
+    <!-- Adding and loading a playlist -->
+    <string name="add_title">Add playlist</string>
+    <string name="add_edit_title">Edit playlist</string>
+    <string name="add_action">Add</string>
+    <string name="add_save">Save</string>
+    <string name="add_name">Name</string>
+    <string name="add_name_placeholder">For example: Home TV (optional)</string>
+    <string name="add_link">Playlist link</string>
+    <string name="add_link_invalid">A playlist link starts with http:// or https://</string>
+    <string name="add_paste">Paste</string>
+    <string name="add_use_default">Continue with default playlist</string>
+    <string name="add_default_name">Playlist %1$d</string>
+    <string name="status_loading">Loading channels…</string>
+    <string name="status_nothing">Nothing to show</string>
+    <string name="error_not_a_playlist">This link isn\'t a playlist, or the playlist has no channels. Check the link.</string>
+    <string name="error_no_network">Can\'t reach this playlist. Check the TV\'s internet connection.</string>
+    <string name="error_timeout">The playlist\'s server took too long to answer.</string>
+    <string name="error_bad_link">This isn\'t a valid link. A playlist link starts with http:// or https://.</string>
+    <string name="error_not_found">There is no playlist at this address (HTTP %1$s). Check the link.</string>
+    <string name="error_server">The playlist\'s server has a problem (HTTP %1$s). Try again later.</string>
+    <string name="error_unreachable">Couldn\'t load the playlist. Check the connection and the link.</string>
+    <string name="error_generic">Couldn\'t load the playlist.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_playlist">Playlist</string>
+    <string name="settings_general">General</string>
+    <string name="settings_audio">Audio</string>
+    <string name="settings_plus">IvyTV+</string>
+    <string name="settings_about">About</string>
+    <string name="settings_last_updated">Updated %1$s</string>
+    <string name="settings_refresh">Refresh playlist</string>
+    <string name="settings_refresh_done">Playlist updated</string>
+    <string name="settings_refresh_failed">Couldn\'t refresh. Using the saved copy.</string>
+    <string name="settings_edit_link">Edit playlist link</string>
+    <string name="settings_remove">Remove playlist</string>
+    <string name="settings_startup">Startup</string>
+    <string name="settings_start_on_boot">Start last channel when TV turns on</string>
+    <string name="settings_start_on_boot_hint">Ivy TV opens by itself when the TV starts and plays your last channel.</string>
+    <string name="settings_start_on_boot_needs">Needs IvyTV+ with its Home button override, or \"Display over other apps\".</string>
+    <string name="help_startup_title">How start-up works</string>
+    <string name="help_startup_body">When the TV starts from cold, Ivy TV opens by itself and plays the channel you watched last. It works after a full start-up, not after a wake from standby. For it to work, the TV must let Ivy TV open on its own: turn on IvyTV+ and its Home button override, or allow \"Display over other apps\" for Ivy TV under Settings &gt; Apps &gt; Special app access.</string>
+    <string name="settings_live_tv">Live TV</string>
+    <string name="settings_stay_live">Stay at live</string>
+    <string name="settings_stay_live_on">After a stall or a reconnect, playback jumps to live.</string>
+    <string name="settings_stay_live_off">After a stall, playback carries on where it stopped.</string>
+    <string name="settings_hidden_categories">Hidden categories</string>
+    <plurals name="settings_hidden_count">
+        <item quantity="one">%d category hidden</item>
+        <item quantity="other">%d categories hidden</item>
+    </plurals>
+    <string name="settings_launcher_mode">TV launcher mode</string>
+    <string name="settings_launcher_on">The navigation has an Apps row with your TV\'s apps and Android settings.</string>
+    <string name="settings_launcher_off">Adds an Apps row with the TV\'s apps, and opens Ivy TV when the TV starts.</string>
+    <string name="settings_home_override">Home button override</string>
+    <string name="settings_overlay">Display over other apps</string>
+    <string name="settings_overlay_allowed">Allowed</string>
+    <string name="settings_overlay_denied">Not allowed</string>
+    <string name="settings_open_tv_home">Open TV home screen</string>
+    <string name="help_plus_title">How it works</string>
+    <string name="help_plus_body_1">\"Display over other apps\" lets Ivy TV open itself when the TV starts, without the Home button override.</string>
+    <string name="help_plus_body_2">To make the Home button open Ivy TV, turn Ivy TV on under Accessibility. If it was already on before an update, turn it off and on once. Hold Home to visit the TV\'s own home screen.</string>
+    <string name="about_version">Version %1$s</string>
+    <string name="about_update_hint">Ivy TV checks for updates only when you ask. Nothing is downloaded in the background.</string>
+    <string name="about_source">Source code</string>
+    <string name="about_no_browser">No web browser was found on this TV</string>
+    <string name="about_licences">Open-source licences</string>
+    <string name="about_licences_body">Ivy TV is built with open-source software, under the Apache License 2.0: Android Jetpack (Compose, Media3, Lifecycle), Kotlin, Coil and OkHttp.</string>
+    <string name="equalizer_title">Equalizer</string>
+    <string name="limiter_title">Limiter</string>
+    <string name="limiter_gain">Gain</string>
+    <string name="limiter_in_l">In L</string>
+    <string name="limiter_in_r">In R</string>
+    <string name="limiter_out_l">Out L</string>
+    <string name="limiter_out_r">Out R</string>
+    <string name="limiter_no_audio">No audio to measure</string>
+
+    <!-- Updates -->
+    <string name="update_check">Check for updates</string>
+    <string name="update_check_newer">Check for a newer build</string>
+    <string name="update_downloading">Downloading… %1$d%%</string>
+    <string name="update_connecting">Connecting…</string>
+    <string name="update_cancel">Cancel download</string>
+    <string name="update_cancelled">Download cancelled.</string>
+    <string name="update_failed">Couldn\'t download. Check the connection and try again.</string>
+    <string name="update_ready">Update ready to install.</string>
+    <string name="update_latest">You\'re on the latest version.</string>
+    <string name="update_install">Install update</string>
+    <string name="update_allow_installs">Allow Ivy TV to install apps — the installer opens when you come back.</string>
+    <string name="update_installer_failed">Couldn\'t launch installer.</string>
+    <string name="update_delete">Delete download</string>
+    <string name="update_deleted">Download deleted.</string>
 </resources>

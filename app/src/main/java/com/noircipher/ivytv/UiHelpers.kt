@@ -9,25 +9,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Small grey heading used at the top of a settings section. */
+/** A section heading inside a page: as prominent as the rows under it, so the hierarchy reads the right way up. */
 @Composable
 internal fun SectionTitle(text: String) {
     Text(
         text,
-        color = Color(0xFFBDBDBD),
+        color = Color.White,
         fontSize = TextSize.Body,
         fontWeight = FontWeight.Medium,
-        modifier = Modifier.padding(start = 12.dp, bottom = 8.dp)
+        modifier = Modifier.padding(start = Space.M, bottom = Space.S)
     )
 }
 
-/** Muted explanatory text shown under rows. */
+/** Muted explanatory text shown under rows. One line where it can be: a TV is read from three metres. */
 @Composable
 internal fun Hint(text: String) {
     Text(
         text,
-        color = Color(0xFFAAAAAA),
+        color = TextSecondary,
         fontSize = TextSize.Body,
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        modifier = Modifier.padding(horizontal = Space.M, vertical = Space.S)
     )
 }

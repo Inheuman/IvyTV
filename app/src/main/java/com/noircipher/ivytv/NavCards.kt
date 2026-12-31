@@ -126,10 +126,15 @@ internal val CardColor = Surface1
 
 internal val LOGO_SIZE_DP = CHANNEL_LOGO_DP.dp
 
+/** Muted tints for initials tiles: eight of them, chosen from the name so a channel always keeps its colour. */
+private val PlaceholderHues = floatArrayOf(18f, 40f, 160f, 190f, 210f, 260f, 300f, 340f)
+
 /** Initials on a tinted tile — shown until a logo has loaded, and for channels with no logo (or a broken one). */
 @Composable
 internal fun LogoPlaceholder(name: String, size: androidx.compose.ui.unit.Dp) {
-    val hue = remember(name) { (name.hashCode().toLong().let { abs(it) } % 360L).toFloat() }
+    val hue = remember(name) {
+        PlaceholderHues[(name.hashCode().toLong().let { abs(it) } % PlaceholderHues.size).toInt()]
+    }
     val initials = remember(name) {
         val words = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() && it[0].isLetterOrDigit() }
         when {
@@ -142,7 +147,7 @@ internal fun LogoPlaceholder(name: String, size: androidx.compose.ui.unit.Dp) {
         Modifier
             .size(size)
             .clip(RoundedCornerShape(Corner.Large))
-            .background(Color.hsv(hue, 0.45f, 0.30f)),
+            .background(Color.hsv(hue, 0.35f, 0.30f)),
         contentAlignment = Alignment.Center,
     ) {
         Text(initials, fontSize = TextSize.Headline, fontWeight = FontWeight.Bold, color = Color.hsv(hue, 0.30f, 0.92f))
@@ -218,22 +223,28 @@ internal fun ChannelCard(
                     )
                 }
                 if (isCurrent) {
-                    StreamBadge(Modifier.align(Alignment.BottomEnd).padding(6.dp))
+                    StreamBadge(Modifier.align(Alignment.BottomEnd).padding(Space.S))
                 }
                 if (isFav) {
-                    Icon(
-                        Icons.Filled.Favorite,
-                        contentDescription = "Favourite",
-                        tint = Color.White,
-                        modifier = Modifier
+                    // On a dark chip, so the heart reads over a white logo as well as over the card.
+                    Box(
+                        Modifier
                             .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .size(16.dp),
-                    )
+                            .padding(Space.S)
+                            .background(MarkChip, RoundedCornerShape(Corner.Small))
+                            .padding(Space.Xs),
+                    ) {
+                        Icon(
+                            Icons.Filled.Favorite,
+                            contentDescription = androidx.compose.ui.res.stringResource(R.string.card_favourite),
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(Space.S))
         // One line, like the recents cards: a rail is as tall as its tallest *visible* card, so a name that
         // wraps would make the rail grow and shrink while scrolling, shifting it up and down.
         Text(
@@ -252,11 +263,11 @@ internal fun ChannelCard(
 internal fun StreamBadge(modifier: Modifier = Modifier) {
     Canvas(
         modifier
-            .background(Color(0xCCFFFFFF), RoundedCornerShape(Corner.Small))
+            .background(BadgeChip, RoundedCornerShape(Corner.Small))
             .padding(2.5.dp)
             .size(12.dp, 10.dp)
     ) {
-        val red = Color(0xFFFF3B30)
+        val red = LiveColor
         val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
             width = 1.25.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round
         )
@@ -306,7 +317,7 @@ internal fun RecentCard(
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(Space.S))
         Text(channel.name, fontSize = TextSize.Label, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

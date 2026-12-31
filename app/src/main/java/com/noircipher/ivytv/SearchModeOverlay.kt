@@ -47,6 +47,9 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -57,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -123,7 +127,10 @@ fun SearchModeOverlay(
         }
     }
     val results = found.second
-    val searching = query.isNotBlank() && found.first != query
+val searching = query.isNotBlank() && found.first != query
+val startTyping = stringResource(R.string.search_start)
+val searchingLabel = stringResource(R.string.search_searching)
+val noMatch = stringResource(R.string.search_no_match)
     val recents = remember(recentSearches, table) { table.withLinks(recentSearches).window(0, 6) }
 
     fun typeText(s: String) { if (query.length < MAX_QUERY) query += s }
@@ -150,7 +157,7 @@ fun SearchModeOverlay(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF000000))
+            .background(Color.Black)
             .onPreviewKeyEvent(typing)
     ) {
         Column(
@@ -171,49 +178,48 @@ fun SearchModeOverlay(
             Row(
                 Modifier
                     .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                horizontalArrangement = Arrangement.spacedBy(Space.Xl),
                 verticalAlignment = Alignment.Top
             ) {
                 Box(
                     Modifier
                         .weight(2f)
                         .height(380.dp)
-                        .clip(RoundedCornerShape(Corner.Pill))
+                        .clip(RoundedCornerShape(Corner.Large))
                         .background(SearchOverlayCard)
                 ) {
                     val showingRecents = query.isBlank() && recents.isNotEmpty()
                     val shown: List<Channel> = if (showingRecents) recents else results
 
                     when {
-                        query.isBlank() && recents.isEmpty() -> CenteredHint("Start typing to search")
-                        searching && results.isEmpty() -> CenteredHint("Searching\u2026")
-                        query.isNotBlank() && results.isEmpty() -> CenteredHint("No channels match “${query.trim()}”")
+                        query.isBlank() && recents.isEmpty() -> CenteredHint(startTyping)
+                        searching && results.isEmpty() -> CenteredHint(searchingLabel)
+                        query.isNotBlank() && results.isEmpty() -> CenteredHint(String.format(noMatch, query.trim()))
                         else -> LazyColumn(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(12.dp),
+                                .padding(Space.M),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             item(key = "__header__") {
                                 Text(
-                                    text = when {
-                                        showingRecents -> "Recent"
-                                        searching -> "Searching\u2026"
-                                        results.size >= MAX_RESULTS -> "$MAX_RESULTS+ results"
-                                        results.size == 1 -> "1 result"
-                                        else -> "${results.size} results"
-                                    },
-                                    fontSize = TextSize.Label,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color(0xFF999999),
-                                    modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
+    text = when {
+        showingRecents -> stringResource(R.string.nav_recent)
+        searching -> searchingLabel
+        results.size >= MAX_RESULTS -> stringResource(R.string.search_many_results, MAX_RESULTS)
+        else -> pluralStringResource(R.plurals.search_results, results.size, results.size)
+    },
+    fontSize = TextSize.Label,
+    fontWeight = FontWeight.Medium,
+    color = TextSecondary,
+                                    modifier = Modifier.padding(start = Space.M, top = Space.Xs, bottom = Space.Xs)
                                 )
                             }
                             items(shown, key = { it.url }) { ch ->
                                 SearchOverlayItem(
                                     channel = ch,
-                                    showGroup = !showingRecents,
+
                                     isFavorite = ch.url in favs,
                                     onClick = { onChannelPicked(ch) },
                                     onLongClick = { onFavToggle(ch) },
@@ -222,7 +228,7 @@ fun SearchModeOverlay(
                             if (showingRecents) {
                                 item(key = "__clear__") {
                                     KeyboardKey(
-                                        "Clear recent",
+    stringResource(R.string.search_clear_recent),
                                         {
                                             // The list goes away, so move focus somewhere that stays.
                                             scope.launch {
@@ -238,7 +244,7 @@ fun SearchModeOverlay(
                     }
                 }
 
-                Column(Modifier.weight(3f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(3f), verticalArrangement = Arrangement.spacedBy(Space.M)) {
                     QwertyKeyboard(
                         firstKeyFocus = keyboardFocus,
                         onKey = { typeText(it) },
@@ -247,10 +253,10 @@ fun SearchModeOverlay(
                         onClear = { query = "" },
                     )
                     Text(
-                        voice.status ?: "Hold OK on a channel to add or remove a favourite",
-                        fontSize = TextSize.Label,
-                        color = Color.White.copy(alpha = 0.6f),
-                    )
+    voice.status ?: stringResource(R.string.search_hint),
+    fontSize = TextSize.Label,
+    color = TextSecondary,
+)
                 }
             }
 
@@ -262,7 +268,7 @@ fun SearchModeOverlay(
 @Composable
 private fun CenteredHint(text: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text = text, fontSize = TextSize.Title, color = Color.White.copy(alpha = 0.5f))
+        Text(text = text, fontSize = TextSize.Title, color = TextSecondary)
     }
 }
 
@@ -271,7 +277,6 @@ private fun CenteredHint(text: String) {
 private fun SearchOverlayItem(
     channel: Channel,
     isFavorite: Boolean,
-    showGroup: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -284,16 +289,25 @@ private fun SearchOverlayItem(
         border = focusRingBorder(RoundedCornerShape(Corner.Card)),
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (showGroup) 56.dp else 40.dp)
+            .height(56.dp)
+) {
+    val tint = androidx.tv.material3.LocalContentColor.current
+    Row(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = Space.L),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        val tint = androidx.tv.material3.LocalContentColor.current
-        Row(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
+        // The channel's logo leads every list in the app; search results are no different.
+        if (channel.logo != null) {
+            AsyncImage(
+                model = channel.logo,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(CHANNEL_LOGO_WIDTH_DP.dp / 2, CHANNEL_LOGO_DP.dp / 2).padding(end = Space.M),
+            )
+        }
+        Column(Modifier.weight(1f)) {
                 Text(
                     channel.name,
                     fontSize = TextSize.Body,
@@ -302,7 +316,7 @@ private fun SearchOverlayItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (showGroup) {
+                if (channel.group.isNotBlank()) {
                     Text(
                         channel.group,
                         fontSize = TextSize.Label,
@@ -315,9 +329,9 @@ private fun SearchOverlayItem(
             if (isFavorite) {
                 Icon(
                     painterResource(R.drawable.ic_heart_filled),
-                    contentDescription = "Favourite",
+                    contentDescription = stringResource(R.string.card_favourite),
                     tint = tint,
-                    modifier = Modifier.padding(horizontal = 8.dp).size(18.dp),
+                    modifier = Modifier.padding(horizontal = Space.S).size(18.dp),
                 )
             }
         }
@@ -340,10 +354,11 @@ private fun QwertyKeyboard(
 
         Column(
             Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(Space.S),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            for (row in listOf("1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM")) {
+            // Letters first, where the eye and the remote start; the digits have a row of their own below them.
+            for (row in listOf("QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM", "1234567890")) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     row.forEach { c ->
                         KeyboardKey(
@@ -357,9 +372,9 @@ private fun QwertyKeyboard(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                KeyboardKey("Space", onSpace, Modifier.width(span(6)))
-                KeyboardKey("Delete", onBackspace, Modifier.width(span(2)))
-                KeyboardKey("Clear", onClear, Modifier.width(span(2)))
+                KeyboardKey(stringResource(R.string.keyboard_space), onSpace, Modifier.width(span(6)))
+                KeyboardKey(stringResource(R.string.keyboard_delete), onBackspace, Modifier.width(span(2)))
+                KeyboardKey(stringResource(R.string.keyboard_clear), onClear, Modifier.width(span(2)))
             }
         }
     }
@@ -383,7 +398,7 @@ private fun KeyboardKey(
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
                 text = label,
-                fontSize = if (label.length > 1) 14.sp else 18.sp,
+                fontSize = if (label.length > 1) TextSize.Label else TextSize.Title,
                 fontWeight = FontWeight.Medium,
                 color = androidx.tv.material3.LocalContentColor.current,
                 maxLines = 1,

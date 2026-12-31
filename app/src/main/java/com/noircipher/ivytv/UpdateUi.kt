@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -46,21 +47,21 @@ private object Updater {
             try {
                 val found = UpdateChecker.check(ctx) { p -> scope.launch { if (job == self && progress != null) progress = p } }
                 apk = found
-                message = if (found != null) "Update ready to install." else "You're on the latest version."
+                message = if (found != null) ctx.getString(R.string.update_ready) else ctx.getString(R.string.update_latest)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message = "Couldn't download. Check the connection and try again."
+                message = ctx.getString(R.string.update_failed)
             }
             progress = null
         }
     }
 
-    fun cancel() {
+    fun cancel(ctx: Context) {
         job?.cancel()
         job = null
         progress = null
-        message = "Download cancelled."
+        message = ctx.getString(R.string.update_cancelled)
     }
 }
 
@@ -81,37 +82,37 @@ internal fun UpdateControls(autoFocusFirst: Boolean) {
     key(progress != null, apk != null) {
         when {
             progress != null -> {
-                Hint(if (progress >= 0f) "Downloading… ${(progress * 100).toInt()}%" else "Connecting…")
-                Spacer(Modifier.height(8.dp))
+                Hint(if (progress >= 0f) stringResource(R.string.update_downloading, (progress * 100).toInt()) else stringResource(R.string.update_connecting))
+                Spacer(Modifier.height(Space.S))
                 val shape = RoundedCornerShape(50)
-                Box(Modifier.fillMaxWidth().height(8.dp).background(Color(0x33FFFFFF), shape)) {
+                Box(Modifier.fillMaxWidth().height(8.dp).background(OutlineFaint, shape)) {
                     Box(
                         Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight()
                             .background(Color.White, shape)
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                Row2("Cancel download", false, autoFocus = focus) { used = true; Updater.cancel() }
+                Spacer(Modifier.height(Space.M))
+                Row2(stringResource(R.string.update_cancel), false, autoFocus = focus) { used = true; Updater.cancel(ctx) }
             }
             apk != null -> {
-                Row2("Install update", false, autoFocus = focus) {
+                Row2(stringResource(R.string.update_install), false, autoFocus = focus) {
                     try {
                         if (!UpdateChecker.installApk(ctx, apk)) {
-                            Updater.message = "Allow Ivy TV to install apps — the installer opens when you come back."
+                            Updater.message = ctx.getString(R.string.update_allow_installs)
                         }
                     } catch (t: Throwable) {
-                        Updater.message = "Couldn't launch installer."
+                        Updater.message = ctx.getString(R.string.update_installer_failed)
                     }
                 }
-                Row2("Check for a newer build", false) { used = true; Updater.start(ctx) }
-                Row2("Delete download", false) {
+                Row2(stringResource(R.string.update_check_newer), false) { used = true; Updater.start(ctx) }
+                Row2(stringResource(R.string.update_delete), false) {
                     used = true
                     UpdateChecker.delete(ctx)
                     Updater.apk = null
-                    Updater.message = "Download deleted."
+                    Updater.message = ctx.getString(R.string.update_deleted)
                 }
             }
-            else -> Row2("Check for updates", false, autoFocus = focus) { used = true; Updater.start(ctx) }
+            else -> Row2(stringResource(R.string.update_check), false, autoFocus = focus) { used = true; Updater.start(ctx) }
         }
     }
     Updater.message?.let { Hint(it) }

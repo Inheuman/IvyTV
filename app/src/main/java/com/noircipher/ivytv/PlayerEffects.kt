@@ -1,6 +1,5 @@
 package com.noircipher.ivytv
 
-import android.widget.Toast
 import android.os.SystemClock
 import android.content.Context
 
@@ -70,14 +69,10 @@ fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
         }
 
         // Keeps trying until the channel is changed: often at first, then less often.
+        // The viewer is told by the playback error banner (PlayerUiState.error), not by a toast.
         fun scheduleReconnect() {
             handler.removeCallbacks(reconnect)
             retries[0]++
-            // Say something when the retries start and when the pace drops, instead of only once
-            // deep into the attempts.
-            if (retries[0] == 1 || retries[0] == 11 || retries[0] == 21) {
-                Toast.makeText(ctx, "Reconnecting\u2026", Toast.LENGTH_SHORT).show()
-            }
             val wait = when {
                 retries[0] <= 10 -> 3_000L
                 retries[0] <= 20 -> 10_000L
@@ -89,11 +84,7 @@ fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 // A bad certificate will not fix itself, so say why instead of retrying.
-                val certificate = certificateMessage(error)
-                if (certificate != null) {
-                    Toast.makeText(ctx, certificate, Toast.LENGTH_LONG).show()
-                    return
-                }
+                if (certificateMessage(error) != null) return
                 // The old position no longer exists on the server: only the live point can play.
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && retries[0] < 3) {
                     retries[0]++
@@ -179,18 +170,43 @@ fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
 private fun stayAtLive(ctx: Context): Boolean =
     ctx.getSharedPreferences(Keys.FILE, Context.MODE_PRIVATE).stayLive
 
-/** Playback flags the UI reads. Backed by Compose state, so a change repaints the spinner and pause icon. */
+/** Playback flags the UI reads. Backed by Compose state, so a change repaints the spinner, the pause icon and the error banner. */
 @Stable
 class PlayerUiState {
     var buffering by mutableStateOf(false)
     var playWhenReady by mutableStateOf(true)
+    /** Why the stream failed, in one line, while it is failing; null whenever it is not. */
+    var error by mutableStateOf<String?>(null)
 }
 
-/** Mirrors [player]'s buffering / play-pause flags into [PlayerUiState] for as long as [player] is in use.
+/** One line on why a stream failed, for the playback error banner. The reason a viewer can act on, not an error name. */
+internal fun failureDetail(ctx: Context, error: PlaybackException): String = certificateMessage(error) ?: when {
+    error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> ctx.getString(R.string.play_error_http)
+    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+        error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT -> ctx.getString(R.string.play_error_network)
+    error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> ctx.getString(R.string.play_error_not_found)
+    error.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE ||
+        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+        error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+        error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ->
+        ctx.getString(R.string.play_error_not_a_stream)
+    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
+        error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
+        error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+        error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED -> ctx.getString(R.string.play_error_format)
+    else -> ctx.getString(R.string.play_error_unknown)
+}
+
+/**
+ * Mirrors [player]'s buffering, play-pause and error flags into [PlayerUiState] for as long as [player] is in use.
  *  While [active] — the controls are on screen — the flags are also re-read a few times a second, so the
- *  play/pause button can never stay out of step with the video if a player event went missing. */
+ *  play/pause button can never stay out of step with the video if a player event went missing.
+ */
 @Composable
 fun rememberPlayerUiState(player: ExoPlayer, active: Boolean = false): PlayerUiState {
+    val ctx = LocalContext.current
     val state = remember(player) {
         PlayerUiState().also {
             it.buffering = player.playbackState == Player.STATE_BUFFERING
@@ -201,10 +217,19 @@ fun rememberPlayerUiState(player: ExoPlayer, active: Boolean = false): PlayerUiS
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 state.buffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) state.error = null
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 state.playWhenReady = playWhenReady
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                state.error = failureDetail(ctx, error)
+            }
+
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                state.error = null
             }
         }
         player.addListener(listener)
@@ -293,7 +318,7 @@ fun HomeRowsEffect(table: ChannelTable, recent: List<String>) {
             runCatching {
                 // Only these few channels are copied out of the table.
                 val list = table.withLinks(recent).window(0, 20)
-                HomeChannels.sync(ctx, "recent", "Recently Watched", list)
+                HomeChannels.sync(ctx, "recent", ctx.getString(R.string.home_row_recent), list)
             }
         }
     }

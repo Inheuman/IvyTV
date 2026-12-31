@@ -289,8 +289,8 @@ fun EqualizerView(
         // the right edge of the screen so the user knows there's more content.
         LazyRow(
             state = bandRowState,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            contentPadding = PaddingValues(start = 4.dp, end = 120.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.Xs),
+            contentPadding = PaddingValues(start = Space.Xs, end = 120.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             itemsIndexed(EQ_LABELS) { i, label ->
@@ -311,15 +311,15 @@ fun EqualizerView(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Spacer(Modifier.height(Space.M))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.Xs)) {
             EQ_PRESETS.forEach { (name, values) ->
                 Box(Modifier.weight(1f)) {
                     Row2(name, values.contentEquals(gains), fillWidth = true) { onGains(values.copyOf()) }
                 }
             }
         }
-        Row2("Back", false) { onBack() }
+        Row2(androidx.compose.ui.res.stringResource(R.string.action_back), false) { onBack() }
     }
 }
 
@@ -384,14 +384,14 @@ private fun EqBand(
             fontSize = TextSize.Small,
             fontWeight = if (editing) FontWeight.Bold else FontWeight.Normal,
             color = content,
-            modifier = Modifier.padding(top = 4.dp)
+            modifier = Modifier.padding(top = Space.Xs)
         )
-        BandSlider(gain, content, editing, Modifier.weight(1f).width(40.dp).padding(vertical = 6.dp))
+        BandSlider(gain, content, editing, Modifier.weight(1f).width(40.dp).padding(vertical = Space.S))
         Text(
             label,
             fontSize = TextSize.Small,
             color = content,
-            modifier = Modifier.padding(bottom = 4.dp)
+            modifier = Modifier.padding(bottom = Space.Xs)
         )
     }
 }

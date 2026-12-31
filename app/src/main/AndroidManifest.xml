@@ -28,8 +28,8 @@
     <application
         android:name=".IvyTVApp"
         android:label="Ivy TV"
-        android:icon="@drawable/ic_launcher"
-        android:banner="@drawable/banner"
+        android:icon="@mipmap/ic_launcher"
+        android:banner="@mipmap/banner"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.TvIptv">
 
