@@ -149,14 +149,20 @@ private const val RAIL_RISE_DP = 14f
  * Google-TV style pivot for the horizontal rows: the focused item settles at 30% of the row. A single press
  * glides with a soft decelerating curve; while a key is held ([fast][0]) every step is a short linear tween,
  * so consecutive steps chain into one continuous glide instead of a stop-start stutter.
+ *
+ * Keys repeat in real time, but the TV's "Animator duration scale" shortens or stretches animations. The held
+ * step is divided by that [scale], so it still lasts until the next step; otherwise the row stops and starts.
  */
 @OptIn(ExperimentalFoundationApi::class)
-private class GoogleTvPivotSpec(private val fast: BooleanArray) : BringIntoViewSpec {
+private class GoogleTvPivotSpec(private val fast: BooleanArray, scale: Float) : BringIntoViewSpec {
     private val parentFraction: Float = 0.3f
     private val childFraction: Float = 0f
 
     private val tap = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-    private val held = tween<Float>(durationMillis = HELD_STEP_MS.toInt(), easing = LinearEasing)
+    private val held = tween<Float>(
+        durationMillis = (HELD_STEP_MS / if (scale > 0f) scale else 1f).toInt(),
+        easing = LinearEasing
+    )
 
     override val scrollAnimationSpec: AnimationSpec<Float>
         get() = if (fast[0]) held else tap
@@ -713,7 +719,12 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     }
 
     val fastScroll = remember { BooleanArray(1) }
-    val pivotSpec = remember { GoogleTvPivotSpec(fastScroll) }
+    val resolver = LocalContext.current.contentResolver
+    // Read each time the navigation UI opens, so a change in developer options is picked up.
+    val animationScale = remember {
+        android.provider.Settings.Global.getFloat(resolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    }
+    val pivotSpec = remember { GoogleTvPivotSpec(fastScroll, animationScale) }
 
     Box(
         Modifier
