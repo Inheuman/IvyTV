@@ -19,12 +19,13 @@ object Keys {
     const val APPS_DISABLED = "apps_disabled"
     const val APPS_ORDER = "apps_order"
     const val MEMORY_BY_LINK = "memory_by_link"
+    const val HASHED_IDS = "hashed_ids"
     const val EQ_GAINS = "eq_gains2"
     const val LIMITER_GAIN = "lim_gain"
 
-    fun lastUrl(playlist: Int) = "lasturl_$playlist"
-    fun context(playlist: Int) = "ctx_$playlist"
-    fun fetched(linkHash: Int) = "fetched_$linkHash"
+    fun lastUrl(playlist: String) = "lasturl_$playlist"
+    fun context(playlist: String) = "ctx_$playlist"
+    fun fetched(link: String) = "fetched_$link"
     fun pinned(key: Any) = "pinned_$key"
     fun hidden(key: Any) = "hidden_$key"
 }

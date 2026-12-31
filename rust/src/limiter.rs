@@ -93,9 +93,8 @@ impl Limiter {
         }
     }
 
-    /// With `enabled` false the audio is left untouched and only measured.
-    pub fn process(&mut self, pcm: &mut [i16], enabled: bool, gain_db: f32, meters: &mut [f32; METERS]) {
-        let gain = if enabled { 10f64.powf(f64::from(gain_db.clamp(0.0, 20.0)) / 20.0) } else { 1.0 };
+    pub fn process(&mut self, pcm: &mut [i16], gain_db: f32, meters: &mut [f32; METERS]) {
+        let gain = 10f64.powf(f64::from(gain_db.clamp(0.0, 20.0)) / 20.0);
         let mut input = [0.0f64; 2];
         let mut output = [0.0f64; 2];
         let mut lowest = 1.0f64;
@@ -106,23 +105,17 @@ impl Limiter {
                 if c < 2 { input[c] = input[c].max(x.abs()); }
                 peak = peak.max(x.abs() * gain);
             }
-            if enabled {
-                // Instant attack, smooth release. All channels share it, so the stereo image stays put.
-                let needed = if peak > CEILING { CEILING / peak } else { 1.0 };
-                if needed < self.envelope {
-                    self.envelope = needed;
-                } else {
-                    self.envelope += (needed - self.envelope) * self.release;
-                }
-                lowest = lowest.min(self.envelope);
+            // Instant attack, smooth release. All channels share it, so the stereo image stays put.
+            let needed = if peak > CEILING { CEILING / peak } else { 1.0 };
+            if needed < self.envelope {
+                self.envelope = needed;
             } else {
-                self.envelope = 1.0;
+                self.envelope += (needed - self.envelope) * self.release;
             }
+            lowest = lowest.min(self.envelope);
             let apply = gain * self.envelope;
             for (c, s) in frame.iter_mut().enumerate() {
-                if enabled {
-                    *s = (f64::from(*s) * apply).round().clamp(-32768.0, 32767.0) as i16;
-                }
+                *s = (f64::from(*s) * apply).round().clamp(-32768.0, 32767.0) as i16;
                 let y = f64::from(*s) / 32768.0;
                 if c < 2 { output[c] = output[c].max(y.abs()); }
                 let [first, second] = &mut self.state[c];
@@ -178,18 +171,20 @@ mod tests {
     fn never_passes_the_ceiling() {
         let mut pcm = sine(0.9, 48_000, 0.5);
         let mut m = [0.0; METERS];
-        Limiter::new(48_000, 2).process(&mut pcm, true, 12.0, &mut m);
+        Limiter::new(48_000, 2).process(&mut pcm, 12.0, &mut m);
         assert!(pcm.iter().all(|&s| f64::from(s).abs() <= CEILING * 32768.0 + 1.0));
         assert!(m[5] > 9.0, "reduction {}", m[5]);
     }
 
     #[test]
-    fn off_leaves_audio_alone_and_reads_reference_loudness() {
+    fn gain_zero_leaves_audio_alone_and_reads_reference_loudness() {
         // BS.1770: a 997 Hz sine at -23 dBFS in both channels reads -23 LUFS.
+        // With no gain there is nothing to bring down — the sine sits 22 dB under the ceiling —
+        // so the samples come back bit for bit while the meters still run.
         let mut pcm = sine(10f64.powf(-23.0 / 20.0), 48_000, 1.0);
         let before = pcm.clone();
         let mut m = [0.0; METERS];
-        Limiter::new(48_000, 2).process(&mut pcm, false, 12.0, &mut m);
+        Limiter::new(48_000, 2).process(&mut pcm, 0.0, &mut m);
         assert_eq!(pcm, before);
         assert!((m[4] + 23.0).abs() < 0.2, "LUFS {}", m[4]);
     }

@@ -62,7 +62,6 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import kotlinx.coroutines.delay
-import java.io.File
 
 /** LocalContext can be a ContextWrapper around the Activity (themes, locale overrides), so a plain cast can fail. */
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -75,7 +74,9 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 fun App(deepLink: String? = null) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences(Keys.FILE, Context.MODE_PRIVATE) }
-    var playlists by remember { mutableStateOf(loadPlaylists(prefs)) }
+    var playlists by remember {
+        mutableStateOf(loadPlaylists(prefs).also { migrateHashIds(prefs, ctx.filesDir, it) })
+    }
     var active by remember { mutableIntStateOf(prefs.getInt(Keys.ACTIVE_PLAYLIST, 0).coerceIn(0, maxOf(0, playlists.lastIndex))) }
     var adding by remember { mutableStateOf(false) }
     var editIndex by remember { mutableStateOf<Int?>(null) }
@@ -142,7 +143,7 @@ fun App(deepLink: String? = null) {
         val l = playlists.toMutableList().also { it.removeAt(i) }
         // Delete its saved copy too, unless another playlist uses the same link.
         if (l.none { it.url == gone }) {
-            File(ctx.filesDir, "pl_${gone.hashCode()}.m3u").delete()
+            playlistCache(ctx.filesDir, gone).delete()
             retire(cache.remove(gone))
             forgetPlaylist(prefs, gone)
         }
@@ -158,10 +159,9 @@ fun App(deepLink: String? = null) {
             return
         }
         if (link != old.url && playlists.count { it.url == old.url } == 1) {
-            val oh = old.url.hashCode()
-            movePlaylistSettings(prefs, oh, playlistId(link))
+            movePlaylistSettings(prefs, playlistId(old.url), playlistId(link))
             moveCategorySets(prefs, old.url, link)
-            File(ctx.filesDir, "pl_$oh.m3u").delete()
+            playlistCache(ctx.filesDir, old.url).delete()
             retire(cache.remove(old.url))
         }
         commit(playlists.toMutableList().also { it[i] = Playlist(newName.ifBlank { old.name }, link) }, active)
@@ -169,7 +169,7 @@ fun App(deepLink: String? = null) {
 
     suspend fun refreshActive(): Boolean {
         val link = activePl?.url ?: return false
-        val key = Keys.fetched(link.hashCode())
+        val key = Keys.fetched(playlistId(link))
         val before = prefs.getLong(key, 0L)
         val table = runCatching { loadChannels(ctx, prefs, link, force = true) }.getOrNull() ?: return false
         val ok = table.size > 0 && prefs.getLong(key, 0L) > before
@@ -212,7 +212,7 @@ fun App(deepLink: String? = null) {
         val link = activePl?.url ?: return@LaunchedEffect
         while (true) {
             delay(5 * 60 * 1000L)
-            if (System.currentTimeMillis() - prefs.getLong(Keys.fetched(link.hashCode()), 0L) >= SIX_HOURS) {
+            if (System.currentTimeMillis() - prefs.getLong(Keys.fetched(playlistId(link)), 0L) >= SIX_HOURS) {
                 val table = runCatching { loadChannels(ctx, prefs, link, force = true) }.getOrNull()
                 if (table != null) {
                     if (table.size > 0) {

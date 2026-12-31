@@ -73,7 +73,11 @@ fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
         fun scheduleReconnect() {
             handler.removeCallbacks(reconnect)
             retries[0]++
-            if (retries[0] == 4) Toast.makeText(ctx, "Reconnecting\u2026", Toast.LENGTH_SHORT).show()
+            // Say something when the retries start and when the pace drops, instead of only once
+            // deep into the attempts.
+            if (retries[0] == 1 || retries[0] == 11 || retries[0] == 21) {
+                Toast.makeText(ctx, "Reconnecting\u2026", Toast.LENGTH_SHORT).show()
+            }
             val wait = when {
                 retries[0] <= 10 -> 3_000L
                 retries[0] <= 20 -> 10_000L
@@ -98,6 +102,8 @@ fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
                     return
                 }
                 if (stayAtLive(ctx) && player.isCurrentMediaItemLive) player.seekToDefaultPosition()
+                // The seek that led here is over; a reconnect starts from a clean state.
+                seeking = false
                 scheduleReconnect()
             }
 
@@ -106,6 +112,7 @@ fun rememberAppPlayer(): Pair<ExoPlayer, IntArray> {
                 retries[0] = 0
                 played = false
                 liveStream = false
+                seeking = false
                 stalledAt = 0L
             }
 

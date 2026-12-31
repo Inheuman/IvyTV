@@ -13,8 +13,8 @@ import java.util.Locale
 /**
  * Installs an uncaught exception handler that writes the crash to a file before the process dies.
  *
- * The file lands in the app's external files directory, next to the backups:
- *   Android/data/com.noircipher.ivytv/files/Download/ivytv_crash_<timestamp>.txt
+ * The file lands in the app's external files directory:
+ *   Android/data/com.noircipher.ivytv/files/ivytv_crash_<timestamp>_<label>.txt
  *
  * Only the most recent N crash files are kept, so the folder doesn't fill up.
  */

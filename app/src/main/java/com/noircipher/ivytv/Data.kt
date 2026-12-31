@@ -27,14 +27,19 @@ private object NativeTable {
     @JvmStatic external fun fromPacked(packed: ByteArray): Long
     @JvmStatic external fun close(id: Long)
     @JvmStatic external fun size(id: Long): Int
-    /** Name, link, group and logo of one channel; empty when there is no such channel. */
-    @JvmStatic external fun row(id: Long, index: Int): Array<String>
+    /** Writes name, link, group and logo of one channel into [out]; all null when there is no such channel. */
+    @JvmStatic external fun row(id: Long, index: Int, out: Array<String?>)
     @JvmStatic external fun url(id: Long, index: Int): String?
     @JvmStatic external fun indexOfUrl(id: Long, url: ByteArray): Int
     @JvmStatic external fun group(id: Long, name: ByteArray): IntArray
     @JvmStatic external fun groupNames(id: Long): Array<String>
     @JvmStatic external fun positions(id: Long, urls: ByteArray): IntArray
     @JvmStatic external fun searchData(id: Long): ByteArray
+
+    /** One reusable row buffer per thread, so copying a channel out needs no new String[4] each time. */
+    internal val rowBuffer = object : ThreadLocal<Array<String?>>() {
+        override fun initialValue(): Array<String?> = arrayOfNulls(4)
+    }
 }
 
 /**
@@ -46,9 +51,11 @@ class ChannelTable private constructor(private var id: Long, val size: Int) : Au
 
     /** The channel at [index]. */
     operator fun get(index: Int): Channel {
-        val fields = NativeTable.row(id, index)
-        check(fields.isNotEmpty()) { "This channel table has been closed" }
-        return Channel(fields[0], fields[1], fields[2], fields[3].ifEmpty { null })
+        val fields = NativeTable.rowBuffer.get()
+        fields.fill(null)
+        NativeTable.row(id, index, fields)
+        check(fields[0] != null) { "This channel table has been closed" }
+        return Channel(fields[0]!!, fields[1]!!, fields[2]!!, fields[3]!!.ifEmpty { null })
     }
 
     /** The link of the channel at [index]. */
@@ -86,13 +93,17 @@ class ChannelTable private constructor(private var id: Long, val size: Int) : Au
 
     /** Frees the native memory. The table cannot be read afterwards. */
     override fun close() {
-        if (id != 0L) {
-            NativeTable.close(id)
-            id = 0L
+        synchronized(this) {
+            if (id != 0L) {
+                NativeTable.close(id)
+                id = 0L
+            }
         }
     }
 
-    protected fun finalize() = close()
+    // No finalizer. A table is owned by whoever parsed it and closed through the retire path or a
+    // DisposableEffect; a finalizer could free the native memory while a reader on another thread
+    // is still using it, which is worse than the leak of a table nobody closed.
 
     companion object {
         /** Reads a saved playlist. Throws [IOException] when the file cannot be read. */
@@ -202,7 +213,9 @@ fun loadPlaylists(p: SharedPreferences): List<Playlist> {
 }
 
 fun savePlaylists(p: SharedPreferences, l: List<Playlist>) {
+    // A tab or newline inside a field would break the one-line-per-playlist format; keep both clean.
+    val bad = Regex("[\t\n\r]")
     p.edit().putString(Keys.PLAYLISTS, l.joinToString("\n") {
-        it.name.replace(Regex("[\t\n]"), " ") + "\t" + it.url.trim()
+        it.name.replace(bad, " ") + "\t" + it.url.replace(bad, " ").trim()
     }).remove(Keys.LEGACY_URL).apply()
 }

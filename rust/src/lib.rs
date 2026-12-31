@@ -44,6 +44,14 @@ fn with_table<T>(id: i64, missing: T, f: impl FnOnce(&Table) -> T) -> T {
     table.map(|table| f(&table)).unwrap_or(missing)
 }
 
+/// Like [with_table], but the table may be borrowed only inside [f] — for work that reads its
+/// packed bytes directly (a channel row) instead of copying them out first. The map lock is
+/// released before [f] runs, so callers never serialize on each other.
+fn with_table_ref<R>(id: i64, f: impl for<'a> FnOnce(Option<&'a Table>) -> R) -> R {
+    let table = TABLES.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned();
+    f(table.as_deref())
+}
+
 fn utf8(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -109,23 +117,35 @@ pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_size<'local>(
     with_table(id, 0, |table| table.len() as i32)
 }
 
-/// The name, link, group and logo of one channel, each as a string. An empty array if there is no such
-/// channel, which also tells Kotlin that the table has been released.
+/// Writes the name, link, group and logo of one channel into `out` (a String[4] that Kotlin owns
+/// and reuses), or nulls it when there is no such channel — which also tells Kotlin that the
+/// table has been released. The strings are built straight out of the packed bytes, so a channel
+/// copy allocates nothing on this side.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_row<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     id: i64,
     index: i32,
-) -> JObjectArray<'local> {
-    env.with_env(|env| -> jni::errors::Result<JObjectArray<'local>> {
-        let row: Option<[String; 4]> = with_table(id, None, |table| {
-            table.row(index.max(0) as usize).map(|fields| std::array::from_fn(|i| utf8(fields[i])))
-        });
-        match row {
-            Some(fields) => string_array(env, &fields),
-            None => string_array(env, &[]),
-        }
+    out: JObjectArray<'local>,
+) {
+    env.with_env(|env| -> jni::errors::Result<()> {
+        with_table_ref(id, |table| -> jni::errors::Result<()> {
+            match table.and_then(|table| table.row(index.max(0) as usize)) {
+                Some(fields) => {
+                    for (i, field) in fields.iter().enumerate() {
+                        let string = env.new_string(String::from_utf8_lossy(field))?;
+                        out.set_element(env, i, string)?;
+                    }
+                }
+                None => {
+                    for i in 0..4 {
+                        out.set_element(env, i, JObject::null())?;
+                    }
+                }
+            }
+            Ok(())
+        })
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -255,7 +275,6 @@ pub extern "system" fn Java_com_noircipher_ivytv_NativeLimiter_process<'local>(
     handle: i64,
     pcm: JByteBuffer<'local>,
     bytes: i32,
-    enabled: bool,
     gain_db: f32,
     meters: JByteBuffer<'local>,
 ) {
@@ -264,6 +283,9 @@ pub extern "system" fn Java_com_noircipher_ivytv_NativeLimiter_process<'local>(
         let out = env.get_direct_buffer_address(&meters)?;
         let fits = env.get_direct_buffer_capacity(&pcm)? >= bytes.max(0) as usize
             && env.get_direct_buffer_capacity(&meters)? >= METERS * 4;
+        // A buffer that is not 2-byte aligned for i16 samples (or 4-byte for the meters) can only
+        // come from a programming error: the audio then passes through untouched rather than
+        // crashing the audio thread. An odd byte count likewise leaves the final byte alone.
         if handle == 0 || !fits || data as usize % 2 != 0 || out as usize % 4 != 0 {
             return Ok(());
         }
@@ -272,7 +294,7 @@ pub extern "system" fn Java_com_noircipher_ivytv_NativeLimiter_process<'local>(
             let chain = &mut *(handle as *mut Chain);
             let samples = std::slice::from_raw_parts_mut(data.cast::<i16>(), bytes.max(0) as usize / 2);
             chain.eq.process(samples);
-            chain.limiter.process(samples, enabled, gain_db, &mut *out.cast::<[f32; METERS]>());
+            chain.limiter.process(samples, gain_db, &mut *out.cast::<[f32; METERS]>());
         }
         Ok(())
     })

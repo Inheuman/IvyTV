@@ -10,8 +10,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 const val SIX_HOURS = 6L * 60 * 60 * 1000
 
@@ -86,10 +86,15 @@ object Net {
  * One refresh at a time per playlist. Several parts of the app can ask for the same playlist
  * together (the screen that opened it, the five-minute refresh, Settings), and they all write
  * the same file; without this they could interleave and leave a half-written copy behind.
+ * The locks are striped over sixteen mutexes instead of one per link: the guarantee is the same
+ * (a playlist never refreshes against itself), and links that are gone leave nothing behind.
  */
-private val playlistLocks = ConcurrentHashMap<String, Mutex>()
+private val playlistLocks = Array(16) { Mutex() }
 
-private fun lockFor(url: String): Mutex = playlistLocks.getOrPut(url) { Mutex() }
+private fun lockFor(url: String): Mutex = playlistLocks[url.hashCode() and 15]
+
+/** The playlists.db that an earlier version left behind has been cleaned up once. */
+private val legacyDbRemoved = AtomicBoolean(false)
 
 /**
  * Uses the saved copy while it is under 6 hours old; otherwise downloads again
@@ -100,11 +105,12 @@ private fun lockFor(url: String): Mutex = playlistLocks.getOrPut(url) { Mutex() 
  */
 suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, force: Boolean): ChannelTable =
     withContext(Dispatchers.IO) {
-        val file = File(ctx.filesDir, "pl_${url.hashCode()}.m3u")
-        val key = "fetched_${url.hashCode()}"
+        val file = playlistCache(ctx.filesDir, url)
+        val key = Keys.fetched(playlistId(url))
         val askedAt = System.currentTimeMillis()
 
-        ctx.deleteDatabase("playlists.db") // left behind by an earlier version
+        // deleteDatabase hits the disk, so this cleanup runs once per process, not on every refresh.
+        if (legacyDbRemoved.compareAndSet(false, true)) ctx.deleteDatabase("playlists.db")
 
         lockFor(url).withLock {
             val fetchedAt = prefs.getLong(key, 0L)
@@ -130,7 +136,17 @@ suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, fo
                     temp.delete()
                 }
             } catch (e: Exception) {
-                if (file.exists()) ChannelTable.parse(file) else throw e
+                // The download failed; fall back to the saved copy. A copy that can no longer be
+                // read is not a fallback but a second failure: drop it and report the download
+                // problem, which is the one the user can act on.
+                if (file.exists()) {
+                    try {
+                        return@withLock ChannelTable.parse(file)
+                    } catch (unreadable: Exception) {
+                        file.delete()
+                        throw e
+                    }
+                } else throw e
             }
         }
     }

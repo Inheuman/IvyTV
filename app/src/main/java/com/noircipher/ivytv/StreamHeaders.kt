@@ -7,7 +7,11 @@ import javax.net.ssl.SSLPeerUnverifiedException
 
 /** Handles links written as "http://host/stream|User-Agent=x&Referer=y". */
 object StreamHeaders {
-    /** Headers of the channel that is playing now. */
+    /**
+     * Headers of the channel that is playing now. Only one player ever streams at a time — the
+     * spare one is built ready but never prepares — so "now" is unambiguous, and PlayerScreen
+     * applies them on the main thread right before the channel's own requests go out.
+     */
     @Volatile var current: Map<String, String> = emptyMap()
 
     /** Remembers the headers after "|" and returns the link without them. */
@@ -16,13 +20,19 @@ object StreamHeaders {
         current = extra.split('&').mapNotNull { part ->
             val name = part.substringBefore('=', "").trim()
             val value = Uri.decode(part.substringAfter('=', "")).trim()
-            // Skip anything that is not legal in an HTTP header, which would crash the request.
-            val legal = name.isNotEmpty() && name.all { it.code in 33..126 } &&
-                value.isNotEmpty() && value.all { it.code in 32..126 }
+            // Names must be HTTP tokens (no ':' or other separators) and values printable ASCII:
+            // OkHttp rejects anything else itself, so a header it would reject is skipped instead
+            // of sent broken. A tab is legal in a value.
+            val legal = name.isNotEmpty() && name.all(::isTokenChar) &&
+                value.isNotEmpty() && value.all { it.code == 9 || it.code in 32..126 }
             if (legal) name to value else null
         }.toMap()
         return url.substringBefore('|')
     }
+
+    /** An RFC 7230 token character: a letter, a digit, or one of !#$%&'*+-.^_`|~. */
+    private fun isTokenChar(c: Char): Boolean =
+        c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "!#$%&'*+-.^_`|~"
 }
 
 /** A readable message if [error] was caused by a bad SSL certificate, otherwise null. */

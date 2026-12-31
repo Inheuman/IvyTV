@@ -51,6 +51,8 @@ object PlayerPool {
     private var spare: ExoPlayer? = null
     private var spareEq: EqualizerProcessor? = null
     private var warmQueued = false
+    /** Bumped by [releaseSpare]; a queued warm-up from before the release no longer builds. */
+    private var spareGeneration = 0
 
     /** Returns the spare player if there is one, otherwise builds one. */
     fun take(ctx: Context): ExoPlayer {
@@ -68,14 +70,24 @@ object PlayerPool {
         return player
     }
 
+    /** Frees the spare. Called when the activity dies: a spare that no one will take is a leak. */
+    fun releaseSpare() {
+        spareGeneration++
+        spare?.release()
+        spare = null
+        spareEq = null
+    }
+
     /** Builds the spare once the main thread is idle, so it never competes with the first frame. */
     fun scheduleWarm(ctx: Context) {
         if (spare != null || warmQueued) return
         warmQueued = true
         val app = ctx.applicationContext
+        val generation = spareGeneration
         android.os.Looper.getMainLooper().queue.addIdleHandler {
             warmQueued = false
-            if (spare == null) {
+            // A releaseSpare between scheduling and now means the spare is not wanted any more.
+            if (spare == null && generation == spareGeneration) {
                 // Building a player registers its equalizer as the live one; keep the playing player's.
                 val playing = AppEqualizer.processor()
                 runCatching {

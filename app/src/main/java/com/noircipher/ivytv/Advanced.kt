@@ -22,6 +22,16 @@ fun canOverlay(ctx: Context): Boolean = Build.VERSION.SDK_INT < 29 || Settings.c
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
+        // The receiver is exported, and a manifest-declared one can also be handed other
+        // broadcasts (an OEM boot variant, or anything another app sends explicitly). Only the
+        // boot actions the manifest listens for may start the player.
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON",
+            -> Unit
+            else -> return
+        }
         val prefs = ctx.getSharedPreferences(Keys.FILE, Context.MODE_PRIVATE)
         // The launcher mode opens Ivy TV at boot too. Set as the home app, the system starts it anyway.
         if (!prefs.startOnBoot && !prefs.launcherMode) return

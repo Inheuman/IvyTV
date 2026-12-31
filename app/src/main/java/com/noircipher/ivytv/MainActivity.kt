@@ -18,7 +18,9 @@ class MainActivity : ComponentActivity() {
 
     private fun read(i: Intent?) {
         val d = i?.data
-        deepLink.value = if (d?.host == "play") d.getQueryParameter("u") else null
+        // Only the app's own tviptv://play links are deep links; a link of some other scheme that
+        // happens to carry the same host must not reach the player.
+        deepLink.value = if (d?.scheme == "tviptv" && d.host == "play") d.getQueryParameter("u") else null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,6 +58,12 @@ class MainActivity : ComponentActivity() {
         // setting "Remove animations") reaches the app the moment it returns to the foreground, as Compose's own
         // scaling does.
         MotionScale.refresh(this)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // The spare player exists for the next play; with the activity gone it would only leak.
+        PlayerPool.releaseSpare()
     }
 
     override fun onNewIntent(intent: Intent) {

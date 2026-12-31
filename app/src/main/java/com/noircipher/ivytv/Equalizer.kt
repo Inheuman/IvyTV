@@ -57,6 +57,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
@@ -140,6 +141,11 @@ class EqualizerProcessor : BaseAudioProcessor() {
     }
 
     private var limiter = 0L
+    private var channels = 1
+    /** True when the sink hands over float samples; the DSP itself always runs on 16-bit. */
+    private var floatPcm = false
+    /** Scratch buffer with the same samples as 16-bit, for the Rust DSP to work on. */
+    private var intPcm = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder())
     val meters: ByteBuffer = ByteBuffer.allocateDirect(NativeLimiter.METERS * 4).order(ByteOrder.nativeOrder())
 
     private fun releaseLimiter() {
@@ -150,12 +156,18 @@ class EqualizerProcessor : BaseAudioProcessor() {
     override fun onReset() = releaseLimiter()
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount !in 1..8) {
+        // 16-bit is what the sink hands over normally. Float is accepted too, so a device (or a
+        // future sink setting) that plays in float still gets the equalizer instead of no sound.
+        floatPcm = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && !floatPcm ||
+            inputAudioFormat.channelCount !in 1..8
+        ) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
+        channels = inputAudioFormat.channelCount
         applied = null
         releaseLimiter()
-        limiter = NativeLimiter.create(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
+        limiter = NativeLimiter.create(inputAudioFormat.sampleRate, channels)
         return inputAudioFormat
     }
 
@@ -163,15 +175,31 @@ class EqualizerProcessor : BaseAudioProcessor() {
     override fun queueInput(inputBuffer: ByteBuffer) {
         val size = inputBuffer.remaining()
         if (size == 0) return
-        val out = replaceOutputBuffer(size)
-        out.put(inputBuffer)
-        out.flip()
         val gains = gainsDb
         if (applied !== gains) {
             NativeLimiter.setGains(limiter, gains)
             applied = gains
         }
-        NativeLimiter.process(limiter, out, size, true, AppEqualizer.limiterGainDb, meters)
+        if (!floatPcm) {
+            val out = replaceOutputBuffer(size)
+            out.put(inputBuffer)
+            out.flip()
+            NativeLimiter.process(limiter, out, size, AppEqualizer.limiterGainDb, meters)
+            return
+        }
+        // Float in, float out, with the DSP run on a 16-bit copy in between.
+        val bytes = size / 4 * 2
+        if (intPcm.capacity() < bytes) {
+            intPcm = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
+        }
+        intPcm.clear().limit(bytes)
+        while (intPcm.hasRemaining()) {
+            intPcm.putShort((inputBuffer.float * 32768f).roundToInt().coerceIn(-32768, 32767).toShort())
+        }
+        NativeLimiter.process(limiter, intPcm, bytes, AppEqualizer.limiterGainDb, meters)
+        val out = replaceOutputBuffer(size)
+        intPcm.flip()
+        while (out.hasRemaining()) out.putFloat(intPcm.short / 32768f)
     }
 }
 
@@ -186,7 +214,8 @@ object AppEqualizer {
     /** Copies the playing processor's latest levels into [into]. */
     fun readMeters(into: FloatArray): Boolean {
         val buffer = current?.meters ?: return false
-        for (i in into.indices) into[i] = buffer.getFloat(i * 4)
+        // The native side publishes exactly METERS floats; never read past them.
+        for (i in 0 until minOf(into.size, NativeLimiter.METERS)) into[i] = buffer.getFloat(i * 4)
         return true
     }
 
@@ -209,15 +238,15 @@ object AppEqualizer {
     }
 
     fun load(p: SharedPreferences) {
-        // Earlier versions had an on/off switch. If it was off, start flat so the sound does not change.
-        if (!p.getBoolean("eq_on", true) || !p.getBoolean("adv_features", true)) {
-            p.edit().remove(Keys.EQ_GAINS).apply()
-        }
-        p.edit().remove("eq_on").remove("adv_features").apply()
+        // Earlier versions had on/off switches. One edit commits everything: if a switch was off,
+        // the saved value starts flat; the switches themselves go.
+        val legacyEq = !p.getBoolean("eq_on", true) || !p.getBoolean("adv_features", true)
+        val legacyLimiter = !p.getBoolean("lim_on", true)
+        val e = p.edit()
+        if (legacyEq) e.remove(Keys.EQ_GAINS)
+        if (legacyLimiter) e.remove(Keys.LIMITER_GAIN)
+        e.remove("eq_on").remove("adv_features").remove("lim_on").apply()
         update(parseGains(p.getString(Keys.EQ_GAINS, null)))
-        // There used to be an on/off switch. If it was off, start at 0 dB so nothing gets louder.
-        if (!p.getBoolean("lim_on", true)) p.edit().remove(Keys.LIMITER_GAIN).apply()
-        p.edit().remove("lim_on").apply()
         limiterGainDb = p.getFloat(Keys.LIMITER_GAIN, 0f).coerceIn(0f, MAX_GAIN_DB)
     }
 }

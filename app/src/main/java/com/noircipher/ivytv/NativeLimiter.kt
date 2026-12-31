@@ -11,7 +11,5 @@ internal object NativeLimiter {
     @JvmStatic external fun create(rate: Int, channels: Int): Long
     @JvmStatic external fun destroy(handle: Long)
     @JvmStatic external fun setGains(handle: Long, gains: FloatArray)
-    @JvmStatic external fun process(
-        handle: Long, pcm: ByteBuffer, bytes: Int, enabled: Boolean, gainDb: Float, meters: ByteBuffer
-    )
+    @JvmStatic external fun process(handle: Long, pcm: ByteBuffer, bytes: Int, gainDb: Float, meters: ByteBuffer)
 }
