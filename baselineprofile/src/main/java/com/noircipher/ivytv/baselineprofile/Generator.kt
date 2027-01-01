@@ -76,18 +76,13 @@ class Generator {
     }
 
     private fun MacrobenchmarkScope.addPlaylistIfNeeded() {
-        if (!device.wait(Until.hasObject(By.text("M3U URL")), 5_000)) return
+        if (!device.wait(Until.hasObject(By.text("Add playlist")), 5_000)) return
         val url = requireNotNull(InstrumentationRegistry.getArguments().getString("playlist"))
 
         // Capture everything the typing and the submit need while the accessibility
         // tree is still pristine. Once a text field gains input focus, Compose can
         // drop nodes from the tree on this emulator — that is what silently swallowed
         // the "Connect" click before (findObject returned null and ?.click() no-oped).
-        val labelBounds = device.findObject(By.text("M3U URL"))?.visibleBounds
-        val urlFieldBounds = device.findObjects(By.clazz("android.widget.EditText"))
-            .maxByOrNull { it.visibleBounds.bottom }?.visibleBounds
-        val connectBounds = device.findObject(By.text("Connect"))?.visibleBounds
-
         // The on-screen keyboard covers the lower half of the form, so switch every
         // IME off before typing, and wait until none is left: a lingering keyboard
         // window eats the injected keys.
@@ -99,11 +94,17 @@ class Generator {
                 Thread.sleep(1_000)
             }
 
+            device.waitForIdle()
+            val labelBounds = device.findObject(By.text("Playlist link"))?.visibleBounds
+            val urlFieldBounds = device.findObjects(By.clazz("android.widget.EditText"))
+                .maxByOrNull { it.visibleBounds.bottom }?.visibleBounds
+            val connectBounds = device.findObject(By.text("Add"))?.visibleBounds
+
             // Fill the URL field. Typing always lands in the focused field, so never
             // rely on DPAD navigation here: on this emulator the initial focus does
             // not reliably leave the Name field, which once typed the URL into the
             // playlist name. Every plan is followed by a verification that the text
-            // really arrived in the field below the "M3U URL" label.
+            // really arrived in the field below the "Playlist link" label.
             var typed = false
             for (tap in tapPlans(labelBounds, urlFieldBounds)) {
                 tap()
@@ -125,13 +126,13 @@ class Generator {
             // the playlist. Raw taps on the captured Connect coordinates and a fresh
             // accessibility click are the fallbacks.
             device.pressKeyCode(KEYCODE_ENTER)
-            if (!device.wait(Until.gone(By.text("M3U URL")), 10_000) && connectBounds != null) {
+            if (!device.wait(Until.gone(By.text("Add playlist")), 10_000) && connectBounds != null) {
                 device.executeShellCommand("input tap ${connectBounds.centerX()} ${connectBounds.centerY()}")
             }
-            if (!device.wait(Until.gone(By.text("M3U URL")), 10_000)) {
-                device.findObject(By.text("Connect"))?.click()
+            if (!device.wait(Until.gone(By.text("Add playlist")), 10_000)) {
+                device.findObject(By.text("Add"))?.click()
             }
-            check(device.wait(Until.gone(By.text("M3U URL")), 30_000)) {
+            check(device.wait(Until.gone(By.text("Add playlist")), 30_000)) {
                 (if (typed) "Playlist did not load" else "Typing was never verified and the form did not close") +
                     ". On screen: " + visibleText()
             }
@@ -167,14 +168,14 @@ class Generator {
     }
 
     /**
-     * True when a node showing exactly [url] sits below the "M3U URL" label, i.e. inside
+     * True when a node showing exactly [url] sits below the "Playlist link" label, i.e. inside
      * the URL field. Deliberately uses the one query mechanism that reliably exposes
      * Compose text on this emulator — a textStartsWith("") scan compared client-side:
      * the exact selector (By.text with the 120-char URL) returned no matches even while
      * the very same scan showed the URL in the field (11:47 run).
      */
     private fun MacrobenchmarkScope.urlFieldHasText(url: String): Boolean {
-        val label = device.findObjects(By.textStartsWith("")).firstOrNull { it.text == "M3U URL" }
+        val label = device.findObjects(By.textStartsWith("")).firstOrNull { it.text == "Playlist link" }
             ?: return false
         val labelTop = label.visibleBounds.top
         return device.findObjects(By.textStartsWith(""))
@@ -182,7 +183,7 @@ class Generator {
     }
 
     // On this screen UiAutomator only reliably surfaces the static texts ("Add Link",
-    // "Name", "M3U URL", "Connect"), so include the class names in the dump to make
+    // "Name", "Playlist link", "Connect"), so include the class names in the dump to make
     // failures diagnosable.
     private fun MacrobenchmarkScope.visibleText() =
         device.findObjects(By.textStartsWith(""))
