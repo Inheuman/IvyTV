@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -127,12 +128,11 @@ import kotlinx.coroutines.launch
 
 // Holding left/right on the channel row speeds up: one extra card per step after the first threshold, two
 // after the second.
-private const val ACCEL_FIRST_MS = 1200L
 
-private const val ACCEL_SECOND_MS = 3000L
 
 // Predictive prefetch window, in cards, ahead of / behind the direction of travel.
 private const val PREFETCH_AHEAD = 14
+private val CARD_STEP = 152.dp // a 132 dp card and the 20 dp gap after it
 private const val PREFETCH_ON_SWITCH = 8 // fewer decodes while a new list is fading in
 
 private const val PREFETCH_BEHIND = 4
@@ -193,7 +193,12 @@ fun AnimatedVisibilityScope.TvNavigationUi(
         i.coerceAtLeast(0).coerceAtMost(channels.lastIndex.coerceAtLeast(0)) // 0 for an empty list
     }
     val openFocusUrl = remember { if (channels.isEmpty()) null else channels.urlAt(openIndex) }
-    val channelRowState = rememberLazyListState((openIndex - 1).coerceAtLeast(0))
+    // The next six cards are built in spare time between frames, so a held key does not have to build
+    // them in the frame that shows them. One stays built behind.
+    val channelRowState = rememberLazyListState(
+        cacheWindow = remember { LazyLayoutCacheWindow(ahead = CARD_STEP * 6, behind = CARD_STEP) },
+        initialFirstVisibleItemIndex = (openIndex - 1).coerceAtLeast(0),
+    )
     val categoryRowState = rememberLazyListState((groupNames.indexOf(group) - 1).coerceAtLeast(0))
     val playlistRowState = rememberLazyListState((active - 1).coerceAtLeast(0))
 
@@ -218,8 +223,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     val categoryBounce = remember { EdgeBounce() }
     val playlistBounce = remember { EdgeBounce() }
     val addPlaylistFocus = remember { FocusRequester() }
-    val holdStartAt = remember { LongArray(1) }
-    val holdSteps = remember { IntArray(1) }
 
     var targetUrl by remember { mutableStateOf(openFocusUrl) } // the card that takes focus when asked
     var typedNumber by remember { mutableStateOf("") }
@@ -450,7 +453,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
         bounce: EdgeBounce,
         focused: IntArray,
         lastIndex: () -> Int,
-        accelerate: Boolean,
         up: (() -> Boolean)?,
         down: (() -> Boolean)?,
     ): (KeyEvent) -> Boolean = handler@{ e ->
@@ -468,23 +470,10 @@ fun AnimatedVisibilityScope.TvNavigationUi(
             }
             KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT -> {
                 val dir = if (kc == KEYCODE_DPAD_RIGHT) 1 else -1
-                val now = System.currentTimeMillis()
                 if (repeatCount == 0) {
-                    holdStartAt[0] = now
-                    holdSteps[0] = 0
                     val i = focused[0]
                     if (i >= 0 && ((dir > 0 && i >= lastIndex()) || (dir < 0 && i <= 0))) {
                         scope.launch { bounce.play(dir) }
-                    }
-                } else if (accelerate) {
-                    if (holdStartAt[0] == 0L) holdStartAt[0] = now
-                    val held = now - holdStartAt[0]
-                    // At most one extra card per step: every other step at first, then every step.
-                    holdSteps[0]++
-                    val extra = held > MotionScale.pace(ACCEL_SECOND_MS) ||
-                        (held > MotionScale.pace(ACCEL_FIRST_MS) && holdSteps[0] % 2 == 0)
-                    if (extra) {
-                        focusManager.moveFocus(if (dir > 0) FocusDirection.Right else FocusDirection.Left)
                     }
                 }
                 false // the normal one-step move still happens
@@ -494,12 +483,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     }
 
     val fastScroll = remember { BooleanArray(1) }
-    val resolver = LocalContext.current.contentResolver
-    // Read each time the navigation UI opens, so a change in developer options is picked up.
-    val animationScale = remember {
-        android.provider.Settings.Global.getFloat(resolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-    }
-    val pivotSpec = remember { GoogleTvPivotSpec(fastScroll, animationScale) }
+    val pivotSpec = remember { GoogleTvPivotSpec(fastScroll) }
 
     Box(
         Modifier
@@ -604,7 +588,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                         bounce = recentBounce,
                                         focused = focusedRecent,
                                         lastIndex = { recents.lastIndex },
-                                        accelerate = false,
                                         up = null,
                                         down = ::toChannel,
                                     )
@@ -656,7 +639,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                             bounce = channelBounce,
                                             focused = focusedChannel,
                                             lastIndex = { shownChannels.lastIndex },
-                                            accelerate = true,
                                             up = if (recents.isEmpty()) null else ::toRecents,
                                             down = ::toCategory,
                                         )
@@ -758,7 +740,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                     bounce = categoryBounce,
                                     focused = focusedCategory,
                                     lastIndex = { groupNames.lastIndex + if (hiddenGroups.isEmpty()) 0 else 1 },
-                                    accelerate = true,
                                     up = ::toChannel,
                                     down = ::toPlaylist,
                                 )
@@ -844,7 +825,6 @@ val isLast = index == groupNames.lastIndex
                                         bounce = playlistBounce,
                                         focused = focusedPlaylist,
                                         lastIndex = { playlists.size }, // the last item is "Add playlist"
-                                        accelerate = false,
                                         up = ::toCategory,
                                         down = ::downFromPlaylists,
                                     )
@@ -934,7 +914,6 @@ val isLast = index == groupNames.lastIndex
                                             bounce = appsBounce,
                                             focused = focusedApp,
                                             lastIndex = { appRowsCount - 1 }, // item 0 is the settings tile
-                                            accelerate = false,
                                             up = ::upFromApps,
                                             down = null, // held Down stops here: this is the bottom rail
                                         ),

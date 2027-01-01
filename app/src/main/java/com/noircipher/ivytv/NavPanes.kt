@@ -126,6 +126,7 @@ import kotlinx.coroutines.launch
 // scales that glide by the animator duration scale, so the pacing is scaled with it (MotionScale.pace), and the
 // steps chain into one continuous glide at every scale instead of stopping and starting between them.
 internal const val HELD_STEP_MS = 90L
+internal const val HELD_OVERLAP_MS = 20L
 
 internal const val HELD_STEP_VERTICAL_MS = 160L
 
@@ -134,17 +135,18 @@ internal const val HELD_STEP_VERTICAL_MS = 160L
  * glides with a soft decelerating curve; while a key is held ([fast][0]) every step is a short linear tween,
  * so consecutive steps chain into one continuous glide instead of a stop-start stutter.
  *
- * Keys repeat in real time, but the TV's "Animator duration scale" shortens or stretches animations. The held
- * step is divided by that [scale], so it still lasts until the next step; otherwise the row stops and starts.
+ * The held step is a little longer than the time between steps. Both are scaled by the TV's "Animator duration
+ * scale" (Compose scales the animation, MotionScale.pace the step), so the developer setting applies as it is.
  */
 @OptIn(ExperimentalFoundationApi::class)
-internal class GoogleTvPivotSpec(private val fast: BooleanArray, scale: Float) : BringIntoViewSpec {
+internal class GoogleTvPivotSpec(private val fast: BooleanArray) : BringIntoViewSpec {
     private val parentFraction: Float = 0.3f
     private val childFraction: Float = 0f
 
     private val tap = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
     private val held = tween<Float>(
-        durationMillis = (HELD_STEP_MS / if (scale > 0f) scale else 1f).toInt(),
+        // A little longer than the step, so the next key arrives before the row has come to rest.
+        durationMillis = (HELD_STEP_MS + HELD_OVERLAP_MS).toInt(),
         easing = LinearEasing
     )
 
