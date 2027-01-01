@@ -129,6 +129,9 @@ internal val LOGO_SIZE_DP = CHANNEL_LOGO_DP.dp
 /** Muted tints for initials tiles: eight of them, chosen from the name so a channel always keeps its colour. */
 private val PlaceholderHues = floatArrayOf(18f, 40f, 160f, 190f, 210f, 260f, 300f, 340f)
 
+/** Built once, not for every card. */
+private val SPACES = Regex("\\s+")
+
 /** Initials on a tinted tile — shown until a logo has loaded, and for channels with no logo (or a broken one). */
 @Composable
 internal fun LogoPlaceholder(name: String, size: androidx.compose.ui.unit.Dp) {
@@ -136,7 +139,7 @@ internal fun LogoPlaceholder(name: String, size: androidx.compose.ui.unit.Dp) {
         PlaceholderHues[(name.hashCode().toLong().let { abs(it) } % PlaceholderHues.size).toInt()]
     }
     val initials = remember(name) {
-        val words = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() && it[0].isLetterOrDigit() }
+        val words = name.trim().split(SPACES).filter { it.isNotEmpty() && it[0].isLetterOrDigit() }
         when {
             words.isEmpty() -> "?"
             words.size == 1 -> words[0].take(2)

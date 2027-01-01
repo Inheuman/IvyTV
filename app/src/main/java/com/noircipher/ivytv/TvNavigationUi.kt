@@ -133,6 +133,7 @@ private const val ACCEL_SECOND_MS = 3000L
 
 // Predictive prefetch window, in cards, ahead of / behind the direction of travel.
 private const val PREFETCH_AHEAD = 14
+private const val PREFETCH_ON_SWITCH = 8 // fewer decodes while a new list is fading in
 
 private const val PREFETCH_BEHIND = 4
 
@@ -316,7 +317,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
             val from = if (i < 0) 0 else (i - 1).coerceAtLeast(0)
             channelRowState.scrollToItem(from)
             // Warm the logos that are about to appear so they aren't popping in during the fade.
-            val firstVisible = list.window(from, PREFETCH_AHEAD)
+            val firstVisible = list.window(from, PREFETCH_ON_SWITCH)
             firstVisible.forEach { ch -> ch.logo?.let { prefetched.add(it) } }
             ChannelLogoPrefetcher.prefetch(prefetchCtx, firstVisible, limit = firstVisible.size)
             railRise.snapTo(RAIL_RISE_DP)
@@ -329,6 +330,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     // of travel (plus a few behind). Already-requested logos are skipped.
     LaunchedEffect(shownChannels) {
         var lastFirst = -1
+        var covered = IntRange.EMPTY // positions already looked at, so each is copied out of the table once
         snapshotFlow {
             val v = channelRowState.layoutInfo.visibleItemsInfo
             if (v.isEmpty()) null else v.first().index to v.last().index
@@ -338,10 +340,14 @@ fun AnimatedVisibilityScope.TvNavigationUi(
             .collect { (first, last) ->
                 val forward = lastFirst < 0 || first >= lastFirst
                 lastFirst = first
-                val range = prefetchRange(first, last, forward, shownChannels.lastIndex, PREFETCH_AHEAD, PREFETCH_BEHIND)
+                // A new list starts small; scrolling then looks further ahead.
+                val ahead = if (covered.isEmpty()) PREFETCH_ON_SWITCH else PREFETCH_AHEAD
+                val range = prefetchRange(first, last, forward, shownChannels.lastIndex, ahead, PREFETCH_BEHIND)
                 if (range.isEmpty()) return@collect
-                val fresh = shownChannels.window(range.first, range.last - range.first + 1)
+                val fresh = range.filter { it !in covered }
+                    .map { shownChannels[it] }
                     .filter { ch -> ch.logo?.let { prefetched.add(it) } == true }
+                covered = range
                 if (fresh.isNotEmpty()) {
                     ChannelLogoPrefetcher.prefetch(prefetchCtx, fresh, limit = fresh.size)
                 }
