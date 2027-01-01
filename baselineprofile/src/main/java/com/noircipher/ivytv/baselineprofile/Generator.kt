@@ -76,7 +76,9 @@ class Generator {
     }
 
     private fun MacrobenchmarkScope.addPlaylistIfNeeded() {
-        if (!device.wait(Until.hasObject(By.text("Add playlist")), 5_000)) return
+        // Gate on the form's own field label. "Add playlist" is also a permanent row of the
+        // navigation's playlists pane, so it cannot say whether the form is up.
+        if (!device.wait(Until.hasObject(By.text("Playlist link")), 5_000)) return
         val url = requireNotNull(InstrumentationRegistry.getArguments().getString("playlist"))
 
         // Capture everything the typing and the submit need while the accessibility
@@ -98,7 +100,7 @@ class Generator {
             val labelBounds = device.findObject(By.text("Playlist link"))?.visibleBounds
             val urlFieldBounds = device.findObjects(By.clazz("android.widget.EditText"))
                 .maxByOrNull { it.visibleBounds.bottom }?.visibleBounds
-            val connectBounds = device.findObject(By.text("Add"))?.visibleBounds
+            val addBounds = device.findObject(By.text("Add"))?.visibleBounds
 
             // Fill the URL field. Typing always lands in the focused field, so never
             // rely on DPAD navigation here: on this emulator the initial focus does
@@ -123,17 +125,21 @@ class Generator {
             // showed the URL inside the URL field), so let the submit gate decide.
 
             // Submit. ENTER on the focused field triggers its Done action, which adds
-            // the playlist. Raw taps on the captured Connect coordinates and a fresh
+            // the playlist. Raw taps on the captured "Add" coordinates and a fresh
             // accessibility click are the fallbacks.
+            // Success is the channel list appearing (the "All channels" heading above the
+            // rail), never "Add playlist" going away: the navigation's playlists pane has
+            // an "Add playlist" row with the very same text, so that selector outlives
+            // the form. The 07:13 run failed here with the playlist already loaded.
             device.pressKeyCode(KEYCODE_ENTER)
-            if (!device.wait(Until.gone(By.text("Add playlist")), 10_000) && connectBounds != null) {
-                device.executeShellCommand("input tap ${connectBounds.centerX()} ${connectBounds.centerY()}")
+            if (!device.wait(Until.hasObject(By.textStartsWith("All channels")), 10_000) && addBounds != null) {
+                device.executeShellCommand("input tap ${addBounds.centerX()} ${addBounds.centerY()}")
             }
-            if (!device.wait(Until.gone(By.text("Add playlist")), 10_000)) {
+            if (!device.wait(Until.hasObject(By.textStartsWith("All channels")), 10_000)) {
                 device.findObject(By.text("Add"))?.click()
             }
-            check(device.wait(Until.gone(By.text("Add playlist")), 30_000)) {
-                (if (typed) "Playlist did not load" else "Typing was never verified and the form did not close") +
+            check(device.wait(Until.hasObject(By.textStartsWith("All channels")), 30_000)) {
+                (if (typed) "Playlist did not load" else "Typing was never verified and the channel list never appeared") +
                     ". On screen: " + visibleText()
             }
         } finally {
@@ -182,8 +188,8 @@ class Generator {
             .any { it.visibleBounds.top > labelTop && it.text?.trim() == url }
     }
 
-    // On this screen UiAutomator only reliably surfaces the static texts ("Add Link",
-    // "Name", "Playlist link", "Connect"), so include the class names in the dump to make
+    // On this screen UiAutomator only reliably surfaces the static texts ("Add playlist",
+    // "Name", "Playlist link", "Add"), so include the class names in the dump to make
     // failures diagnosable.
     private fun MacrobenchmarkScope.visibleText() =
         device.findObjects(By.textStartsWith(""))
