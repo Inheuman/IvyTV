@@ -6,6 +6,7 @@ import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import android.graphics.Rect
 import androidx.test.uiautomator.Until
 import org.junit.Rule
@@ -23,18 +24,54 @@ class Generator {
         addPlaylistIfNeeded()
         waitForPlayer()
 
-        // Player controls: reveal, move along the buttons, switch channel.
-        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_LEFT)
+        // Player controls: reveal, move along the buttons, change channel (this also fills Recent).
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
         // Back hides the controls, Back again opens the navigation.
         press(KEYCODE_BACK, KEYCODE_BACK)
+
+        // Channel row: single steps, then held keys.
         repeat(8) { press(KEYCODE_DPAD_RIGHT) }
         repeat(8) { press(KEYCODE_DPAD_LEFT) }
-        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER)
+        hold(KEYCODE_DPAD_RIGHT, 20)
+        hold(KEYCODE_DPAD_LEFT, 20)
+
+        // Recent, above the channels, and back.
+        press(KEYCODE_DPAD_UP, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_LEFT, KEYCODE_DPAD_DOWN)
+        // Categories: switch the list, then go back into it.
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_UP, KEYCODE_DPAD_LEFT)
+        // The rows further down, and back up.
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_UP, KEYCODE_DPAD_UP)
+
+        // Search, typing one letter.
+        if (tap(By.desc("Search"))) {
+            press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER, KEYCODE_DPAD_RIGHT, KEYCODE_BACK)
+            press(KEYCODE_BACK) // search closes to the player: reopen the navigation
+        }
+        // Settings and its tabs.
+        if (tap(By.text("Settings"))) {
+            press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_UP, KEYCODE_BACK)
+        }
     }
 
-    /** Soft-waits for the channel grid (the built-in "All" chip) after the playlist was added. */
+    /** Clicks a control if it is on screen; a missing one only shortens the journey. */
+    private fun MacrobenchmarkScope.tap(selector: BySelector): Boolean {
+        val found = device.wait(Until.findObject(selector), 3_000) ?: return false
+        found.click()
+        device.waitForIdle()
+        return true
+    }
+
+    /** Back-to-back presses from one shell call: close to a held key's pace. */
+    private fun MacrobenchmarkScope.hold(key: Int, times: Int) {
+        device.executeShellCommand("input keyevent" + " $key".repeat(times))
+        device.waitForIdle()
+    }
+
+    /** Waits for the channel grid (its "All channels" heading) after the playlist was added. */
     private fun MacrobenchmarkScope.waitForPlayer() {
-        device.wait(Until.hasObject(By.text("All")), 45_000)
+        check(device.wait(Until.hasObject(By.textStartsWith("All channels")), 45_000)) {
+            "The channel list never appeared. On screen: " + visibleText()
+        }
         Thread.sleep(2_000)
     }
 

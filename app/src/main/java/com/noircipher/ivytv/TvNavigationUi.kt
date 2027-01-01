@@ -205,8 +205,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
     var managedGroup by remember { mutableStateOf<String?>(null) }
     var showHidden by remember { mutableStateOf(false) }
     val menuWasOpen = remember { BooleanArray(1) }
-    var lastHorizontalRepeatAt by remember { mutableLongStateOf(0L) }
-    var lastVerticalRepeatAt by remember { mutableLongStateOf(0L) }
+    val pacer = remember { HeldKeyPacer() }
 
     val currentChannelFocus = remember { FocusRequester() }
     val currentCategoryFocus = remember { FocusRequester() }
@@ -217,6 +216,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
 
     // Index of the card / pill that currently holds focus in each row (-1 = none); read only by key handlers.
     val focusedChannel = remember { intArrayOf(-1) }
+    val rowPosition = remember { mutableIntStateOf(0) } // read only by RowPosition, so a move redraws just that
     val focusedCategory = remember { intArrayOf(-1) }
     val focusedPlaylist = remember { intArrayOf(-1) }
     val channelBounce = remember { EdgeBounce() }
@@ -369,6 +369,12 @@ fun AnimatedVisibilityScope.TvNavigationUi(
 
     // Vertical moves between rails land on the *selected* item of the target row: down from channels → the
     // selected category, down from categories → the selected playlist, and the mirror image going up.
+    // A new list starts counting from its remembered card.
+    LaunchedEffect(shownGroup, shownChannels) {
+        val saved = shownChannels.indexOfUrl(lastByGroup[shownGroup] ?: latestCurrentUrl)
+        rowPosition.intValue = saved.coerceAtLeast(0)
+    }
+
     fun toCategory() = jumpTo(categoryRowState, groupNames.indexOf(group), currentCategoryFocus)
     fun toPlaylist() = jumpTo(playlistRowState, active, currentPlaylistFocus)
     /** Scrolls to the card at [index] of the current list and focuses it. */
@@ -447,41 +453,6 @@ fun AnimatedVisibilityScope.TvNavigationUi(
 
     // Down from the settings and exit pills: the Android apps of IvyTV+.
 
-    // Key handling shared by the rails. Held vertical keys don't skip rows; a fresh left/right press at either
-    // end bounces; and on the channel row a long hold adds extra steps.
-    fun railKeys(
-        bounce: EdgeBounce,
-        focused: IntArray,
-        lastIndex: () -> Int,
-        up: (() -> Boolean)?,
-        down: (() -> Boolean)?,
-    ): (KeyEvent) -> Boolean = handler@{ e ->
-        if (e.type != KeyEventType.KeyDown) return@handler false
-        val kc = e.nativeKeyEvent.keyCode
-        val repeatCount = e.nativeKeyEvent.repeatCount
-        when (kc) {
-            KEYCODE_DPAD_UP, KEYCODE_DPAD_DOWN -> {
-                val action = if (kc == KEYCODE_DPAD_DOWN) down else up
-                when {
-                    // A held key stops at the top rail instead of running on into search.
-                    action == null -> repeatCount > 0
-                    else -> action()
-                }
-            }
-            KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT -> {
-                val dir = if (kc == KEYCODE_DPAD_RIGHT) 1 else -1
-                if (repeatCount == 0) {
-                    val i = focused[0]
-                    if (i >= 0 && ((dir > 0 && i >= lastIndex()) || (dir < 0 && i <= 0))) {
-                        scope.launch { bounce.play(dir) }
-                    }
-                }
-                false // the normal one-step move still happens
-            }
-            else -> false
-        }
-    }
-
     val fastScroll = remember { BooleanArray(1) }
     val pivotSpec = remember { GoogleTvPivotSpec(fastScroll) }
 
@@ -506,24 +477,8 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     return@onPreviewKeyEvent true
                 }
 
-                if (e.nativeKeyEvent.repeatCount > 0) {
-                    val now = System.currentTimeMillis()
-                    when (e.nativeKeyEvent.keyCode) {
-                        KEYCODE_DPAD_LEFT,
-                        KEYCODE_DPAD_RIGHT -> {
-                            if (now - lastHorizontalRepeatAt < MotionScale.pace(HELD_STEP_MS)) {
-                                return@onPreviewKeyEvent true
-                            }
-                            lastHorizontalRepeatAt = now
-                        }
-                        KEYCODE_DPAD_UP,
-                        KEYCODE_DPAD_DOWN -> {
-                            if (now - lastVerticalRepeatAt < MotionScale.pace(HELD_STEP_VERTICAL_MS)) {
-                                return@onPreviewKeyEvent true
-                            }
-                            lastVerticalRepeatAt = now
-                        }
-                    }
+                if (pacer.swallows(code, e.nativeKeyEvent.repeatCount, System.currentTimeMillis())) {
+                    return@onPreviewKeyEvent true
                 }
                 false
             }
@@ -584,7 +539,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                 .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_RECENTS }
                                 .graphicsLayer { translationX = recentBounce.offset.value * density }
                                 .onPreviewKeyEvent(
-                                    railKeys(
+                                    scope.railKeys(
                                         bounce = recentBounce,
                                         focused = focusedRecent,
                                         lastIndex = { recents.lastIndex },
@@ -612,13 +567,19 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                     // The row's heading names what it shows: the category, and how many channels are in it.
                     val rowName = if (shownGroup == "All") stringResource(R.string.nav_all_channels) else shownGroup
                     val rowSize = shownChannels.size
-                    Text(
-                        "$rowName · " + pluralStringResource(R.plurals.nav_channel_count, rowSize, rowSize),
-                        fontSize = TextSize.Title,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White,
-                        modifier = Modifier.padding(start = SAFE_H, bottom = Space.S),
-                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = SAFE_H, end = SAFE_H, bottom = Space.S),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "$rowName · " + pluralStringResource(R.plurals.nav_channel_count, rowSize, rowSize),
+                            fontSize = TextSize.Title,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            modifier = Modifier.weight(1f),
+                        )
+                        RowPosition({ rowPosition.intValue }, rowSize)
+                    }
                     Box {
                         CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
                             LazyRow(
@@ -635,7 +596,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                         alpha = railAlpha.value
                                     }
                                     .onPreviewKeyEvent(
-                                        railKeys(
+                                        scope.railKeys(
                                             bounce = channelBounce,
                                             focused = focusedChannel,
                                             lastIndex = { shownChannels.lastIndex },
@@ -657,6 +618,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                                         isFav = channel.url in favs,
                                         onFocused = {
                                             focusedChannel[0] = index
+                                            rowPosition.intValue = index
                                             lastByGroup[shownGroup] = channel.url
                                         },
                                         onClick = { onChannelSelected(channel) },
@@ -736,7 +698,7 @@ fun AnimatedVisibilityScope.TvNavigationUi(
                             .onFocusChanged { if (it.hasFocus) paneState.intValue = PANE_CATEGORIES }
                             .graphicsLayer { translationX = categoryBounce.offset.value * density }
                             .onPreviewKeyEvent(
-                                railKeys(
+                                scope.railKeys(
                                     bounce = categoryBounce,
                                     focused = focusedCategory,
                                     lastIndex = { groupNames.lastIndex + if (hiddenGroups.isEmpty()) 0 else 1 },
@@ -821,7 +783,7 @@ val isLast = index == groupNames.lastIndex
                                 }
                                 .graphicsLayer { translationX = playlistBounce.offset.value * density }
                                 .onPreviewKeyEvent(
-                                    railKeys(
+                                    scope.railKeys(
                                         bounce = playlistBounce,
                                         focused = focusedPlaylist,
                                         lastIndex = { playlists.size }, // the last item is "Add playlist"
@@ -910,7 +872,7 @@ val isLast = index == groupNames.lastIndex
                             settingsFocus = appsFocus,
                             addAppsFocus = addAppsFocus,
                             keys = Modifier.onPreviewKeyEvent(
-                                railKeys(
+                                scope.railKeys(
                                             bounce = appsBounce,
                                             focused = focusedApp,
                                             lastIndex = { appRowsCount - 1 }, // item 0 is the settings tile
