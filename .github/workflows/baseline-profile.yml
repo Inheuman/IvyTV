@@ -50,9 +50,9 @@ jobs:
           cores: 4
           ram-size: 3072M
           emulator-options: ${{ env.EMULATOR_OPTIONS }}
-        # One line on purpose: the action runs each script line in its own shell. The script
-        # retries when the emulator drops out during the run, and saves the evidence.
-        script: bash baselineprofile/generate.sh
+          # One line on purpose: the action runs each script line in its own shell. The script
+          # retries when the emulator drops out during the run, and saves the evidence.
+          script: bash baselineprofile/generate.sh
 
       - name: Save test reports
         if: failure()
