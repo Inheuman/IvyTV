@@ -17,6 +17,11 @@
             <action android:name="android.intent.action.MAIN"/>
             <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
         </intent>
+        <!-- Phone apps too, so the one that was open can be started again after power off. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
     </queries>
 
     <!-- Voice search is optional: TVs without a microphone can still install the app. -->

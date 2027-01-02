@@ -16,6 +16,8 @@ pub struct Table {
     rows: Vec<[u32; FIELDS + 1]>,
     /// Channel numbers in link order, so a link is found by binary search instead of a copy of every link.
     by_url: Vec<u32>,
+    /// Every group in name order with its channels, worked out once when the table is built.
+    groups: Vec<(String, Vec<u32>)>,
 }
 
 impl Table {
@@ -53,7 +55,9 @@ impl Table {
         let mut by_url: Vec<u32> = (0..rows.len() as u32).collect();
         by_url.sort_by(|&a, &b| field(a, URL).cmp(field(b, URL)));
 
-        Table { data, rows, by_url }
+        let groups = groups::sorted((0..rows.len() as u32).map(|row| field(row, GROUP)));
+
+        Table { data, rows, by_url, groups }
     }
 
     pub fn len(&self) -> usize {
@@ -89,24 +93,60 @@ impl Table {
         urls.into_iter().filter_map(|url| self.index_of_url(url)).collect()
     }
 
-    /// The channels of one group, in playlist order.
+
     pub fn group(&self, group: &[u8]) -> Vec<u32> {
-        (0..self.len() as u32).filter(|&row| self.field(row as usize, GROUP) == group).collect()
+        self.groups.iter().find(|(name, _)| name.as_bytes() == group).map(|(_, rows)| rows.clone()).unwrap_or_default()
     }
 
-    /// Every group with its channels, in name order.
-    pub fn groups(&self) -> Vec<(String, Vec<u32>)> {
-        groups::sorted((0..self.len()).map(|row| self.field(row, GROUP)))
+    pub fn groups(&self) -> &[(String, Vec<u32>)] {
+        &self.groups
     }
 
-    /// The name and group of every channel, each followed by a zero byte, for building the search index.
-    pub fn search_data(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.data.len());
+    /// name\0url\0group\0logo\0 for each of the wanted channels; numbers past the end are skipped.
+    pub fn packed_rows(&self, wanted: impl IntoIterator<Item = usize>) -> Vec<u8> {
+        let mut out = Vec::new();
+        for fields in wanted.into_iter().filter_map(|index| self.row(index)) {
+            for field in fields {
+                out.extend_from_slice(field);
+                out.push(0);
+            }
+        }
+        out
+    }
+
+    /// The names and groups that are not plain ASCII, once each and each followed by a zero byte. Kotlin
+    /// normalises these with its own rules; plain ASCII only needs lower-casing, which Rust does.
+    pub fn non_ascii(&self) -> Vec<u8> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
         for row in 0..self.len() {
-            out.extend_from_slice(self.field(row, NAME));
-            out.push(0);
-            out.extend_from_slice(self.field(row, GROUP));
-            out.push(0);
+            for col in [NAME, GROUP] {
+                let field = self.field(row, col);
+                if !field.is_ascii() && seen.insert(field) {
+                    out.extend_from_slice(field);
+                    out.push(0);
+                }
+            }
+        }
+        out
+    }
+
+    /// name\0group\0 for every channel, normalised for search. `originals` is what [Table::non_ascii]
+    /// returned and `normalised` the same entries after Kotlin's normalising, in the same order.
+    pub fn search_text(&self, originals: &[u8], normalised: &[u8]) -> Vec<u8> {
+        let lookup: std::collections::HashMap<&[u8], &[u8]> =
+            originals.split(|&b| b == 0).zip(normalised.split(|&b| b == 0)).collect();
+        let mut out = Vec::with_capacity(self.data.len() / 2);
+        for row in 0..self.len() {
+            for col in [NAME, GROUP] {
+                let field = self.field(row, col);
+                if field.is_ascii() {
+                    out.extend(field.iter().map(u8::to_ascii_lowercase));
+                } else {
+                    out.extend_from_slice(lookup.get(field).copied().unwrap_or(field));
+                }
+                out.push(0);
+            }
         }
         out
     }
@@ -190,11 +230,16 @@ mod tests {
     }
 
     #[test]
-    fn search_data_has_name_and_group_per_channel() {
-        let expected: Vec<u8> = ["BBC One", "UK", "BBC News", "News", "CNN", "News", "ZDF", "Ändern"]
-            .iter()
-            .flat_map(|field| [field.as_bytes(), b"\0"].concat())
-            .collect();
-        assert_eq!(sample().search_data(), expected);
+    fn rows_can_be_read_together() {
+        let t = sample();
+        assert_eq!(t.packed_rows([2, 9]), b"CNN\0http://x/3\0News\0\0");
+    }
+
+    #[test]
+    fn search_text_lowers_ascii_and_uses_what_kotlin_returns_for_the_rest() {
+        let t = sample();
+        assert_eq!(t.non_ascii(), "Ändern\0".as_bytes());
+        let text = t.search_text(&t.non_ascii(), b"andern\0");
+        assert_eq!(text, b"bbc one\0uk\0bbc news\0news\0cnn\0news\0zdf\0andern\0");
     }
 }

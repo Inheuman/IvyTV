@@ -34,7 +34,7 @@ private object NativeTable {
     @JvmStatic external fun group(id: Long, name: ByteArray): IntArray
     @JvmStatic external fun groupNames(id: Long): Array<String>
     @JvmStatic external fun positions(id: Long, urls: ByteArray): IntArray
-    @JvmStatic external fun searchData(id: Long): ByteArray
+    @JvmStatic external fun rows(id: Long, positions: IntArray): ByteArray
 
     /** One reusable row buffer per thread, so copying a channel out needs no new String[4] each time. */
     internal val rowBuffer = object : ThreadLocal<Array<String?>>() {
@@ -85,11 +85,35 @@ class ChannelTable private constructor(private var id: Long, val size: Int) : Au
     /** Up to [count] channels from [start] on, copied out of the table for a row of cards. */
     fun window(start: Int, count: Int): List<Channel> {
         val from = start.coerceIn(0, size)
-        return (from until (start + count).coerceIn(from, size)).map { this[it] }
+        val until = (start + count).coerceIn(from, size)
+        return rows(IntArray(until - from) { from + it })
     }
 
     /** Names and groups of every channel, in the form the search index is built from. */
-    internal fun searchData(): ByteArray = NativeTable.searchData(id)
+    internal val handle: Long get() = id
+
+    /** Several channels with one call into Rust. */
+    internal fun rows(positions: IntArray): List<Channel> {
+        if (positions.isEmpty()) return emptyList()
+        val data = NativeTable.rows(id, positions)
+        var start = 0
+        fun next(): String {
+            var end = start
+            while (data[end] != 0.toByte()) end++
+            val text = String(data, start, end - start)
+            start = end + 1
+            return text
+        }
+        val out = ArrayList<Channel>(positions.size)
+        while (start < data.size) {
+            val name = next()
+            val url = next()
+            val group = next()
+            out.add(Channel(name, url, group, next().ifEmpty { null }))
+        }
+        check(out.size == positions.size) { "This channel table has been closed" }
+        return out
+    }
 
     /** Frees the native memory. The table cannot be read afterwards. */
     override fun close() {
@@ -165,7 +189,8 @@ class ChannelList(val table: ChannelTable, private val positions: IntArray?) {
     /** Up to [count] channels from [start] on, copied out of the table. */
     fun window(start: Int, count: Int): List<Channel> {
         val from = start.coerceIn(0, size)
-        return (from until (start + count).coerceIn(from, size)).map { this[it] }
+        val until = (start + count).coerceIn(from, size)
+        return table.rows(IntArray(until - from) { tableIndex(from + it) })
     }
 
     override fun equals(other: Any?): Boolean =

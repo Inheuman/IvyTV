@@ -1,6 +1,6 @@
 <resources>
     <!-- The accessibility service that makes the Home button open Ivy TV -->
-    <string name="home_service">Opens Ivy TV when you press Home or wake the TV. It only acts on the Home button and does not read screen content.</string>
+    <string name="home_service">Opens Ivy TV when you press Home or wake the TV. It notes which app is open so it can return to it after power off, and does not read screen content.</string>
 
     <!-- Shared -->
     <string name="app_name">Ivy TV</string>

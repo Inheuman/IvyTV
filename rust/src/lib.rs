@@ -206,7 +206,7 @@ pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_groupNames<'local>(
     id: i64,
 ) -> JObjectArray<'local> {
     env.with_env(|env| -> jni::errors::Result<JObjectArray<'local>> {
-        let names: Vec<String> = with_table(id, Vec::new(), |table| table.groups().into_iter().map(|(name, _)| name).collect());
+        let names: Vec<String> = with_table(id, Vec::new(), |table| table.groups().iter().map(|(name, _)| name.clone()).collect());
         string_array(env, &names)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
@@ -230,15 +230,19 @@ pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_positions<'local>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// The name and group of every channel, each as UTF-8 bytes followed by a zero byte.
+/// name\0url\0group\0logo\0 of several channels in one call; empty when the table has been released.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_searchData<'local>(
+pub extern "system" fn Java_com_noircipher_ivytv_NativeTable_rows<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     id: i64,
+    positions: JIntArray<'local>,
 ) -> JByteArray<'local> {
     env.with_env(|env| -> jni::errors::Result<JByteArray<'local>> {
-        env.byte_array_from_slice(&with_table(id, Vec::new(), |table| table.search_data()))
+        let mut wanted = vec![0i32; positions.len(env)?];
+        positions.get_region(env, 0, &mut wanted)?;
+        let rows = with_table(id, Vec::new(), |table| table.packed_rows(wanted.iter().map(|&at| at.max(0) as usize)));
+        env.byte_array_from_slice(&rows)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -324,14 +328,33 @@ pub extern "system" fn Java_com_noircipher_ivytv_NativeLimiter_setGains<'local>(
 static INDEXES: LazyLock<Mutex<HashMap<i64, Arc<search::Index>>>> = LazyLock::new(Default::default);
 static NEXT_INDEX: AtomicI64 = AtomicI64::new(1);
 
+/// The channel table's names and groups that Kotlin has to normalise before an index can be built.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_noircipher_ivytv_NativeSearch_nonAscii<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    table: i64,
+) -> JByteArray<'local> {
+    env.with_env(|env| -> jni::errors::Result<JByteArray<'local>> {
+        env.byte_array_from_slice(&with_table(table, Vec::new(), |t| t.non_ascii()))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Builds the index straight from the channel table.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_noircipher_ivytv_NativeSearch_create<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
-    packed: JByteArray<'local>,
+    table: i64,
+    originals: JByteArray<'local>,
+    normalised: JByteArray<'local>,
 ) -> i64 {
     env.with_env(|env| -> jni::errors::Result<i64> {
-        let index = Arc::new(search::Index::new(&env.convert_byte_array(&packed)?));
+        let originals = env.convert_byte_array(&originals)?;
+        let normalised = env.convert_byte_array(&normalised)?;
+        let text = with_table(table, Vec::new(), |t| t.search_text(&originals, &normalised));
+        let index = Arc::new(search::Index::new(&text));
         let id = NEXT_INDEX.fetch_add(1, Ordering::Relaxed);
         INDEXES.lock().unwrap_or_else(|e| e.into_inner()).insert(id, index);
         Ok(id)

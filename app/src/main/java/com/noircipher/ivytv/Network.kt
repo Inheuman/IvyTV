@@ -1,5 +1,10 @@
 package com.noircipher.ivytv
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.CancellationException
 import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
@@ -58,20 +63,54 @@ object Net {
      * Streams the response body directly to [target] so we never hold the whole playlist
      * in memory. Throws IOException on HTTP errors or empty responses.
      */
-    fun downloadTo(url: String, target: File) {
+    /**
+     * Downloads a playlist. It gives up after [PLAYLIST_TIMEOUT_MINUTES] in all or beyond [MAX_PLAYLIST_BYTES],
+     * and cancelling the coroutine stops the request at once.
+     */
+    suspend fun downloadTo(url: String, target: File): Unit = coroutineScope {
         val request = Request.Builder().url(url).header("User-Agent", "IvyTV").build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val body = response.body ?: throw IOException("Empty response body")
-            body.byteStream().use { input ->
-                target.outputStream().use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
+        val call = playlistClient.newCall(request)
+        val watcher = launch(Dispatchers.IO) {
+            try {
+                awaitCancellation()
+            } finally {
+                call.cancel()
+            }
+        }
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                val body = response.body
+                if (body.contentLength() > MAX_PLAYLIST_BYTES) throw IOException("The playlist is too large")
+                body.byteStream().use { input ->
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            total += n
+                            if (total > MAX_PLAYLIST_BYTES) throw IOException("The playlist is too large")
+                            output.write(buffer, 0, n)
+                        }
+                    }
                 }
             }
+        } catch (e: IOException) {
+            ensureActive() // a cancelled call is a cancellation, not a network error
+            throw e
+        } finally {
+            watcher.cancel()
         }
     }
 
-    /** The body of a small text response, such as the update manifest. Throws IOException on HTTP errors. */
+    private const val PLAYLIST_TIMEOUT_MINUTES = 5L
+    private const val MAX_PLAYLIST_BYTES = 200L * 1024 * 1024
+
+    private val playlistClient: OkHttpClient by lazy {
+        client.newBuilder().callTimeout(PLAYLIST_TIMEOUT_MINUTES, TimeUnit.MINUTES).build()
+    }
+
     fun downloadText(url: String): String {
         val request = Request.Builder().url(url).header("User-Agent", "IvyTV").build()
         client.newCall(request).execute().use { response ->
@@ -149,6 +188,11 @@ suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, fo
                     if (temp.length() == 0L) throw IOException("Empty playlist")
 
                     val table = ChannelTable.parse(temp)
+                    // No channels means a web page or an error, such as an expired account: keep the saved copy.
+                    if (table.size == 0 && file.exists()) {
+                        table.close()
+                        throw IOException("The link returned no channels")
+                    }
                     if (table.size > 0 && temp.renameTo(file)) {
                         prefs.edit().putLong(key, System.currentTimeMillis()).apply()
                     }
@@ -156,6 +200,8 @@ suspend fun loadChannels(ctx: Context, prefs: SharedPreferences, url: String, fo
                 } finally {
                     temp.delete()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // The download failed; fall back to the saved copy. A copy that can no longer be
                 // read is not a fallback but a second failure: drop it and report the download

@@ -193,7 +193,7 @@ internal const val PANE_APPS = 4
 
 internal const val PANE_COUNT = 5
 
-internal const val MAX_RECENTS = 10
+internal const val MAX_RECENTS = 12
 
 internal val PANE_GAP = 8.dp // plus 8dp padding in each row = 24dp between rows
 

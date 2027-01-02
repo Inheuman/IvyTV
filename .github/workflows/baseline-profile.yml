@@ -30,7 +30,7 @@ jobs:
           rustup target add x86_64-linux-android
           cargo install cargo-ndk --version 4.1.2 --locked
           cd rust
-          cargo ndk -t x86_64 --platform 24 -o ../app/src/main/jniLibs build --release --locked
+          cargo ndk -t x86_64 --platform 29 -o ../app/src/main/jniLibs build --release --locked
 
       - name: Enable KVM
         run: |

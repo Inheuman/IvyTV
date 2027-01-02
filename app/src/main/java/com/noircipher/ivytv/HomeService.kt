@@ -1,5 +1,6 @@
 package com.noircipher.ivytv
 
+import android.os.PowerManager
 import android.accessibilityservice.AccessibilityService
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -38,6 +39,10 @@ class HomeService : AccessibilityService() {
     private var homeDown = false
     private val handler = Handler(Looper.getMainLooper())
 
+    /** While an app is being brought back, window changes are not recorded and Ivy TV stays out of the way. */
+    private var restoreUntil = 0L
+    private val restore = Runnable { resumeLastApp() }
+
     private val longPress = Runnable {
         longPressed = true
         openStockHome(this)
@@ -46,8 +51,14 @@ class HomeService : AccessibilityService() {
     private val screenOn = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             HomeSignal.visitingStock = false
+            if (!on()) return
             // A moment later, so the TV has finished waking and does not cover us again.
-            if (on()) handler.postDelayed({ open() }, 1_000L)
+            if (prefs().resumeApp != null) {
+                restoreUntil = SystemClock.elapsedRealtime() + 12_000L
+                handler.postDelayed(restore, 1_000L)
+            } else {
+                handler.postDelayed({ open() }, 1_000L)
+            }
         }
     }
 
@@ -62,7 +73,16 @@ class HomeService : AccessibilityService() {
 
         // Just booted. The service may open the app without the "Display over other apps" permission.
         val wanted = on() || prefs().startOnBoot
-        if (wanted && SystemClock.elapsedRealtime() < 180_000L) open()
+        if (SystemClock.elapsedRealtime() < 180_000L) {
+            if (on() && prefs().resumeApp != null) {
+                // Tried twice: on some TVs the home screen appears late and would cover the app.
+                restoreUntil = SystemClock.elapsedRealtime() + 20_000L
+                handler.postDelayed(restore, 3_000L)
+                handler.postDelayed(restore, 10_000L)
+            } else if (wanted) {
+                open()
+            }
+        }
     }
 
     /** Takes the Home button before the TV's own launcher can react, so that it does not flash up. */
@@ -78,6 +98,7 @@ class HomeService : AccessibilityService() {
             homeDown = false
             handler.removeCallbacks(longPress)
             if (!longPressed) {
+                forgetApp() // Home means the viewer left the app on purpose
                 HomeSignal.visitingStock = false
                 HomeSignal.presses.intValue++
                 open()
@@ -90,6 +111,10 @@ class HomeService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val app = event.packageName?.toString() ?: return
+        // Screens that change while the TV is going to sleep say nothing about what the viewer was doing.
+        if (!getSystemService(PowerManager::class.java).isInteractive) return
+        if (SystemClock.elapsedRealtime() < restoreUntil) return
+        track(app, event.className?.toString())
         if (app !in homes) {
             // Opening any other app ends a visit to the TV's home screen.
             if (app != packageName && app != "com.android.systemui") HomeSignal.visitingStock = false
@@ -101,6 +126,45 @@ class HomeService : AccessibilityService() {
         last = now
         HomeSignal.presses.intValue++
         open()
+    }
+
+    /** Remembers which other app is on screen. */
+    private fun track(app: String, screen: String?) {
+        when {
+            app == packageName -> forgetApp()
+            app in homes -> if (!on() || HomeSignal.visitingStock) forgetApp()
+            app == "com.android.systemui" || app.endsWith(".settings") -> Unit
+            // Only a real screen of an app that can be started: not a pop-up, a keyboard or a toast.
+            screen != null && launchIntent(app) != null &&
+                runCatching { packageManager.getActivityInfo(ComponentName(app, screen), 0) }.isSuccess ->
+                if (prefs().resumeApp != app) prefs().resumeApp = app
+        }
+    }
+
+    private fun forgetApp() {
+        handler.removeCallbacks(restore)
+        restoreUntil = 0L
+        if (prefs().resumeApp != null) prefs().resumeApp = null
+    }
+
+    private fun launchIntent(app: String): Intent? =
+        packageManager.getLeanbackLaunchIntentForPackage(app) ?: packageManager.getLaunchIntentForPackage(app)
+
+    /** Brings back the app that was open when the TV was switched off. */
+    private fun resumeLastApp() {
+        val app = prefs().resumeApp ?: return
+        val intent = launchIntent(app)
+        if (intent == null) { // uninstalled or disabled since
+            forgetApp()
+            open()
+            return
+        }
+        HomeSignal.visitingStock = false
+        runCatching {
+            startActivity(
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            )
+        }.onFailure { open() }
     }
 
     private fun open() {

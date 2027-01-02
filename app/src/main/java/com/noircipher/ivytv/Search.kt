@@ -13,7 +13,8 @@ fun normalizeForSearch(s: String): String =
 private object NativeSearch {
     init { System.loadLibrary("ivytv_core") }
 
-    @JvmStatic external fun create(packed: ByteArray): Long
+    @JvmStatic external fun nonAscii(table: Long): ByteArray
+    @JvmStatic external fun create(table: Long, originals: ByteArray, normalised: ByteArray): Long
     @JvmStatic external fun destroy(id: Long)
     @JvmStatic external fun search(id: Long, query: ByteArray, limit: Int): IntArray
 }
@@ -26,12 +27,16 @@ private object NativeSearch {
  * a match at the start of a word outranks one in the middle, and shorter names win ties.
  */
 class SearchIndex(private val table: ChannelTable) {
-    private val id: Long = NativeSearch.create(normalised(table.searchData()))
+    private val id: Long = run {
+        // Only names that are not plain ASCII come here, so accents and capitals follow Kotlin's own rules.
+        val originals = NativeSearch.nonAscii(table.handle)
+        NativeSearch.create(table.handle, originals, normalised(originals))
+    }
 
     fun search(query: String, limit: Int = 60): List<Channel> =
         NativeSearch.search(id, normalizeForSearch(query).toByteArray(), limit).map { table[it] }
 
-    /** Lower-cases and strips accents from every name and group in the packed data, once per list. */
+    /** Lower-cases and strips accents from each zero-terminated entry. */
     private fun normalised(packed: ByteArray): ByteArray {
         val out = ByteArrayOutputStream(packed.size)
         var start = 0
